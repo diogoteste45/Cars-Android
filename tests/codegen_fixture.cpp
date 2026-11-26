@@ -8,7 +8,7 @@ int main(int argc,char** argv){try {
  // mov eax, 0x12345678; mov ecx, eax; nop; ret
  const unsigned char code[]={0xb8,0x78,0x56,0x34,0x12,0x89,0xc1,0x83,0xc0,0x01,0x90,0xc3};
  std::copy(std::begin(code),std::end(code),b.begin()+0x400);
- b[0x420]=0x31; b[0x421]=0xc0; // XOR ainda não implementado
+ b[0x420]=0x0f; b[0x421]=0x0b; // UD2 ainda não implementado
  const unsigned char stack[]={0x55,0x89,0xe5,0x50,0x5a,0x5d,0xc2,0x08,0x00};
  std::copy(std::begin(stack),std::end(stack),b.begin()+0x440);
  const unsigned char caller[]={0xe8,0x1b,0,0,0,0x83,0xc0,0x01,0xc3};
@@ -22,6 +22,10 @@ int main(int argc,char** argv){try {
  std::copy(std::begin(indirect),std::end(indirect),b.begin()+0x520);
  const unsigned char branch[]={0x74,0x06,0xb8,0x01,0,0,0,0xc3,0xb8,0x02,0,0,0,0xc3};
  std::copy(std::begin(branch),std::end(branch),b.begin()+0x540);
+ const unsigned char cmp[]={0x83,0xf8,0xff,0x74,0x06,0xb9,0x01,0,0,0,0xc3,0x31,0xc9,0xc3};
+ const unsigned char logic[]={0x21,0xc8,0x09,0xd0,0x85,0xc0,0xc3};
+ std::copy(std::begin(cmp),std::end(cmp),b.begin()+0x560);
+ std::copy(std::begin(logic),std::end(logic),b.begin()+0x580);
  auto pe=dfd::Pe::parse(std::move(b));dfd::Analysis a;dfd::Function f;f.instructions={0x401000,0x401005,0x401007,0x40100a,0x40100b};a.functions.emplace(0x401000,std::move(f));
  dfd::Function unsupported;unsupported.instructions={0x401020};a.functions.emplace(0x401020,std::move(unsupported));
  dfd::Function stack_fn;stack_fn.instructions={0x401040,0x401041,0x401043,0x401044,0x401045,0x401046};a.functions.emplace(0x401040,std::move(stack_fn));
@@ -31,6 +35,8 @@ int main(int argc,char** argv){try {
  dfd::Function memfn;memfn.instructions={0x401100,0x401104,0x401108};a.functions.emplace(0x401100,std::move(memfn));
  dfd::Function indirectfn;indirectfn.instructions={0x401120,0x401122};a.functions.emplace(0x401120,std::move(indirectfn));
  dfd::Function branchfn;branchfn.instructions={0x401140,0x401142,0x401147,0x401148,0x40114d};a.functions.emplace(0x401140,std::move(branchfn));
- auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=9 || s.unsupported!=2)return 3;
+ dfd::Function cmpfn;cmpfn.instructions={0x401160,0x401163,0x401165,0x40116a,0x40116b,0x40116d};a.functions.emplace(0x401160,std::move(cmpfn));
+ dfd::Function logicfn;logicfn.instructions={0x401180,0x401182,0x401184,0x401186};a.functions.emplace(0x401180,std::move(logicfn));
+ auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=11 || s.unsupported!=2)return 3;
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
