@@ -37,6 +37,9 @@ int main(int argc,char** argv){try {
  const unsigned char memarith_bytes[]={0x03,0x03,0x3b,0x03,0xc3};std::copy(std::begin(memarith_bytes),std::end(memarith_bytes),b.begin()+0x5e5);
  const unsigned char shifts[]={0xd1,0xe0,0xd3,0xfa,0xc3};std::copy(std::begin(shifts),std::end(shifts),b.begin()+0x5ea);
  const unsigned char multiply[]={0x0f,0xaf,0xc1,0xc3};std::copy(std::begin(multiply),std::end(multiply),b.begin()+0x5f5);
+ const unsigned char low16[]={0x66,0x89,0xc8,0x0f,0xbf,0xd0,0xc3};std::copy(std::begin(low16),std::end(low16),b.begin()+0x550);
+ const unsigned char mem8[]={0x8a,0x03,0x88,0x43,0x01,0xc3};std::copy(std::begin(mem8),std::end(mem8),b.begin()+0x558);
+ const unsigned char high8[]={0xb4,0xab,0x0f,0xb6,0xcc,0xc3};std::copy(std::begin(high8),std::end(high8),b.begin()+0x5f9);
  auto pe=dfd::Pe::parse(std::move(b));dfd::Analysis a;dfd::Function f;f.instructions={0x401000,0x401005,0x401007,0x40100a,0x40100b};a.functions.emplace(0x401000,std::move(f));
  dfd::Function unsupported;unsupported.instructions={0x401020};a.functions.emplace(0x401020,std::move(unsupported));
  dfd::Function stack_fn;stack_fn.instructions={0x401040,0x401041,0x401043,0x401044,0x401045,0x401046};a.functions.emplace(0x401040,std::move(stack_fn));
@@ -58,7 +61,10 @@ int main(int argc,char** argv){try {
  dfd::Function memarith;memarith.instructions={0x4011e5,0x4011e7,0x4011e9};a.functions.emplace(0x4011e5,std::move(memarith));
  dfd::Function shiftsfn;shiftsfn.instructions={0x4011ea,0x4011ec,0x4011ee};a.functions.emplace(0x4011ea,std::move(shiftsfn));
  dfd::Function mulfn;mulfn.instructions={0x4011f5,0x4011f8};a.functions.emplace(0x4011f5,std::move(mulfn));
- auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=21 || s.unsupported!=2)return 3;
+ dfd::Function lowfn;lowfn.instructions={0x401150,0x401153,0x401156};a.functions.emplace(0x401150,std::move(lowfn));
+ dfd::Function mem8fn;mem8fn.instructions={0x401158,0x40115a,0x40115d};a.functions.emplace(0x401158,std::move(mem8fn));
+ dfd::Function highfn;highfn.instructions={0x4011f9,0x4011fb,0x4011fe};a.functions.emplace(0x4011f9,std::move(highfn));
+ auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=24 || s.unsupported!=2)return 3;
  std::ifstream log(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt");std::string text((std::istreambuf_iterator<char>(log)),{});if(text.find("0x00401020")==std::string::npos || text.find("ud2")==std::string::npos || text.find("0x004010C0")==std::string::npos) return 4;
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
