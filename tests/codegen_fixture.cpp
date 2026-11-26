@@ -16,12 +16,21 @@ int main(int argc,char** argv){try {
  std::copy(std::begin(caller),std::end(caller),b.begin()+0x480);
  std::copy(std::begin(callee),std::end(callee),b.begin()+0x4a0);
  const unsigned char missing[]={0xe8,0x0b,0,0,0};std::copy(std::begin(missing),std::end(missing),b.begin()+0x4c0);
+ const unsigned char memory[]={0x89,0x44,0x8b,0xfc,0x8b,0x54,0x8b,0xfc,0xc3};
+ const unsigned char indirect[]={0xff,0xd0,0xc3};
+ std::copy(std::begin(memory),std::end(memory),b.begin()+0x500);
+ std::copy(std::begin(indirect),std::end(indirect),b.begin()+0x520);
+ const unsigned char branch[]={0x74,0x06,0xb8,0x01,0,0,0,0xc3,0xb8,0x02,0,0,0,0xc3};
+ std::copy(std::begin(branch),std::end(branch),b.begin()+0x540);
  auto pe=dfd::Pe::parse(std::move(b));dfd::Analysis a;dfd::Function f;f.instructions={0x401000,0x401005,0x401007,0x40100a,0x40100b};a.functions.emplace(0x401000,std::move(f));
  dfd::Function unsupported;unsupported.instructions={0x401020};a.functions.emplace(0x401020,std::move(unsupported));
  dfd::Function stack_fn;stack_fn.instructions={0x401040,0x401041,0x401043,0x401044,0x401045,0x401046};a.functions.emplace(0x401040,std::move(stack_fn));
  dfd::Function caller_fn;caller_fn.instructions={0x401080,0x401085,0x401088};caller_fn.direct_calls={0x4010a0};a.functions.emplace(0x401080,std::move(caller_fn));
  dfd::Function callee_fn;callee_fn.instructions={0x4010a0,0x4010a5};a.functions.emplace(0x4010a0,std::move(callee_fn));
  dfd::Function missing_fn;missing_fn.instructions={0x4010c0};a.functions.emplace(0x4010c0,std::move(missing_fn));
- auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=6 || s.unsupported!=2)return 3;
+ dfd::Function memfn;memfn.instructions={0x401100,0x401104,0x401108};a.functions.emplace(0x401100,std::move(memfn));
+ dfd::Function indirectfn;indirectfn.instructions={0x401120,0x401122};a.functions.emplace(0x401120,std::move(indirectfn));
+ dfd::Function branchfn;branchfn.instructions={0x401140,0x401142,0x401147,0x401148,0x40114d};a.functions.emplace(0x401140,std::move(branchfn));
+ auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=9 || s.unsupported!=2)return 3;
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
