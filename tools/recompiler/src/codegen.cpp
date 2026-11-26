@@ -64,6 +64,12 @@ inline std::uint32_t dfd_logic(X86Context& c,std::uint32_t r) {
  // AF não é definido pelo x86 para operações lógicas; mantemos o valor anterior.
  return r;
 }
+inline std::uint32_t dfd_imul(X86Context& c,std::uint32_t a,std::uint32_t b) {
+ const auto sa=(a&0x80000000u)?std::int64_t(a)-4294967296ll:std::int64_t(a);
+ const auto sb=(b&0x80000000u)?std::int64_t(b)-4294967296ll:std::int64_t(b);
+ const auto product=sa*sb;c.cf=c.of=(product < -2147483648ll || product > 2147483647ll);
+ return std::uint32_t(product); // As demais flags são indefinidas pelo x86.
+}
 inline std::uint32_t dfd_shift(X86Context& c,std::uint32_t a,std::uint32_t count,unsigned kind) {
  const unsigned n=count&31u;if(!n)return a;
  const auto old_of=c.of;std::uint32_t r;std::uint8_t carry;
@@ -114,6 +120,10 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     out<<"  ctx."<<dst<<" = dfd_arit(ctx,ctx."<<dst<<",";
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE) out<<static_cast<u32>(ops[1].imm.is_signed ? ops[1].imm.value.s : static_cast<ZyanI64>(ops[1].imm.value.u))<<"u"; else if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[1].reg.value); else out<<"dfd_load32(base,"<<*mem_address(ins,ops[1])<<")";
     out<<","<<(ins.mnemonic==ZYDIS_MNEMONIC_SUB?"true":"false")<<");\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_IMUL && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && ((ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==32 && reg(ops[1].reg.value)) || mem_address(ins,ops[1]))) {
+    const char* dst=reg(ops[0].reg.value);out<<"  ctx."<<dst<<" = dfd_imul(ctx,ctx."<<dst<<",";
+    if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<"ctx."<<reg(ops[1].reg.value);else out<<"dfd_load32(base,"<<*mem_address(ins,ops[1])<<")";
+    out<<");\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_SHL || ins.mnemonic==ZYDIS_MNEMONIC_SHR || ins.mnemonic==ZYDIS_MNEMONIC_SAR) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].reg.value==ZYDIS_REGISTER_CL))) {
     const char* dst=reg(ops[0].reg.value);out<<"  ctx."<<dst<<" = dfd_shift(ctx,ctx."<<dst<<",";
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)out<<static_cast<u32>(ops[1].imm.value.u)<<"u";else out<<"(ctx.ecx & 255u)";
