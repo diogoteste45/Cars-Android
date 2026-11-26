@@ -21,6 +21,13 @@ GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesyste
 #include <string>
 struct X86Context { std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
 [[noreturn]] inline void x86_trap(X86Context& ctx,std::uint32_t eip,const char* text) {ctx.eip_atual=eip;throw std::runtime_error(std::string("Instrução x86 não implementada: ")+text+" em "+std::to_string(eip));}
+inline std::uint32_t dfd_arit(X86Context& c,std::uint32_t a,std::uint32_t b,bool sub) {
+ auto r=sub ? std::uint32_t(a-b) : std::uint32_t(a+b);
+ c.cf=sub ? a<b : r<a; c.zf=(r==0); c.sf=(r>>31)&1;
+ c.of=sub ? (((a^b)&(a^r))>>31)&1 : ((~(a^b)&(a^r))>>31)&1;
+ c.af=((a^b^r)>>4)&1; auto v=std::uint8_t(r);v^=v>>4;v^=v>>2;v^=v>>1;c.pf=(~v)&1;
+ return r;
+}
 inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {return std::uint32_t(base[a]) | (std::uint32_t(base[std::uint32_t(a+1)])<<8) | (std::uint32_t(base[std::uint32_t(a+2)])<<16) | (std::uint32_t(base[std::uint32_t(a+3)])<<24);}
 )DFD"; if(!h)throw std::runtime_error("Falha ao gravar cabeçalho");
  ZydisDecoder decoder; if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))throw std::runtime_error("Falha ao iniciar Zydis");
@@ -41,6 +48,11 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE) out<<"  ctx."<<dst<<" = "<<static_cast<u32>(ops[1].imm.value.u)<<"u;\n";
     else if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==32 && reg(ops[1].reg.value)) out<<"  ctx."<<dst<<" = ctx."<<reg(ops[1].reg.value)<<";\n";
     else {out<<"  x86_trap(ctx,"<<ip<<"u,\"mov não suportado\");\n"; ++result.unsupported;done=true;}
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_ADD || ins.mnemonic==ZYDIS_MNEMONIC_SUB) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==32 && reg(ops[1].reg.value)))) {
+    const char* dst=reg(ops[0].reg.value);
+    out<<"  ctx."<<dst<<" = dfd_arit(ctx,ctx."<<dst<<",";
+    if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE) out<<static_cast<u32>(ops[1].imm.is_signed ? ops[1].imm.value.s : static_cast<ZyanI64>(ops[1].imm.value.u))<<"u"; else out<<"ctx."<<reg(ops[1].reg.value);
+    out<<","<<(ins.mnemonic==ZYDIS_MNEMONIC_SUB?"true":"false")<<");\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_RET && ins.length==1) {
     out<<"  ctx.eip_atual = dfd_load32(base,ctx.esp); ctx.esp += 4u; return;\n";done=true;
    } else {const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic);out<<"  x86_trap(ctx,"<<ip<<"u,\""<<(mnemonic?mnemonic:"desconhecido")<<"\");\n";++result.unsupported;done=true;}
