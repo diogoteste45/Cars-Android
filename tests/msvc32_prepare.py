@@ -15,11 +15,15 @@ source = f"""#include "dfd_runtime.hpp"
 #include <array>
 extern "C" void __imp__sub_{address:08X}(X86Context&, std::uint8_t*);
 int main() {{
-    std::array<std::uint8_t,128> mem{{}};
-    mem[32]=0x78;mem[33]=0x56;mem[34]=0x34;mem[35]=0x12;
-    X86Context ctx;ctx.esp=32;
-    __imp__sub_{address:08X}(ctx,mem.data());
-    return ctx.eax==42 && ctx.esp==36 && ctx.eip_atual==0x12345678u ? 0 : 1;
+    for (std::uint32_t value : {{0u, 1u, 35u, 0xffffffffu}}) {{
+        std::array<std::uint8_t,128> mem{{}};
+        mem[32]=0x78;mem[33]=0x56;mem[34]=0x34;mem[35]=0x12;
+        for(unsigned i=0;i<4;i++) mem[36+i]=std::uint8_t(value>>(i*8));
+        X86Context ctx;ctx.esp=32;
+        __imp__sub_{address:08X}(ctx,mem.data());
+        if(ctx.eax!=value+7u || ctx.esp!=36 || ctx.eip_atual!=0x12345678u) return 1;
+    }}
+    return 0;
 }}
 """
 (destination / "verificar.cpp").write_text(source, encoding="utf-8")
