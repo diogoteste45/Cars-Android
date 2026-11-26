@@ -44,6 +44,8 @@ int main(int argc,char** argv){try {
  const unsigned char math8[]={0x04,0x01,0x80,0xfc,0x80,0xc3};std::copy(std::begin(math8),std::end(math8),b.begin()+0x422);
  const unsigned char math16[]={0x66,0x83,0xc0,0x01,0xc3};std::copy(std::begin(math16),std::end(math16),b.begin()+0x42b);
  b[0x428]=0x02;b[0x429]=0x03;b[0x42a]=0xc3; // add al,[ebx]; ret
+ const unsigned char logic8[]={0x30,0xc0,0x84,0xc0,0xc3};std::copy(std::begin(logic8),std::end(logic8),b.begin()+0x430);
+ const unsigned char logic16[]={0x66,0x21,0xc8,0xc3};std::copy(std::begin(logic16),std::end(logic16),b.begin()+0x438);
  auto pe=dfd::Pe::parse(std::move(b));dfd::Analysis a;dfd::Function f;f.instructions={0x401000,0x401005,0x401007,0x40100a,0x40100b};a.functions.emplace(0x401000,std::move(f));
  dfd::Function unsupported;unsupported.instructions={0x401020};a.functions.emplace(0x401020,std::move(unsupported));
  dfd::Function stack_fn;stack_fn.instructions={0x401040,0x401041,0x401043,0x401044,0x401045,0x401046};a.functions.emplace(0x401040,std::move(stack_fn));
@@ -72,7 +74,9 @@ int main(int argc,char** argv){try {
  dfd::Function math8fn;math8fn.instructions={0x401022,0x401024,0x401027};a.functions.emplace(0x401022,std::move(math8fn));
  dfd::Function math16fn;math16fn.instructions={0x40102b,0x40102f};a.functions.emplace(0x40102b,std::move(math16fn));
  dfd::Function m8mem;m8mem.instructions={0x401028,0x40102a};a.functions.emplace(0x401028,std::move(m8mem));
- auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=28 || s.unsupported!=2)return 3;
+ dfd::Function logic8fn;logic8fn.instructions={0x401030,0x401032,0x401034};a.functions.emplace(0x401030,std::move(logic8fn));
+ dfd::Function logic16fn;logic16fn.instructions={0x401038,0x40103b};a.functions.emplace(0x401038,std::move(logic16fn));
+ auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=30 || s.unsupported!=2)return 3;
  std::ifstream log(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt");std::string text((std::istreambuf_iterator<char>(log)),{});if(text.find("0x00401020")==std::string::npos || text.find("ud2")==std::string::npos || text.find("0x004010C0")==std::string::npos) return 4;
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
