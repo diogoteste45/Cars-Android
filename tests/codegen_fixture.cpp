@@ -28,6 +28,8 @@ int main(int argc,char** argv){try {
  std::copy(std::begin(logic),std::end(logic),b.begin()+0x580);
  b[0x590]=0x40;b[0x591]=0xc3; // inc eax; ret
  b[0x5a0]=0x48;b[0x5a1]=0xc3; // dec eax; ret
+ const unsigned char lea[]={0x8d,0x44,0x8b,0xfc,0xc3};std::copy(std::begin(lea),std::end(lea),b.begin()+0x5b0);
+ b[0x5c0]=0xc9;b[0x5c1]=0xc3; // leave; ret
  auto pe=dfd::Pe::parse(std::move(b));dfd::Analysis a;dfd::Function f;f.instructions={0x401000,0x401005,0x401007,0x40100a,0x40100b};a.functions.emplace(0x401000,std::move(f));
  dfd::Function unsupported;unsupported.instructions={0x401020};a.functions.emplace(0x401020,std::move(unsupported));
  dfd::Function stack_fn;stack_fn.instructions={0x401040,0x401041,0x401043,0x401044,0x401045,0x401046};a.functions.emplace(0x401040,std::move(stack_fn));
@@ -41,6 +43,8 @@ int main(int argc,char** argv){try {
  dfd::Function logicfn;logicfn.instructions={0x401180,0x401182,0x401184,0x401186};a.functions.emplace(0x401180,std::move(logicfn));
  dfd::Function incfn;incfn.instructions={0x401190,0x401191};a.functions.emplace(0x401190,std::move(incfn));
  dfd::Function decfn;decfn.instructions={0x4011a0,0x4011a1};a.functions.emplace(0x4011a0,std::move(decfn));
- auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=13 || s.unsupported!=2)return 3;
+ dfd::Function leafn;leafn.instructions={0x4011b0,0x4011b4};a.functions.emplace(0x4011b0,std::move(leafn));
+ dfd::Function leavefn;leavefn.instructions={0x4011c0,0x4011c1};a.functions.emplace(0x4011c0,std::move(leavefn));
+ auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=15 || s.unsupported!=2)return 3;
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
