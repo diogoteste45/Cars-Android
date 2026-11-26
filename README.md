@@ -57,3 +57,9 @@ O parser isolado foi compilado e testado localmente. A validação integrada dep
 ### Candidatos em .rdata
 
 Ponteiros isolados são registrados em `rdata_isolated_candidates` sem serem tratados automaticamente como funções. Sequências de dois ou mais ponteiros para código são candidatas a vtables e analisadas após as entradas de maior confiança. Isso é uma heurística: pode omitir funções válidas ou incluir dados; use `functions_va` ou `functions_rva` para adicionar alvos conhecidos. `complete_within_budget` não garante cobertura completa.
+
+## Fase 2 — início experimental
+
+`dfdrecomp --emit jogo.exe configs/example.toml relatorio.json codigo_gerado` gera arquivos C++ em lotes de até 2000 funções e um cabeçalho de contexto. A implementação inicial cobre somente MOV entre registradores de 32 bits ou imediato para registrador, NOP e RET simples. Qualquer outra instrução encontrada no fluxo linear emite um trap explícito; o total de traps é exibido. A geração falha caso a análise tenha esgotado o orçamento. Não gera ainda memória geral, operações aritméticas, flags, chamadas, saltos, importações ou execução de jogos. A geração usa estado no contexto diretamente; alocação local e otimização de flags virão mais tarde. Alias fraco só é disponibilizado em GCC/Clang fora de MSVC; hooks portáveis no MSVC ainda não estão implementados.
+
+O teste CTest `executar_cpp_gerado` gera C++ a partir de um PE sintético, compila para o PC e testa registradores, retorno em pilha e trap. Um teste com um executável compilado em MSVC x86 e os testes diferenciais da fase 3 permanecem pendentes.
