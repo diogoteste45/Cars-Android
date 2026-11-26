@@ -35,6 +35,7 @@ int main(int argc,char** argv){try {
  b[0x5d0]=0x93;b[0x5d1]=0x99;b[0x5d2]=0xc3; // xchg eax,ebx; cdq; ret
  const unsigned char flagops[]={0xf9,0xfd,0xf5,0xfc,0xc3};std::copy(std::begin(flagops),std::end(flagops),b.begin()+0x5e0);
  const unsigned char memarith_bytes[]={0x03,0x03,0x3b,0x03,0xc3};std::copy(std::begin(memarith_bytes),std::end(memarith_bytes),b.begin()+0x5e5);
+ const unsigned char shifts[]={0xd1,0xe0,0xd3,0xfa,0xc3};std::copy(std::begin(shifts),std::end(shifts),b.begin()+0x5ea);
  auto pe=dfd::Pe::parse(std::move(b));dfd::Analysis a;dfd::Function f;f.instructions={0x401000,0x401005,0x401007,0x40100a,0x40100b};a.functions.emplace(0x401000,std::move(f));
  dfd::Function unsupported;unsupported.instructions={0x401020};a.functions.emplace(0x401020,std::move(unsupported));
  dfd::Function stack_fn;stack_fn.instructions={0x401040,0x401041,0x401043,0x401044,0x401045,0x401046};a.functions.emplace(0x401040,std::move(stack_fn));
@@ -54,7 +55,8 @@ int main(int argc,char** argv){try {
  dfd::Function exchange;exchange.instructions={0x4011d0,0x4011d1,0x4011d2};a.functions.emplace(0x4011d0,std::move(exchange));
  dfd::Function flagfn;flagfn.instructions={0x4011e0,0x4011e1,0x4011e2,0x4011e3,0x4011e4};a.functions.emplace(0x4011e0,std::move(flagfn));
  dfd::Function memarith;memarith.instructions={0x4011e5,0x4011e7,0x4011e9};a.functions.emplace(0x4011e5,std::move(memarith));
- auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=19 || s.unsupported!=2)return 3;
+ dfd::Function shiftsfn;shiftsfn.instructions={0x4011ea,0x4011ec,0x4011ee};a.functions.emplace(0x4011ea,std::move(shiftsfn));
+ auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=20 || s.unsupported!=2)return 3;
  std::ifstream log(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt");std::string text((std::istreambuf_iterator<char>(log)),{});if(text.find("0x00401020")==std::string::npos || text.find("ud2")==std::string::npos || text.find("0x004010C0")==std::string::npos) return 4;
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
