@@ -35,6 +35,27 @@ const char* branch_condition(ZydisMnemonic m) {
  case ZYDIS_MNEMONIC_JECXZ:return "ctx.ecx == 0";default:return nullptr;
  }
 }
+const char* set_condition(ZydisMnemonic m) {
+ switch(m) {
+ case ZYDIS_MNEMONIC_SETB:return branch_condition(ZYDIS_MNEMONIC_JB);
+ case ZYDIS_MNEMONIC_SETBE:return branch_condition(ZYDIS_MNEMONIC_JBE);
+ case ZYDIS_MNEMONIC_SETL:return branch_condition(ZYDIS_MNEMONIC_JL);
+ case ZYDIS_MNEMONIC_SETLE:return branch_condition(ZYDIS_MNEMONIC_JLE);
+ case ZYDIS_MNEMONIC_SETNB:return branch_condition(ZYDIS_MNEMONIC_JNB);
+ case ZYDIS_MNEMONIC_SETNBE:return branch_condition(ZYDIS_MNEMONIC_JNBE);
+ case ZYDIS_MNEMONIC_SETNL:return branch_condition(ZYDIS_MNEMONIC_JNL);
+ case ZYDIS_MNEMONIC_SETNLE:return branch_condition(ZYDIS_MNEMONIC_JNLE);
+ case ZYDIS_MNEMONIC_SETNO:return branch_condition(ZYDIS_MNEMONIC_JNO);
+ case ZYDIS_MNEMONIC_SETNP:return branch_condition(ZYDIS_MNEMONIC_JNP);
+ case ZYDIS_MNEMONIC_SETNS:return branch_condition(ZYDIS_MNEMONIC_JNS);
+ case ZYDIS_MNEMONIC_SETNZ:return branch_condition(ZYDIS_MNEMONIC_JNZ);
+ case ZYDIS_MNEMONIC_SETO:return branch_condition(ZYDIS_MNEMONIC_JO);
+ case ZYDIS_MNEMONIC_SETP:return branch_condition(ZYDIS_MNEMONIC_JP);
+ case ZYDIS_MNEMONIC_SETS:return branch_condition(ZYDIS_MNEMONIC_JS);
+ case ZYDIS_MNEMONIC_SETZ:return branch_condition(ZYDIS_MNEMONIC_JZ);
+ default:return nullptr;
+ }
+}
 std::optional<std::string> mem_address(const ZydisDecodedInstruction& ins,const ZydisDecodedOperand& op) {
  if(ins.address_width!=32 || op.type!=ZYDIS_OPERAND_TYPE_MEMORY || (op.size!=8 && op.size!=16 && op.size!=32)) return {};
  const auto& m=op.mem;
@@ -184,6 +205,11 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
      case ZYDIS_MNEMONIC_STD:out<<"  ctx.df = 1;\n";break;
      default:throw std::runtime_error("Instrução de flags não reconhecida");
     }
+   } else if(set_condition(ins.mnemonic) && ins.operand_count_visible==1 && ops[0].size==8 && ((ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && subreg(ops[0].reg.value)) || mem_address(ins,ops[0]))) {
+    const char* cond=set_condition(ins.mnemonic);
+    if(ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER) {const auto r=*subreg(ops[0].reg.value);const u32 mask=0xffu<<r.shift;
+     out<<"  ctx."<<r.base<<" = (ctx."<<r.base<<" & "<<~mask<<"u) | (std::uint32_t(!!("<<cond<<")) << "<<r.shift<<"u);\n";
+    } else out<<"  dfd_store_n(base,"<<*mem_address(ins,ops[0])<<",std::uint32_t(!!("<<cond<<")),1u);\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_XCHG && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && ops[1].size==32 && reg(ops[0].reg.value) && reg(ops[1].reg.value)) {
     out<<"  { const auto tmp = ctx."<<reg(ops[0].reg.value)<<"; ctx."<<reg(ops[0].reg.value)<<" = ctx."<<reg(ops[1].reg.value)<<"; ctx."<<reg(ops[1].reg.value)<<" = tmp; }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_CDQ) {
