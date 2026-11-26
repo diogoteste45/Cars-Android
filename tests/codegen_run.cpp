@@ -62,6 +62,18 @@ X86Context m16over;m16over.esp=32;m16over.eax=0x12347fffu;__imp__sub_0040102B(m1
 X86Context l8;l8.esp=32;l8.eax=0x12345678u;l8.cf=1;l8.of=1;__imp__sub_00401030(l8,mem.data());if(l8.eax!=0x12345600u || l8.zf!=1 || l8.pf!=1 || l8.cf!=0 || l8.of!=0)return 38;
 X86Context l16;l16.esp=32;l16.eax=0xabcdffffu;l16.ecx=0x8000u;__imp__sub_00401038(l16,mem.data());if(l16.eax!=0xabcd8000u || l16.sf!=1 || l16.zf!=0 || l16.cf!=0)return 39;
 X86Context set;set.esp=32;set.eax=0xabcdef55u;set.zf=1;set.cf=1;__imp__sub_0040100C(set,mem.data());if(set.eax!=0xabcdef01u || set.zf!=1 || set.cf!=1)return 40;
+X86Context carry;
+carry.esp=32; carry.eax=0xffffffffu; carry.ecx=0; carry.edx=0xff; carry.cf=1;
+__imp__sub_004010D0(carry,mem.data());
+if(carry.eax!=0 || carry.cf!=1 || carry.zf!=1 || carry.af!=1 || carry.of!=0) return 41;
+for (const auto zf : {0,1}) {
+    X86Context cmov;
+    cmov.esp=32; cmov.ebx=114; cmov.eax=0xabcd1234u; cmov.edx=7; cmov.zf=zf; cmov.cf=1;
+    mem[114]=0x78; mem[115]=0x56;
+    __imp__sub_004010E0(cmov,mem.data());
+    if(cmov.eax!=(zf ? 0xabcd5678u : 0xabcd1234u) ||
+       cmov.edx!=(zf ? 7u : 0xabcd1234u) || cmov.cf!=1 || cmov.zf!=zf) return 42;
+}
 X86Dispatch table;dfd_registrar_funcoes(table);X86Context indirect;indirect.dispatch=&table;indirect.esp=32;indirect.eax=0x4010a0;__imp__sub_00401120(indirect,mem.data());if(indirect.eax!=41 || indirect.esp!=36)return 9;
 dfd_register(table,0x4010a0,&hook);X86Context patch;patch.dispatch=&table;patch.esp=32;__imp__sub_00401080(patch,mem.data());if(patch.eax!=100 || patch.esp!=36)return 10;
 X86Context missing;missing.dispatch=&table;missing.esp=32;missing.eax=0x123;try {__imp__sub_00401120(missing,mem.data());return 11;} catch(const std::runtime_error&) {if(missing.eip_atual!=0x123)return 12;}

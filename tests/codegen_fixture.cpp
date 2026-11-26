@@ -47,6 +47,12 @@ int main(int argc,char** argv){try {
  const unsigned char logic8[]={0x30,0xc0,0x84,0xc0,0xc3};std::copy(std::begin(logic8),std::end(logic8),b.begin()+0x430);
  const unsigned char logic16[]={0x66,0x21,0xc8,0xc3};std::copy(std::begin(logic16),std::end(logic16),b.begin()+0x438);
  const unsigned char setz[]={0x0f,0x94,0xc0,0xc3};std::copy(std::begin(setz),std::end(setz),b.begin()+0x40c);
+ // adc eax, ecx; sbb ah, dl; ret
+ const unsigned char carry[]={0x11,0xc8,0x18,0xd4,0xc3};
+ std::copy(std::begin(carry),std::end(carry),b.begin()+0x4d0);
+ // cmovz ax, [ebx]; cmovnz edx, eax; ret
+ const unsigned char cmov[]={0x66,0x0f,0x44,0x03,0x0f,0x45,0xd0,0xc3};
+ std::copy(std::begin(cmov),std::end(cmov),b.begin()+0x4e0);
  auto pe=dfd::Pe::parse(std::move(b));dfd::Analysis a;dfd::Function f;f.instructions={0x401000,0x401005,0x401007,0x40100a,0x40100b};a.functions.emplace(0x401000,std::move(f));
  dfd::Function unsupported;unsupported.instructions={0x401020};a.functions.emplace(0x401020,std::move(unsupported));
  dfd::Function stack_fn;stack_fn.instructions={0x401040,0x401041,0x401043,0x401044,0x401045,0x401046};a.functions.emplace(0x401040,std::move(stack_fn));
@@ -78,7 +84,9 @@ int main(int argc,char** argv){try {
  dfd::Function logic8fn;logic8fn.instructions={0x401030,0x401032,0x401034};a.functions.emplace(0x401030,std::move(logic8fn));
  dfd::Function logic16fn;logic16fn.instructions={0x401038,0x40103b};a.functions.emplace(0x401038,std::move(logic16fn));
  dfd::Function setfn;setfn.instructions={0x40100c,0x40100f};a.functions.emplace(0x40100c,std::move(setfn));
- auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=31 || s.unsupported!=2)return 3;
+ a.functions[0x4010d0].instructions={0x4010d0,0x4010d2,0x4010d4};
+ a.functions[0x4010e0].instructions={0x4010e0,0x4010e4,0x4010e7};
+ auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=33 || s.unsupported!=2)return 3;
  std::ifstream log(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt");std::string text((std::istreambuf_iterator<char>(log)),{});if(text.find("0x00401020")==std::string::npos || text.find("ud2")==std::string::npos || text.find("0x004010C0")==std::string::npos) return 4;
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
