@@ -74,13 +74,16 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
  if(!h)throw std::runtime_error("Falha ao gravar cabeçalho");
  ZydisDecoder decoder; if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))throw std::runtime_error("Falha ao iniciar Zydis");
  GenerateSummary result; std::ofstream out; size_t index=0;
+ std::ofstream traps(dir/"instrucoes_nao_suportadas.txt");
+ if(!traps)throw std::runtime_error("Falha ao criar relatório de instruções não suportadas");
+ traps<<"Função | Endereço | Instrução ou motivo\n";
  for(const auto& [start,fn]:a.functions) {
   if(index%2000==0){if(out.is_open()){out.close();if(!out)throw std::runtime_error("Falha ao gravar arquivo gerado");}out.open(dir/("funcoes_"+std::to_string(index/2000)+".cpp")); if(!out)throw std::runtime_error("Falha ao criar arquivo gerado");out<<"#include \"dfd_runtime.hpp\"\n";}
   ++index; ++result.functions; const auto name=symbol(start);
   out<<"extern \"C\" void __imp__sub_"<<name<<"(X86Context& ctx, std::uint8_t* base) {\n";
   if(fn.instructions.contains(start)) out<<"  goto L"<<symbol(start)<<";\n";
-  else { out<<"  x86_trap(ctx,"<<start<<"u,\"entrada sem instrução analisada\");\n"; ++result.unsupported; }
-  for(u32 ip:fn.instructions) { bool done=false;
+  else { out<<"  x86_trap(ctx,"<<start<<"u,\"entrada sem instrução analisada\");\n"; ++result.unsupported; traps<<hex(start)<<" | "<<hex(start)<<" | entrada sem instrução analisada\n"; }
+  for(u32 ip:fn.instructions) { bool done=false; const auto traps_before=result.unsupported;
    out<<"L"<<symbol(ip)<<":\n";
    auto bytes=pe.code_view(ip); ZydisDecodedInstruction ins{}; ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
    if(bytes.empty() || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&ins,ops)))throw std::runtime_error("Falha ao decodificar instrução durante geração");
@@ -156,11 +159,13 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     if(next<=0xffffffffu && fn.instructions.contains(static_cast<u32>(next))) out<<"  goto L"<<symbol(static_cast<u32>(next))<<";\n";
     else {out<<"  x86_trap(ctx,"<<ip<<"u,\"continuação não analisada\");\n";++result.unsupported;}
    }
+   if(result.unsupported!=traps_before) { const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic); traps<<hex(start)<<" | "<<hex(ip)<<" | "<<(mnemonic?mnemonic:"desconhecido")<<" (instrução, alvo ou continuação não suportada)\n"; }
   }
   out<<"}\n";
   out<<"#if (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)\nextern \"C\" void sub_"<<name<<"(X86Context&, std::uint8_t*) __attribute__((weak, alias(\"__imp__sub_"<<name<<"\")));\n#endif\n";
  }
  if(out.is_open()){out.close();if(!out)throw std::runtime_error("Falha ao gravar arquivo gerado");}
+ if(!traps)throw std::runtime_error("Falha ao gravar relatório de instruções não suportadas");
  return result;
 }
 }

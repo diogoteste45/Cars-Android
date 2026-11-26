@@ -2,6 +2,7 @@
 #include "dfd/codegen.hpp"
 #include <algorithm>
 #include <iostream>
+#include <fstream>
 int main(int argc,char** argv){try {
  if(argc!=2)return 2;
  auto b=fixture::make();
@@ -48,5 +49,6 @@ int main(int argc,char** argv){try {
  dfd::Function leavefn;leavefn.instructions={0x4011c0,0x4011c1};a.functions.emplace(0x4011c0,std::move(leavefn));
  dfd::Function negfn;negfn.instructions={0x4011f0,0x4011f2,0x4011f4};a.functions.emplace(0x4011f0,std::move(negfn));
  auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=16 || s.unsupported!=2)return 3;
+ std::ifstream log(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt");std::string text((std::istreambuf_iterator<char>(log)),{});if(text.find("0x00401020")==std::string::npos || text.find("ud2")==std::string::npos || text.find("0x004010C0")==std::string::npos) return 4;
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
