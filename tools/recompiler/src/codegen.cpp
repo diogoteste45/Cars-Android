@@ -30,7 +30,9 @@ inline std::uint32_t dfd_arit(X86Context& c,std::uint32_t a,std::uint32_t b,bool
 }
 inline void dfd_store32(std::uint8_t* base,std::uint32_t a,std::uint32_t v) {for(unsigned i=0;i<4;++i) base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
 inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {return std::uint32_t(base[a]) | (std::uint32_t(base[std::uint32_t(a+1)])<<8) | (std::uint32_t(base[std::uint32_t(a+2)])<<16) | (std::uint32_t(base[std::uint32_t(a+3)])<<24);}
-)DFD"; if(!h)throw std::runtime_error("Falha ao gravar cabeçalho");
+)DFD";
+ for(const auto& [va,unused]:a.functions) { (void)unused; h<<"extern \"C\" void __imp__sub_"<<symbol(va)<<"(X86Context&, std::uint8_t*);\n"; }
+ if(!h)throw std::runtime_error("Falha ao gravar cabeçalho");
  ZydisDecoder decoder; if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))throw std::runtime_error("Falha ao iniciar Zydis");
  GenerateSummary result; std::ofstream out; size_t index=0;
  for(const auto& [start,fn]:a.functions) {
@@ -54,6 +56,14 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     out<<"  ctx."<<dst<<" = dfd_arit(ctx,ctx."<<dst<<",";
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE) out<<static_cast<u32>(ops[1].imm.is_signed ? ops[1].imm.value.s : static_cast<ZyanI64>(ops[1].imm.value.u))<<"u"; else out<<"ctx."<<reg(ops[1].reg.value);
     out<<","<<(ins.mnemonic==ZYDIS_MNEMONIC_SUB?"true":"false")<<");\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_CALL && ins.operand_width==32 && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].imm.is_relative) {
+    ZyanU64 target=0; const u64 ret=u64(ip)+ins.length;
+    if(!ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],ip,&target)) || target>0xffffffffu || ret>0xffffffffu || !a.functions.contains(static_cast<u32>(target))) {
+     out<<"  x86_trap(ctx,"<<ip<<"u,\"call direto sem função gerada\");\n"; ++result.unsupported;done=true;
+    } else {
+     out<<"  ctx.esp -= 4u; dfd_store32(base,ctx.esp,"<<ret<<"u); __imp__sub_"<<symbol(static_cast<u32>(target))<<"(ctx,base);\n";
+     out<<"  if(ctx.eip_atual != "<<ret<<"u) x86_trap(ctx,ctx.eip_atual,\"retorno divergente do call\");\n";
+    }
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_PUSH && ins.operand_width==32 && ins.operand_count_visible==1 && (ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)))) {
     out<<"  { const std::uint32_t v = ";
     if(ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[0].reg.value); else out<<static_cast<u32>(ops[0].imm.is_signed?ops[0].imm.value.s:static_cast<ZyanI64>(ops[0].imm.value.u))<<"u";
