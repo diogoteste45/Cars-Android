@@ -1,0 +1,5 @@
+[discovery]
+scan_rdata = false
+scan_relocations = false
+pdata_rva12 = false
+max_instructions = 100000
