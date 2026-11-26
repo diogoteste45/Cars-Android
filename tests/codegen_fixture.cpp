@@ -33,6 +33,7 @@ int main(int argc,char** argv){try {
  b[0x5c0]=0xc9;b[0x5c1]=0xc3; // leave; ret
  const unsigned char negnot[]={0xf7,0xd8,0xf7,0xd0,0xc3};std::copy(std::begin(negnot),std::end(negnot),b.begin()+0x5f0);
  b[0x5d0]=0x93;b[0x5d1]=0x99;b[0x5d2]=0xc3; // xchg eax,ebx; cdq; ret
+ const unsigned char flagops[]={0xf9,0xfd,0xf5,0xfc,0xc3};std::copy(std::begin(flagops),std::end(flagops),b.begin()+0x5e0);
  auto pe=dfd::Pe::parse(std::move(b));dfd::Analysis a;dfd::Function f;f.instructions={0x401000,0x401005,0x401007,0x40100a,0x40100b};a.functions.emplace(0x401000,std::move(f));
  dfd::Function unsupported;unsupported.instructions={0x401020};a.functions.emplace(0x401020,std::move(unsupported));
  dfd::Function stack_fn;stack_fn.instructions={0x401040,0x401041,0x401043,0x401044,0x401045,0x401046};a.functions.emplace(0x401040,std::move(stack_fn));
@@ -50,7 +51,8 @@ int main(int argc,char** argv){try {
  dfd::Function leavefn;leavefn.instructions={0x4011c0,0x4011c1};a.functions.emplace(0x4011c0,std::move(leavefn));
  dfd::Function negfn;negfn.instructions={0x4011f0,0x4011f2,0x4011f4};a.functions.emplace(0x4011f0,std::move(negfn));
  dfd::Function exchange;exchange.instructions={0x4011d0,0x4011d1,0x4011d2};a.functions.emplace(0x4011d0,std::move(exchange));
- auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=17 || s.unsupported!=2)return 3;
+ dfd::Function flagfn;flagfn.instructions={0x4011e0,0x4011e1,0x4011e2,0x4011e3,0x4011e4};a.functions.emplace(0x4011e0,std::move(flagfn));
+ auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=18 || s.unsupported!=2)return 3;
  std::ifstream log(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt");std::string text((std::istreambuf_iterator<char>(log)),{});if(text.find("0x00401020")==std::string::npos || text.find("ud2")==std::string::npos || text.find("0x004010C0")==std::string::npos) return 4;
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -104,6 +104,15 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     out<<"  ctx."<<dst<<" = dfd_arit(ctx,ctx."<<dst<<",";
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE) out<<static_cast<u32>(ops[1].imm.is_signed ? ops[1].imm.value.s : static_cast<ZyanI64>(ops[1].imm.value.u))<<"u"; else out<<"ctx."<<reg(ops[1].reg.value);
     out<<","<<(ins.mnemonic==ZYDIS_MNEMONIC_SUB?"true":"false")<<");\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_CLC || ins.mnemonic==ZYDIS_MNEMONIC_STC || ins.mnemonic==ZYDIS_MNEMONIC_CMC || ins.mnemonic==ZYDIS_MNEMONIC_CLD || ins.mnemonic==ZYDIS_MNEMONIC_STD) {
+    switch(ins.mnemonic) {
+     case ZYDIS_MNEMONIC_CLC:out<<"  ctx.cf = 0;\n";break;
+     case ZYDIS_MNEMONIC_STC:out<<"  ctx.cf = 1;\n";break;
+     case ZYDIS_MNEMONIC_CMC:out<<"  ctx.cf = !ctx.cf;\n";break;
+     case ZYDIS_MNEMONIC_CLD:out<<"  ctx.df = 0;\n";break;
+     case ZYDIS_MNEMONIC_STD:out<<"  ctx.df = 1;\n";break;
+     default:throw std::runtime_error("Instrução de flags não reconhecida");
+    }
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_XCHG && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && ops[1].size==32 && reg(ops[0].reg.value) && reg(ops[1].reg.value)) {
     out<<"  { const auto tmp = ctx."<<reg(ops[0].reg.value)<<"; ctx."<<reg(ops[0].reg.value)<<" = ctx."<<reg(ops[1].reg.value)<<"; ctx."<<reg(ops[1].reg.value)<<" = tmp; }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_CDQ) {
