@@ -70,6 +70,12 @@ inline std::uint32_t dfd_arit(X86Context& c,std::uint32_t a,std::uint32_t b,bool
  c.af=((a^b^r)>>4)&1; auto v=std::uint8_t(r);v^=v>>4;v^=v>>2;v^=v>>1;c.pf=(~v)&1;
  return r;
 }
+inline std::uint32_t dfd_arit_n(X86Context& c,std::uint32_t a,std::uint32_t b,unsigned width,bool sub) {
+ const std::uint32_t mask=(1u<<width)-1u, sign=1u<<(width-1u);a &= mask;b &= mask;
+ const auto r=(sub ? a-b : a+b)&mask;c.cf=sub ? a<b : std::uint64_t(a)+b>mask;
+ c.zf=(r==0);c.sf=(r&sign)!=0;c.of=sub ? ((a^b)&(a^r)&sign)!=0 : ((~(a^b))&(a^r)&sign)!=0;
+ c.af=((a^b^r)&0x10u)!=0;auto v=std::uint8_t(r);v^=v>>4;v^=v>>2;v^=v>>1;c.pf=(~v)&1u;return r;
+}
 inline std::uint32_t dfd_logic(X86Context& c,std::uint32_t r) {
  c.cf=0;c.of=0;c.zf=(r==0);c.sf=(r>>31)&1;
  auto v=std::uint8_t(r);v^=v>>4;v^=v>>2;v^=v>>1;c.pf=(~v)&1;
@@ -143,6 +149,15 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     out<<"  dfd_store32(base,"<<*mem_address(ins,ops[0])<<",";
     if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[1].reg.value); else out<<static_cast<u32>(ops[1].imm.value.u)<<"u";
     out<<");\n";
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_ADD || ins.mnemonic==ZYDIS_MNEMONIC_SUB || ins.mnemonic==ZYDIS_MNEMONIC_CMP) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && subreg(ops[0].reg.value) && (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==ops[0].size && subreg(ops[1].reg.value)) || (ops[1].size==ops[0].size && mem_address(ins,ops[1])))) {
+    const auto dst=*subreg(ops[0].reg.value);const u32 mask=(dst.width==8?0xffu:0xffffu)<<dst.shift;
+    out<<"  { const auto r = dfd_arit_n(ctx,"<<subread(dst)<<",";
+    if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)out<<static_cast<u32>(ops[1].imm.is_signed?ops[1].imm.value.s:static_cast<ZyanI64>(ops[1].imm.value.u))<<"u";
+    else if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<subread(*subreg(ops[1].reg.value));
+    else out<<"dfd_load_n(base,"<<*mem_address(ins,ops[1])<<","<<(dst.width/8)<<"u)";
+    out<<","<<dst.width<<"u,"<<(ins.mnemonic==ZYDIS_MNEMONIC_ADD?"false":"true")<<");";
+    if(ins.mnemonic!=ZYDIS_MNEMONIC_CMP)out<<" ctx."<<dst.base<<" = (ctx."<<dst.base<<" & "<<~mask<<"u) | ((r << "<<dst.shift<<"u) & "<<mask<<"u);";else out<<" (void)r;";
+    out<<" }\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_ADD || ins.mnemonic==ZYDIS_MNEMONIC_SUB) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==32 && reg(ops[1].reg.value)) || (ops[1].size==32 && mem_address(ins,ops[1])))) {
     const char* dst=reg(ops[0].reg.value);
     out<<"  ctx."<<dst<<" = dfd_arit(ctx,ctx."<<dst<<",";
