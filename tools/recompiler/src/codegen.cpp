@@ -101,6 +101,9 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     out<<"  ctx."<<dst<<" = dfd_arit(ctx,ctx."<<dst<<",";
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE) out<<static_cast<u32>(ops[1].imm.is_signed ? ops[1].imm.value.s : static_cast<ZyanI64>(ops[1].imm.value.u))<<"u"; else out<<"ctx."<<reg(ops[1].reg.value);
     out<<","<<(ins.mnemonic==ZYDIS_MNEMONIC_SUB?"true":"false")<<");\n";
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_INC || ins.mnemonic==ZYDIS_MNEMONIC_DEC) && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)) {
+    const char* dst=reg(ops[0].reg.value);
+    out<<"  { const auto old_cf = ctx.cf; ctx."<<dst<<" = dfd_arit(ctx,ctx."<<dst<<",1u,"<<(ins.mnemonic==ZYDIS_MNEMONIC_DEC?"true":"false")<<"); ctx.cf = old_cf; }\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_CMP || ins.mnemonic==ZYDIS_MNEMONIC_TEST || ins.mnemonic==ZYDIS_MNEMONIC_XOR || ins.mnemonic==ZYDIS_MNEMONIC_AND || ins.mnemonic==ZYDIS_MNEMONIC_OR) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==32 && reg(ops[1].reg.value)))) {
     const char* dst=reg(ops[0].reg.value);const auto mnemonic=ins.mnemonic;
     out<<"  "; if(mnemonic!=ZYDIS_MNEMONIC_CMP && mnemonic!=ZYDIS_MNEMONIC_TEST)out<<"ctx."<<dst<<" = ";

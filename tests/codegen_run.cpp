@@ -11,6 +11,8 @@ extern "C" void __imp__sub_00401120(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_00401140(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_00401160(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_00401180(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401190(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004011A0(X86Context&, std::uint8_t*);
 void hook(X86Context& c,std::uint8_t* mem) {c.eax=99;c.eip_atual=dfd_load32(mem,c.esp);c.esp+=4;}
 int main(){std::array<std::uint8_t,256> mem{};mem[32]=0x78;mem[33]=0x56;mem[34]=0x34;mem[35]=0x12;X86Context c;c.esp=32;c.cf=1;__imp__sub_00401000(c,mem.data());if(c.eax!=0x12345679 || c.ecx!=0x12345678 || c.esp!=36 || c.eip_atual!=0x12345678 || c.cf!=0 || c.zf!=0 || c.sf!=0 || c.of!=0 || c.pf!=0){std::cerr<<"Estado x86 incorreto\n";return 1;}X86Context t;t.esp=32;t.ebp=0xaabbccddu;t.eax=0x13579bdfu;t.zf=1;__imp__sub_00401040(t,mem.data());if(t.esp!=44 || t.eip_atual!=0x12345678 || t.ebp!=0xaabbccddu || t.edx!=0x13579bdfu || t.zf!=1 || mem[24]!=0xdf || mem[27]!=0x13) return 4;X86Context call;call.esp=32;__imp__sub_00401080(call,mem.data());if(call.eax!=42 || call.esp!=36 || call.eip_atual!=0x12345678 || mem[28]!=0x85 || mem[29]!=0x10 || mem[30]!=0x40 || mem[31]!=0) return 5;
 X86Context memory;memory.esp=32;memory.eax=0xdeadbeefu;memory.ebx=64;memory.ecx=2;__imp__sub_00401100(memory,mem.data());if(memory.edx!=0xdeadbeefu || mem[68]!=0xef || mem[71]!=0xde || memory.esp!=36)return 8;
@@ -19,6 +21,8 @@ X86Context no;no.esp=32;no.zf=0;__imp__sub_00401140(no,mem.data());if(no.eax!=1 
 X86Context eq;eq.esp=32;eq.eax=0xffffffffu;eq.ecx=42;__imp__sub_00401160(eq,mem.data());if(eq.eax!=0xffffffffu || eq.ecx!=0 || eq.zf!=1 || eq.cf!=0 || eq.pf!=1)return 15;
 X86Context ne;ne.esp=32;ne.eax=0;__imp__sub_00401160(ne,mem.data());if(ne.ecx!=1 || ne.cf!=1 || ne.zf!=0)return 16;
 X86Context logic;logic.esp=32;logic.eax=0x88;logic.ecx=0x0f;logic.edx=0x40;logic.cf=1;logic.of=1;__imp__sub_00401180(logic,mem.data());if(logic.eax!=0x48 || logic.zf!=0 || logic.cf!=0 || logic.of!=0 || logic.pf!=1)return 17;
+X86Context inc;inc.esp=32;inc.eax=0x7fffffffu;inc.cf=1;__imp__sub_00401190(inc,mem.data());if(inc.eax!=0x80000000u || inc.of!=1 || inc.sf!=1 || inc.cf!=1 || inc.zf!=0)return 18;
+X86Context dec;dec.esp=32;dec.eax=0x80000000u;dec.cf=1;__imp__sub_004011A0(dec,mem.data());if(dec.eax!=0x7fffffffu || dec.of!=1 || dec.sf!=0 || dec.cf!=1 || dec.zf!=0)return 19;
 X86Dispatch table;dfd_registrar_funcoes(table);X86Context indirect;indirect.dispatch=&table;indirect.esp=32;indirect.eax=0x4010a0;__imp__sub_00401120(indirect,mem.data());if(indirect.eax!=41 || indirect.esp!=36)return 9;
 dfd_register(table,0x4010a0,&hook);X86Context patch;patch.dispatch=&table;patch.esp=32;__imp__sub_00401080(patch,mem.data());if(patch.eax!=100 || patch.esp!=36)return 10;
 X86Context missing;missing.dispatch=&table;missing.esp=32;missing.eax=0x123;try {__imp__sub_00401120(missing,mem.data());return 11;} catch(const std::runtime_error&) {if(missing.eip_atual!=0x123)return 12;}
