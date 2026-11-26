@@ -1,0 +1,77 @@
+#include "dfd/analysis.hpp"
+#include <Zydis/Zydis.h>
+#include <algorithm>
+#include <deque>
+#include <stdexcept>
+namespace dfd {
+namespace {
+struct Decoded { ZydisDecodedInstruction ins{}; ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{}; };
+std::optional<u32> direct_target(const Decoded& d,u32 a) {
+    if(!d.ins.operand_count_visible || d.ops[0].type!=ZYDIS_OPERAND_TYPE_IMMEDIATE || !d.ops[0].imm.is_relative) return {};
+    ZyanU64 x{}; if(!ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&d.ins,&d.ops[0],a,&x))) return {}; return static_cast<u32>(x);
+}
+std::optional<u32> absolute_slot(const Decoded& d,u32 a) {
+    if(!d.ins.operand_count_visible || d.ops[0].type!=ZYDIS_OPERAND_TYPE_MEMORY || d.ins.address_width!=32) return {};
+    const auto& m=d.ops[0].mem; if(m.base!=ZYDIS_REGISTER_NONE || m.index!=ZYDIS_REGISTER_NONE || !m.disp.has_displacement || m.segment==ZYDIS_REGISTER_FS || m.segment==ZYDIS_REGISTER_GS) return {};
+    ZyanU64 x{}; if(!ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&d.ins,&d.ops[0],a,&x))) return {}; return static_cast<u32>(x);
+}
+}
+Analysis discover(const Pe& pe,const Config& c) {
+    Analysis result; result.warnings=pe.warnings; std::deque<u32> pending;
+    std::map<u32,std::string> iat; for(const auto& i:pe.imports) iat[i.iat_va]=i.dll+"!"+i.name;
+    auto seed=[&](u32 va,const std::string& source,bool warn=false) {
+        if(!pe.code(va)) { if(warn) result.warnings.push_back("Semente fora de código: "+hex(va)+" ("+source+")"); return; }
+        auto [it,inserted]=result.functions.try_emplace(va); it->second.sources.insert(source); if(inserted) pending.push_back(va);
+    };
+    if(pe.entry_rva) seed(*pe.va(pe.entry_rva),"entry_point",true);
+    for(auto a:pe.exports) seed(a,"export");
+    for(auto a:c.functions_va) seed(a,"toml_va",true);
+    for(auto r:c.functions_rva) { if(auto a=pe.va(r)) seed(*a,"toml_rva",true); else result.warnings.push_back("RVA manual fora da imagem: "+hex(r)); }
+    if(c.scan_relocations) for(auto r:pe.relocations) if(auto a=pe.read32(r)) seed(*a,"relocation_HIGHLOW");
+    for(const auto& s:pe.sections) {
+        if(c.scan_rdata && s.name==".rdata") for(u64 off=0;off+4<=s.raw_size;off+=4) if(auto a=pe.read32(s.rva+static_cast<u32>(off))) seed(*a,"rdata_pointer");
+        if(s.name==".pdata") {
+            if(!c.pdata_rva12) {result.warnings.push_back(".pdata presente: PE32 x86 não padroniza registros de 12 bytes; habilite pdata_rva12 apenas se o formato for conhecido"); continue;}
+            u32 size=s.virtual_size?std::min(s.virtual_size,s.raw_size):s.raw_size;
+            for(u64 off=0;off+12<=size;off+=12) { auto r=s.rva+static_cast<u32>(off); auto begin=pe.read32(r),end=pe.read32(r+4); if(!begin || !end || !*begin || *begin>=*end) continue; auto a=pe.va(*begin),z=pe.va(*end-1); if(a && z && pe.code(*a) && pe.code(*z)) seed(*a,"pdata_rva12"); }
+        }
+    }
+    ZydisDecoder decoder; if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32))) throw std::runtime_error("Falha ao iniciar Zydis");
+    // Cache global: evita decodificar a mesma instrução várias vezes; cobertura por função é separada.
+    std::map<u32,Decoded> decoded; std::set<u32> failed;
+    std::set<std::pair<u32,std::string>> reported;
+    auto site=[&](std::vector<Site>& dest,u32 a,std::string type,std::string detail) {if(reported.emplace(a,type).second) dest.push_back({a,std::move(type),std::move(detail)});};
+    while(!pending.empty() && result.complete) {
+        u32 start=pending.front(); pending.pop_front(); auto& fn=result.functions.at(start); std::deque<u32> blocks{start};
+        while(!blocks.empty() && result.complete) {
+            u32 a=blocks.front(); blocks.pop_front();
+            while(result.complete) {
+                if(a!=start && result.functions.contains(a)) { fn.direct_branches.insert(a); break; }
+                if(fn.instructions.contains(a) || failed.contains(a)) break;
+                auto bytes=pe.code_view(a); if(bytes.empty()) {site(result.external_branches,a,"fora_codigo","Fluxo saiu de seção executável com dados"); break;}
+                if(result.instruction_count>=c.max_instructions) {result.complete=false; result.warnings.push_back("Limite de visitas a instruções atingido; análise parcial"); break;}
+                auto it=decoded.find(a);
+                if(it==decoded.end()) { Decoded d; if(!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&d.ins,d.ops))) {failed.insert(a); site(result.decode_errors,a,"decode_error","Zydis não conseguiu decodificar"); break;} it=decoded.emplace(a,d).first; const char* m=ZydisMnemonicGetString(d.ins.mnemonic); result.mnemonics[m?m:"desconhecido"]++; }
+                ++result.instruction_count; fn.instructions.insert(a); const auto& d=it->second; u64 next64=u64(a)+d.ins.length; if(next64>0xffffffffu) break; u32 next=static_cast<u32>(next64);
+                const auto cat=d.ins.meta.category;
+                if(cat==ZYDIS_CATEGORY_CALL || cat==ZYDIS_CATEGORY_UNCOND_BR || cat==ZYDIS_CATEGORY_COND_BR) {
+                    bool call=cat==ZYDIS_CATEGORY_CALL, conditional=cat==ZYDIS_CATEGORY_COND_BR;
+                    if(auto target=direct_target(d,a)) {
+                        if(call) {fn.direct_calls.insert(*target); if(pe.code(*target)) seed(*target,"direct_call"); else site(result.external_branches,a,"call_externo",hex(*target));}
+                        else {fn.direct_branches.insert(*target); if(pe.code(*target)) blocks.push_back(*target); else site(result.external_branches,a,"branch_externo",hex(*target));}
+                    } else if(auto slot=absolute_slot(d,a); slot && iat.contains(*slot)) site(result.import_calls,a,call?"import_call":"import_jump",iat.at(*slot));
+                    else {
+                        site(result.unresolved,a,call?"indirect_call":"indirect_branch","Alvo depende do estado x86 ou transferência não relativa");
+                        if(!call && d.ins.operand_count_visible && d.ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY) {const auto& m=d.ops[0].mem; if(m.base==ZYDIS_REGISTER_NONE && m.index!=ZYDIS_REGISTER_NONE && m.scale==4 && m.disp.has_displacement && d.ins.address_width==32) site(result.jump_table_candidates,a,"jump_table_candidate",hex(static_cast<u32>(m.disp.value)));}
+                    }
+                    if(!call && !conditional) break;
+                } else if(cat==ZYDIS_CATEGORY_RET || cat==ZYDIS_CATEGORY_INTERRUPT || d.ins.mnemonic==ZYDIS_MNEMONIC_HLT || d.ins.mnemonic==ZYDIS_MNEMONIC_UD2 || d.ins.mnemonic==ZYDIS_MNEMONIC_SYSENTER || d.ins.mnemonic==ZYDIS_MNEMONIC_SYSCALL || d.ins.mnemonic==ZYDIS_MNEMONIC_SYSEXIT || d.ins.mnemonic==ZYDIS_MNEMONIC_SYSRET) break;
+                a=next;
+            }
+        }
+    }
+    // As sementes são hipóteses. Detectar entradas que caem dentro de outra instrução.
+    u64 previous_end=0; for(const auto& [a,d]:decoded) {if(u64(a)<previous_end) result.warnings.push_back("Decodificações sobrepostas em "+hex(a)); previous_end=std::max(previous_end,u64(a)+d.ins.length);}
+    return result;
+}
+}

@@ -1,0 +1,9 @@
+/build*/
+/out/
+*.exe
+*.dll
+*.so
+*.apk
+*.pdb
+*.obj
+*.user

@@ -1,0 +1,10 @@
+# VA = endereço virtual preferencial; RVA = relativo ao ImageBase.
+[discovery]
+functions_va = [] # Exemplo: [0x00401230]
+functions_rva = [] # Exemplo: [0x1230]
+scan_rdata = true
+scan_relocations = true
+# Ative apenas se o PE x86 realmente usar registros begin/end/unwind de 12 bytes.
+pdata_rva12 = false
+# Limite de visitas por função, somadas globalmente.
+max_instructions = 1000000

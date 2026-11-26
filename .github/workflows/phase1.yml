@@ -1,0 +1,27 @@
+name: Fase 1 - Windows e Linux
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Configurar
+        run: cmake -S . -B build -DDFD_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
+      - name: Compilar
+        run: cmake --build build --config Release --parallel
+      - name: Testar
+        run: ctest --test-dir build -C Release --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DFDRecomp-${{ matrix.os }}
+          path: |
+            build/dfdrecomp
+            build/Release/dfdrecomp.exe
+            build/fixture-report.json
+          if-no-files-found: error
