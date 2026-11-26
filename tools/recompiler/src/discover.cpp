@@ -17,7 +17,7 @@ std::optional<u32> absolute_slot(const Decoded& d,u32 a) {
 }
 }
 Analysis discover(const Pe& pe,const Config& c) {
-    Analysis result; result.warnings=pe.warnings; std::deque<u32> pending;
+    Analysis result; result.warnings=pe.warnings; std::deque<u32> pending; std::deque<u32> vtables;
     std::map<u32,std::string> iat; for(const auto& i:pe.imports) iat[i.iat_va]=i.dll+"!"+i.name;
     auto seed=[&](u32 va,const std::string& source,bool warn=false) {
         if(!pe.code(va)) { if(warn) result.warnings.push_back("Semente fora de código: "+hex(va)+" ("+source+")"); return; }
@@ -29,7 +29,21 @@ Analysis discover(const Pe& pe,const Config& c) {
     for(auto r:c.functions_rva) { if(auto a=pe.va(r)) seed(*a,"toml_rva",true); else result.warnings.push_back("RVA manual fora da imagem: "+hex(r)); }
     if(c.scan_relocations) for(auto r:pe.relocations) if(auto a=pe.read32(r)) seed(*a,"relocation_HIGHLOW");
     for(const auto& s:pe.sections) {
-        if(c.scan_rdata && s.name==".rdata") for(u64 off=0;off+4<=s.raw_size;off+=4) if(auto a=pe.read32(s.rva+static_cast<u32>(off))) seed(*a,"rdata_pointer");
+        if(c.scan_rdata && s.name==".rdata") {
+            // Ponteiros isolados podem ser dados; sequências são possíveis vtables.
+            u64 off=0;
+            while(off+4<=s.raw_size) {
+                u64 begin=off; std::vector<u32> group;
+                while(off+4<=s.raw_size) {
+                    auto a=pe.read32(s.rva+static_cast<u32>(off));
+                    if(!a || !pe.code(*a)) break;
+                    group.push_back(*a); off+=4;
+                }
+                if(group.size()>=2) for(auto a:group) vtables.push_back(a);
+                else if(group.size()==1) result.rdata_candidates.push_back({group[0],"rdata_pointer_isolated","Ponteiro isolado em "+hex(pe.image_base+s.rva+static_cast<u32>(begin))+"; não analisado automaticamente"});
+                if(off==begin || (off+4<=s.raw_size)) off+=4;
+            }
+        }
         if(s.name==".pdata") {
             if(!c.pdata_rva12) {result.warnings.push_back(".pdata presente: PE32 x86 não padroniza registros de 12 bytes; habilite pdata_rva12 apenas se o formato for conhecido"); continue;}
             u32 size=s.virtual_size?std::min(s.virtual_size,s.raw_size):s.raw_size;
@@ -41,7 +55,8 @@ Analysis discover(const Pe& pe,const Config& c) {
     std::map<u32,Decoded> decoded; std::set<u32> failed;
     std::set<std::pair<u32,std::string>> reported;
     auto site=[&](std::vector<Site>& dest,u32 a,std::string type,std::string detail) {if(reported.emplace(a,type).second) dest.push_back({a,std::move(type),std::move(detail)});};
-    while(!pending.empty() && result.complete) {
+    while((!pending.empty() || !vtables.empty()) && result.complete) {
+        if(pending.empty()) { auto va=vtables.front(); vtables.pop_front(); seed(va,"rdata_pointer"); if(pending.empty()) continue; }
         u32 start=pending.front(); pending.pop_front(); auto& fn=result.functions.at(start); std::deque<u32> blocks{start};
         while(!blocks.empty() && result.complete) {
             u32 a=blocks.front(); blocks.pop_front();

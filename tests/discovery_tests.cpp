@@ -8,6 +8,12 @@ int main(){try {
     auto p=dfd::Pe::parse(fixture::make());dfd::Config c;c.pdata_rva12=true;c.functions_rva={0x1070};auto a=dfd::discover(p,c);
     for(auto [address,source]:std::initializer_list<std::pair<dfd::u32,const char*>>{{0x401000,"entry_point"},{0x401020,"direct_call"},{0x401030,"rdata_pointer"},{0x401040,"relocation_HIGHLOW"},{0x401050,"export"},{0x401060,"pdata_rva12"},{0x401070,"toml_rva"}})check(a.functions.contains(address)&&a.functions.at(address).sources.contains(source),source);
     check(a.import_calls.size()==1,"CALL IAT");check(a.unresolved.size()==2,"indiretos");check(a.jump_table_candidates.size()==1,"jump table");check(a.functions.at(0x401000).instructions.contains(0x401010),"branch condicional");
+    auto isolated=fixture::make();
+    isolated[0x610]=0x80; isolated[0x611]=0x10; isolated[0x612]=0x40; isolated[0x613]=0;
+    isolated[0x480]=0xc3;
+    auto weak=dfd::discover(dfd::Pe::parse(isolated),c);
+    check(!weak.functions.contains(0x401080),"ponteiro isolado não deve iniciar análise");
+    check(std::any_of(weak.rdata_candidates.begin(),weak.rdata_candidates.end(),[](const auto& s){return s.address==0x401080;}),"ponteiro isolado reportado");
     c.max_instructions=1;check(!dfd::discover(p,c).complete,"limite de visitas");
     const auto config=std::filesystem::path("fixture-config.toml");{std::ofstream f(config);f<<"[discovery]\nfunctions_va=[0x401020]\nscan_rdata=false\nmax_instructions=100\n";}auto t=dfd::read_config(config);check(t.functions_va==std::vector<dfd::u32>{0x401020}&&!t.scan_rdata,"TOML");
     dfd::write_report(p,a,"fixture-report.json");std::cout<<"Descoberta e relatório aprovados\n";return 0;

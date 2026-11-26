@@ -13,7 +13,7 @@ struct Function { std::set<std::string> sources; std::set<u32> instructions, dir
 struct Site { u32 address{}; std::string type, detail; };
 struct Analysis {
     std::map<u32,Function> functions;
-    std::vector<Site> unresolved, decode_errors, jump_table_candidates, import_calls, external_branches;
+    std::vector<Site> unresolved, decode_errors, jump_table_candidates, import_calls, external_branches, rdata_candidates;
     std::map<std::string,u64> mnemonics;
     std::vector<std::string> warnings;
     u64 instruction_count{};

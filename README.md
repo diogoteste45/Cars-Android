@@ -53,3 +53,7 @@ O executável é somente lido, não executado. VA usa o ImageBase preferencial d
 Parser PE32/I386, descoberta recursiva via Zydis, entry point, exports, relocações HIGHLOW, candidatos de vtables em .rdata, CALLs diretos, configuração TOML, .pdata opcional e relatório JSON. Jump tables são apenas candidatos nesta fase. A contagem de funções representa candidatos, não funções verificadas. A cobertura não é garantida. Não há geração de código nem execução do jogo.
 
 O parser isolado foi compilado e testado localmente. A validação integrada depende do CI. Não avançar à fase 2 sem aprovação.
+
+### Candidatos em .rdata
+
+Ponteiros isolados são registrados em `rdata_isolated_candidates` sem serem tratados automaticamente como funções. Sequências de dois ou mais ponteiros para código são candidatas a vtables e analisadas após as entradas de maior confiança. Isso é uma heurística: pode omitir funções válidas ou incluir dados; use `functions_va` ou `functions_rva` para adicionar alvos conhecidos. `complete_within_budget` não garante cobertura completa.
