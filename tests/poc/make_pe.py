@@ -122,7 +122,8 @@ def build(mul, frames):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(); p.add_argument('out'); p.add_argument('--mul', type=int, default=2); p.add_argument('--frames', type=int, default=120)
     ar = p.parse_args()
-    assert 255 // ar.mul >= ar.frames - 1 or True
+    if ar.mul < 1 or ar.frames < 1 or ar.mul * (ar.frames - 1) > 255:
+        p.error("mul e frames precisam manter o gradiente entre 0 e 255")
     exe, code, iat = build(ar.mul, ar.frames)
     open(ar.out, 'wb').write(exe); open(ar.out + '.text.bin', 'wb').write(code)
     print(f'{ar.out}: {len(exe)} bytes, .text {len(code)} bytes, entry 0x401000, IAT {dict((k, hex(v)) for k, v in iat.items())}')

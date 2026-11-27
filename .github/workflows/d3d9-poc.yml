@@ -51,7 +51,7 @@ jobs:
           xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_VERIFY=1 DFD_EXPECT_MUL=2 \
             ./build-rt/dfd_poc_run build-poc/dfd_d3d9_poc.exe "$lib" 2>&1 | tee build-poc/dxvk.log
           grep -F 'Presents=120 verificados=120 saída=0' build-poc/dxvk.log
-          python3 tests/poc/make_pe.py --mul 3 build-poc/dfd_d3d9_alt.exe
+          python3 tests/poc/make_pe.py --mul 3 --frames 2 build-poc/dfd_d3d9_alt.exe
           if xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_VERIFY=1 DFD_EXPECT_MUL=3 \
             ./build-rt/dfd_poc_run build-poc/dfd_d3d9_alt.exe "$lib" > build-poc/controle.log 2>&1; then
             exit 1
