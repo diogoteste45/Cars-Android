@@ -43,6 +43,7 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target dfdrecomp --parallel 2
           ./build/dfdrecomp --emit apk-work/assets/triangulo.exe configs/example.toml apk-work/relatorio.json apk-work/gen
+          rm -f apk-work/assets/triangulo.exe.text.bin
           cat apk-work/gen/instrucoes_nao_suportadas.txt
           test "$(wc -l < apk-work/gen/instrucoes_nao_suportadas.txt)" -eq 1
       - name: Compilar DXVK Native para Android
@@ -53,6 +54,7 @@ jobs:
           git clone --branch v3.1.1 --depth 1 --recurse-submodules --shallow-submodules https://github.com/doitsujin/dxvk.git apk-work/dxvk
           test "$(git -C apk-work/dxvk rev-parse HEAD)" = b1a1c99ab52b687cf950d62c88bc2fa316b41663
           patch -d apk-work/dxvk -p1 < android/third_party/dxvk-3.1.1-android.patch
+          python3 android/third_party/enable_custom_vulkan.py apk-work/dxvk
           cat > apk-work/arm64.ini <<CROSS
           [binaries]
           c = ['$bin/clang', '--target=aarch64-linux-android29', '-fno-emulated-tls']
@@ -78,6 +80,40 @@ jobs:
           cp apk-work/dxvk-build/src/d3d9/libdxvk_d3d9.so apk-work/payload/lib/arm64-v8a/
           cp apk-work/dxvk/LICENSE apk-work/assets/LICENSE-DXVK.txt
           "$bin/llvm-strip" --strip-unneeded apk-work/payload/lib/arm64-v8a/libdxvk_d3d9.so
+      - name: Compilar libadrenotools e embutir os Turnip
+        shell: bash
+        run: |
+          ndk="$ANDROID_HOME/ndk/$NDK_REV"
+          git clone --no-checkout https://github.com/bylaws/libadrenotools.git apk-work/adrenotools
+          git -C apk-work/adrenotools checkout 8fae8ce254dfc1344527e05301e43f37dea2df80
+          git -C apk-work/adrenotools submodule update --init --recursive
+          cmake -S apk-work/adrenotools -B apk-work/adrenotools-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGEN_INSTALL_TARGET=ON \
+            -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static
+          cmake --build apk-work/adrenotools-build --parallel 2
+          cmake --install apk-work/adrenotools-build --prefix "$PWD/apk-work/adrenotools-install"
+          for lib in adrenotools hook_impl main_hook file_redirect_hook gsl_alloc_hook; do
+            so=$(find apk-work/adrenotools-install -name "lib$lib.so" -print -quit)
+            test -n "$so"
+            cp "$so" apk-work/payload/lib/arm64-v8a/
+          done
+          cp apk-work/adrenotools/LICENSE apk-work/assets/LICENSE-adrenotools.txt
+          cp apk-work/adrenotools/lib/linkernsbypass/LICENSE apk-work/assets/LICENSE-linkernsbypass.txt
+          fetch_driver() {
+            local name="$1" sha="$2" url="$3" libsha="$4"
+            curl -fsSL --retry 3 "$url" -o "apk-work/$name.zip"
+            echo "$sha  apk-work/$name.zip" | sha256sum -c
+            mkdir -p "apk-work/assets/drivers/$name"
+            unzip -p "apk-work/$name.zip" libvulkan_freedreno.so > "apk-work/assets/drivers/$name/libvulkan_freedreno.so"
+            unzip -p "apk-work/$name.zip" meta.json > "apk-work/assets/drivers/$name/meta.json"
+            echo "$libsha  apk-work/assets/drivers/$name/libvulkan_freedreno.so" | sha256sum -c
+          }
+          mirror=https://github.com/The412Banner/Nightlies/releases/download/stevenmxz-drivers
+          fetch_driver gen8 a7b1209e9cd4e87aac70e46991d7f07465810ef667fcead24ae82bfa68d7388a \
+            "$mirror/v36_Turnip_Gen8_V36.zip" 717812c3c51fd2836931ec22b82d13e805d763ec425f86bafdfa92f54c1ac29d
+          fetch_driver r5 2a619419c8c968f5f065315030db51a0778eeaf6c57132690a1e52f3d6967313 \
+            "$mirror/v26.3.0-R5_Turnip_v26.3.0-R5.zip" adea90efaa977350a201c04363fac587435f1382e7b46037405a0be8f6bda54b
       - name: Compilar ponte JNI
         run: |
           ndk="$ANDROID_HOME/ndk/$NDK_REV"
@@ -103,12 +139,12 @@ jobs:
           keytool -genkeypair -keystore apk-work/debug.jks -storepass android -keypass android \
             -alias androiddebugkey -dname 'CN=Android Debug' -keyalg RSA -keysize 2048 -validity 10000
           "$bt/apksigner" sign --ks apk-work/debug.jks --ks-pass pass:android --key-pass pass:android \
-            --out apk-work/DFDRecomp-Triangulo-ARM64.apk apk-work/aligned.apk
-          "$bt/apksigner" verify --verbose apk-work/DFDRecomp-Triangulo-ARM64.apk
-          "$bt/aapt2" dump badging apk-work/DFDRecomp-Triangulo-ARM64.apk
-          unzip -t apk-work/DFDRecomp-Triangulo-ARM64.apk
+            --out apk-work/DFDRecomp-Turnip-ARM64.apk apk-work/aligned.apk
+          "$bt/apksigner" verify --verbose apk-work/DFDRecomp-Turnip-ARM64.apk
+          "$bt/aapt2" dump badging apk-work/DFDRecomp-Turnip-ARM64.apk
+          unzip -t apk-work/DFDRecomp-Turnip-ARM64.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: DFDRecomp-Triangulo-ARM64
-          path: apk-work/DFDRecomp-Triangulo-ARM64.apk
+          name: DFDRecomp-Turnip-ARM64
+          path: apk-work/DFDRecomp-Turnip-ARM64.apk
           if-no-files-found: error
