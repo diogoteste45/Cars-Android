@@ -47,7 +47,7 @@ class Asm:
         for pos, n in s.fix: s.b[pos:pos+4] = struct.pack('<i', s.labels[n] - (pos + 4))
         return bytes(s.b)
 
-def build(mul, frames):
+def build(mul, frames, triangle=False):
     # ---- .rdata (RVA 0x2000): descritores, ILT/IAT, nomes, strings
     imports = [('KERNEL32.dll', ['ExitProcess', 'Sleep']), ('USER32.dll', ['CreateWindowExA']), ('d3d9.dll', ['Direct3DCreate9'])]
     R = 0x2000; r = bytearray()
@@ -70,6 +70,12 @@ def build(mul, frames):
         for j, f in enumerate(fns):
             struct.pack_into('<I', rd, ilt[dll] + 4 * j, R + hint[f]); struct.pack_into('<I', rd, iat[dll] + 4 * j, R + hint[f])
     rd[names_base:] = strs
+    if triangle:
+        # Vértices pré-transformados: x, y, z, rhw e ARGB.
+        rd += bytes(-len(rd) % 4)
+        vertices = IMG + R + len(rd)
+        for x, y in ((64, 64), (320, 64), (64, 320)):
+            rd += struct.pack('<4fI', x, y, 0.5, 1, 0xFF00FF00)
     IAT = {f: IMG + R + iat[dll] + 4 * j for dll, fns in imports for j, f in enumerate(fns)}
     # ---- .text (RVA 0x1000)
     a = Asm()
@@ -94,6 +100,21 @@ def build(mul, frames):
     a.push_r(EAX); a.push_i(1); a.push_i(0); a.push_i(0)
     a.mov_rm(EAX, EBP, -8); a.push_r(EAX); a.mov_rm(EAX, EAX, 0); a.call_m(EAX, 0xAC)  # IDirect3DDevice9::Clear (slot 43)
     a.test_rr(EAX, EAX); a.js('fail')
+    if triangle:
+        def device_call(slot, *args):
+            for arg in reversed(args):
+                a.push_i(arg)
+            a.mov_rm(EAX, EBP, -8)
+            a.push_r(EAX)
+            a.mov_rm(EAX, EAX, 0)
+            a.call_m(EAX, slot * 4)
+            a.test_rr(EAX, EAX)
+            a.js('fail')
+
+        device_call(41)  # BeginScene
+        device_call(89, 0x44)  # SetFVF: XYZRHW | DIFFUSE
+        device_call(83, 4, 1, vertices, 20)  # DrawPrimitiveUP: TRIANGLELIST
+        device_call(42)  # EndScene
     for _ in range(4): a.push_i(0)
     a.mov_rm(EAX, EBP, -8); a.push_r(EAX); a.mov_rm(EAX, EAX, 0); a.call_m(EAX, 0x44)  # IDirect3DDevice9::Present (slot 17)
     a.test_rr(EAX, EAX); a.js('fail')
@@ -121,9 +142,10 @@ def build(mul, frames):
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(); p.add_argument('out'); p.add_argument('--mul', type=int, default=2); p.add_argument('--frames', type=int, default=120)
+    p.add_argument("--triangle", action="store_true")
     ar = p.parse_args()
     if ar.mul < 1 or ar.frames < 1 or ar.mul * (ar.frames - 1) > 255:
         p.error("mul e frames precisam manter o gradiente entre 0 e 255")
-    exe, code, iat = build(ar.mul, ar.frames)
+    exe, code, iat = build(ar.mul, ar.frames, ar.triangle)
     open(ar.out, 'wb').write(exe); open(ar.out + '.text.bin', 'wb').write(code)
     print(f'{ar.out}: {len(exe)} bytes, .text {len(code)} bytes, entry 0x401000, IAT {dict((k, hex(v)) for k, v in iat.items())}')

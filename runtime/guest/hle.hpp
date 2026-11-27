@@ -53,6 +53,7 @@ struct Runtime {
     u32 vtbl_d3d9 = 0, vtbl_dev = 0;
     bool trace = false, verify = false;               // DFD_TRACE, DFD_VERIFY
     u32 text_begin = 0, text_end = 0;                 // faixa do .text recompilado (prova de origem)
+    bool verify_triangle = false;
     int expect_mul = 0;                               // DFD_EXPECT_MUL: confere a fórmula de cor do PoC
     unsigned presents = 0, verified = 0; u32 last_color = 0;
 };

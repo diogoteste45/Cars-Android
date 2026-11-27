@@ -39,6 +39,7 @@ int main(int argc, char** argv) {
         graphics::DxvkD3d9 backend(argv[2]);
         rt.create_d3d9 = [&](unsigned sdk) -> void* { return backend.create_instance(sdk); };
         rt.trace = std::getenv("DFD_TRACE") != nullptr; rt.verify = std::getenv("DFD_VERIFY") != nullptr;
+        rt.verify_triangle = rt.verify && std::getenv("DFD_VERIFY_TRIANGLE") != nullptr;
         if (const char* m = std::getenv("DFD_EXPECT_MUL")) rt.expect_mul = std::atoi(m);
 
         struct Cleanup {

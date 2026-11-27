@@ -50,6 +50,13 @@ struct IDirect3DDevice9 : IUnknown {
     virtual HRESULT BeginScene() = 0;                                                                           // 41
     virtual HRESULT EndScene() = 0;                                                                             // 42
     virtual HRESULT Clear(DWORD, const D3DRECT*, DWORD, D3DCOLOR, float, DWORD) = 0;                            // 43
+    P(44) P(45) P(46) P(47) P(48) P(49) P(50) P(51) P(52) P(53) P(54) P(55) P(56) P(57) P(58) P(59) P(60) P(61) P(62) P(63) P(64) P(65) P(66) P(67) P(68) P(69) P(70) P(71) P(72) P(73) P(74) P(75) P(76) P(77) P(78) P(79) P(80) P(81) P(82)
+    virtual HRESULT DrawPrimitiveUP(unsigned, UINT, const void*, UINT) = 0;
+    P(84) P(85) P(86) P(87) P(88)
+    virtual HRESULT SetFVF(DWORD) = 0;
 };
 #define D3D_SDK_VERSION 32
 IDirect3D9* Direct3DCreate9(UINT);
+
+inline constexpr DWORD D3DFVF_XYZRHW = 0x04, D3DFVF_DIFFUSE = 0x40;
+inline constexpr unsigned D3DPT_TRIANGLELIST = 4;

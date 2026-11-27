@@ -119,7 +119,7 @@ void d3d9_create_device(X86Context& c, std::uint8_t* b) {
 }
 
 // ---- leitura do pixel (0,0) do back buffer antes do Present: confere o que o DXVK realmente desenhou
-bool read_pixel(IDirect3DDevice9* dev, u32* px) {
+bool read_pixels(IDirect3DDevice9* dev, u32& background, u32* triangle) {
     IDirect3DSurface9 *bb = nullptr, *sys = nullptr; bool ok = false;
     if (FAILED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)) || !bb) return false;
     D3DSURFACE_DESC d{};
@@ -127,7 +127,12 @@ bool read_pixel(IDirect3DDevice9* dev, u32* px) {
         SUCCEEDED(dev->CreateOffscreenPlainSurface(d.Width, d.Height, d.Format, D3DPOOL_SYSTEMMEM, &sys, nullptr)) && sys) {
         D3DLOCKED_RECT lr{};
         if (SUCCEEDED(dev->GetRenderTargetData(bb, sys)) && SUCCEEDED(sys->LockRect(&lr, nullptr, D3DLOCK_READONLY))) {
-            std::memcpy(px, lr.pBits, 4); sys->UnlockRect(); ok = true;
+            auto* bits = static_cast<const std::uint8_t*>(lr.pBits);
+            std::memcpy(&background, bits, sizeof(background));
+            ok = !triangle || (d.Width > 100 && d.Height > 100 && lr.Pitch >= 404);
+            if (triangle && ok)
+                std::memcpy(triangle, bits + 100 * lr.Pitch + 100 * sizeof(u32), sizeof(u32));
+            sys->UnlockRect();
         }
         sys->Release();
     }
@@ -169,17 +174,52 @@ void dev_present(X86Context& c, std::uint8_t* b) {
     auto& r = rt();
     if (r.verify) {                                   // antes do Present: com SwapEffect DISCARD o conteúdo pós-Present é indefinido
         u32 px = 0;
-        if (!read_pixel(dev, &px)) throw std::runtime_error("verificação: leitura do back buffer falhou");
+        u32 triangle = 0;
+        if (!read_pixels(dev, px, r.verify_triangle ? &triangle : nullptr)) throw std::runtime_error("verificação: leitura do back buffer falhou");
         const u32 want = r.expect_mul ? (0xFF000000u | ((r.presents * r.expect_mul) << 16) | (255u - r.presents * r.expect_mul)) : r.last_color;
         if (r.trace || r.presents % 30 == 0) std::fprintf(stderr, "[DFD] frame %u: pixel(0,0)=0x%06X esperado=0x%06X cor-do-Clear=0x%06X\n", r.presents, px & 0xFFFFFF, want & 0xFFFFFF, r.last_color & 0xFFFFFF);
         if ((px & 0xFFFFFF) != (want & 0xFFFFFF) || (r.last_color & 0xFFFFFF) != (want & 0xFFFFFF))
             throw std::runtime_error("verificação: pixel/cor divergem do esperado no frame " + std::to_string(r.presents));
+        if (r.verify_triangle && (triangle & 0xFFFFFF) != 0x00FF00)
+            throw std::runtime_error("O pixel interno do triângulo não ficou verde");
+        if (r.verify_triangle)
+            std::fprintf(stderr, "[DFD] triângulo: fundo=0x%06X interior=0x%06X\n",
+                         px & 0xFFFFFF, triangle & 0xFFFFFF);
         ++r.verified;
     }
     const HRESULT hr = dev->Present(src_g ? &s : nullptr, dst_g ? &d : nullptr, static_cast<HWND>(native_hwnd(wnd_g)), nullptr);
     if (FAILED(hr)) throw std::runtime_error("Present falhou: HRESULT 0x" + hx(static_cast<u32>(hr)));
     ++r.presents;
     if (r.window) r.window->pump();
+    ret(c, b, static_cast<u32>(hr), 5);
+}
+
+// O PoC usa exclusivamente vértices pré-transformados com cor difusa.
+constexpr DWORD triangle_fvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE;
+struct TriangleVertex {
+    float x, y, z, rhw;
+    u32 color;
+};
+static_assert(sizeof(TriangleVertex) == 20);
+
+void dev_set_fvf(X86Context& c, std::uint8_t* b) {
+    enter(c, "IDirect3DDevice9::SetFVF");
+    auto* dev = static_cast<IDirect3DDevice9*>(object(arg(c, b, 0), ComObject::Device).real);
+    const auto fvf = arg(c, b, 1);
+    if (fvf != triangle_fvf) throw std::runtime_error("SetFVF: formato fora do PoC");
+    ret(c, b, static_cast<u32>(dev->SetFVF(fvf)), 2);
+}
+
+void dev_draw_primitive_up(X86Context& c, std::uint8_t* b) {
+    enter(c, "IDirect3DDevice9::DrawPrimitiveUP");
+    auto* dev = static_cast<IDirect3DDevice9*>(object(arg(c, b, 0), ComObject::Device).real);
+    const auto vertices_va = arg(c, b, 3);
+    if (arg(c, b, 1) != D3DPT_TRIANGLELIST || arg(c, b, 2) != 1 ||
+        !vertices_va || arg(c, b, 4) != sizeof(TriangleVertex))
+        throw std::runtime_error("DrawPrimitiveUP: esperado um triângulo XYZRHW com cor");
+    std::array<TriangleVertex, 3> vertices{};
+    read_guest(b, vertices_va, vertices.data(), sizeof(vertices));
+    const auto hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, vertices.data(), sizeof(TriangleVertex));
     ret(c, b, static_cast<u32>(hr), 5);
 }
 
@@ -207,7 +247,9 @@ void check_layout() {
         {vslot(&IDirect3D9::CreateDevice), 16, "IDirect3D9::CreateDevice"},
         {vslot(&IDirect3DDevice9::Release), 2, "IDirect3DDevice9::Release"}, {vslot(&IDirect3DDevice9::Present), 17, "Present"},
         {vslot(&IDirect3DDevice9::GetBackBuffer), 18, "GetBackBuffer"}, {vslot(&IDirect3DDevice9::BeginScene), 41, "BeginScene"},
-        {vslot(&IDirect3DDevice9::EndScene), 42, "EndScene"}, {vslot(&IDirect3DDevice9::Clear), 43, "Clear"}};
+        {vslot(&IDirect3DDevice9::EndScene), 42, "EndScene"}, {vslot(&IDirect3DDevice9::Clear), 43, "Clear"},
+        {vslot(&IDirect3DDevice9::DrawPrimitiveUP), 83, "DrawPrimitiveUP"},
+        {vslot(&IDirect3DDevice9::SetFVF), 89, "SetFVF"}};
     for (const auto& e : k)
         if (e.got != e.want) throw std::runtime_error(std::string("índice de vtable diverge dos headers: ") + e.name + " = " + std::to_string(e.got));
 }
@@ -225,6 +267,7 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     auto dev = traps<1>(std::make_integer_sequence<unsigned, 119>{});
     dev[1] = &com_addref; dev[2] = &com_release; dev[17] = &dev_present;
     dev[41] = &dev_begin_scene; dev[42] = &dev_end_scene; dev[43] = &dev_clear;
+    dev[83] = &dev_draw_primitive_up; dev[89] = &dev_set_fvf;
     r.vtbl_d3d9 = alloc_vtable(r, d3d); r.vtbl_dev = alloc_vtable(r, dev);
     imports["d3d9.dll!direct3dcreate9"] = &hle_Direct3DCreate9;
 }

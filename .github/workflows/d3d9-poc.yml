@@ -57,6 +57,21 @@ jobs:
             exit 1
           fi
           grep -F 'pixel/cor divergem do esperado no frame 1' build-poc/controle.log
+      - name: Recompilar e validar triângulo
+        shell: bash
+        run: |
+          python3 tests/poc/make_pe.py --triangle --frames 3 build-poc/triangulo.exe
+          ./build/dfdrecomp --emit build-poc/triangulo.exe configs/example.toml build-poc/triangulo.json build-poc/gen-tri
+          cat build-poc/gen-tri/instrucoes_nao_suportadas.txt
+          test "$(wc -l < build-poc/gen-tri/instrucoes_nao_suportadas.txt)" -eq 1
+          cmake -S runtime -B build-rt -DDFD_GENERATED_DIR="$PWD/build-poc/gen-tri"
+          cmake --build build-rt --parallel 2
+          lib=$(find "$PWD/dxvk-poc/usr/lib" -name 'libdxvk_d3d9.so*' -print -quit)
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_VERIFY=1 DFD_VERIFY_TRIANGLE=1 DFD_EXPECT_MUL=2 \
+            ./build-rt/dfd_poc_run build-poc/triangulo.exe "$lib" 2>&1 | tee build-poc/triangulo.log
+          grep -F 'triângulo: fundo=0x0000FF interior=0x00FF00' build-poc/triangulo.log
+          grep -F 'Presents=3 verificados=3 saída=0' build-poc/triangulo.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
