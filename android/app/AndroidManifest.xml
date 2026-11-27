@@ -1,14 +1,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.contatg.dfdrecomp.turnip"
-    android:versionCode="2" android:versionName="0.2-turnip">
+    package="org.contatg.dfdrecomp.turnip.recovery"
+    android:versionCode="3" android:versionName="0.3-recovery">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
-    <application android:label="DFDRecomp Turnip" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-        android:extractNativeLibs="true">
-        <activity android:name="org.contatg.dfdrecomp.MainActivity" android:exported="true" android:screenOrientation="landscape">
+    <application android:label="DFDRecomp Recovery" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:extractNativeLibs="true" android:enableOnBackInvokedCallback="false">
+        <activity android:name="org.contatg.dfdrecomp.DriverLauncher" android:exported="true" android:screenOrientation="landscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name="org.contatg.dfdrecomp.MainActivity" android:exported="false"
+            android:process=":turnip" android:screenOrientation="landscape" />
+        <activity android:name="org.contatg.dfdrecomp.SystemRenderer" android:exported="false"
+            android:process=":vulkan" android:screenOrientation="landscape" />
     </application>
 </manifest>

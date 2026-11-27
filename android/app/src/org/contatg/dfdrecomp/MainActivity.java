@@ -1,14 +1,12 @@
 package org.contatg.dfdrecomp;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.widget.LinearLayout;
-import android.widget.ArrayAdapter;
-import android.widget.Button;
-import android.widget.Spinner;
 import android.widget.TextView;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -16,14 +14,14 @@ import java.io.InputStream;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
-public final class MainActivity extends Activity implements SurfaceHolder.Callback {
+public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     private TextView status;
     private int generation;
     private Surface surface;
-    private Spinner driverChoice;
-    private Button testButton;
-    private static final String[] DRIVERS = {
+    private boolean started;
+    private boolean completed;
+    static final String[] DRIVERS = {
         "Turnip Gen8 V36", "Turnip v26.3.0-R5", "Vulkan do sistema"
     };
     private static final String[] DRIVER_ASSETS = {"gen8", "r5"};
@@ -41,17 +39,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         status.setText("DFDRecomp · preparando DXVK Native");
         status.setTextIsSelectable(true);
         layout.addView(status);
-        LinearLayout controls = new LinearLayout(this);
-        driverChoice = new Spinner(this);
-        driverChoice.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, DRIVERS));
-        driverChoice.setSelection(0);
-        controls.addView(driverChoice, new LinearLayout.LayoutParams(0, -2, 1));
-        testButton = new Button(this);
-        testButton.setText("Testar driver");
-        testButton.setEnabled(false);
-        testButton.setOnClickListener(v -> startTest());
-        controls.addView(testButton);
-        layout.addView(controls);
         SurfaceView view = new SurfaceView(this);
         view.getHolder().addCallback(this);
         layout.addView(view, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -61,7 +48,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
         surface = holder.getSurface();
-        startTest();
+        if (!started) startTest();
     }
 
     private void copyAsset(String name, File file) throws Exception {
@@ -76,9 +63,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final Surface currentSurface = surface;
         if (currentSurface == null || !currentSurface.isValid()) return;
         final int token = ++generation;
-        final int selection = driverChoice.getSelectedItemPosition();
+        started = true;
+        final int selection = getIntent().getIntExtra(DriverLauncher.EXTRA_DRIVER, 2);
         final String mode = DRIVERS[selection];
-        testButton.setEnabled(false);
         status.setText("Testando " + mode);
         WORKER.execute(() -> {
             String message;
@@ -108,7 +95,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             runOnUiThread(() -> {
                 if (token == generation && !isDestroyed()) {
                     status.setText(result);
-                    testButton.setEnabled(true);
+                    completed = true;
+                    boolean success = result.endsWith("triângulo verificado");
+                    setResult(success ? RESULT_OK : DriverLauncher.RESULT_FAILED,
+                              new Intent().putExtra(DriverLauncher.EXTRA_MESSAGE, result));
+                    if (!success) finish();
                 }
             });
         });
@@ -118,6 +109,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         ++generation;
         surface = null;
-        testButton.setEnabled(false);
+    }
+    @Override public void onBackPressed() {
+        if (!completed) setResult(RESULT_FIRST_USER);
+        finish();
     }
 }

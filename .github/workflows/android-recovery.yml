@@ -1,0 +1,65 @@
+name: APK Recovery Android ARM64
+on:
+  push:
+    paths:
+      - '.github/workflows/android-recovery.yml'
+      - 'android/app/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - uses: actions/download-artifact@v4
+        with:
+          name: DFDRecomp-Turnip-ARM64
+          run-id: 46061117309
+          github-token: ${{ github.token }}
+          path: base-turnip
+      - name: Preparar Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Compilar launcher Recovery e assinar APK
+        shell: bash
+        run: |
+          base=base-turnip/DFDRecomp-Turnip-ARM64.apk
+          echo "0cb99d56a11188b103da0645fe824474fb5514104b72e6556c3bf5c56ac7cfdd  $base" | sha256sum -c
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          android_jar="$ANDROID_HOME/platforms/android-35/android.jar"
+          mkdir -p recovery-work/classes recovery-work/payload
+          unzip -oq "$base" 'lib/*' 'assets/*' -d recovery-work/payload
+          javac --release 8 -classpath "$android_jar" -d recovery-work/classes $(find android/app/src -name '*.java')
+          jar cf recovery-work/classes.jar -C recovery-work/classes .
+          "$bt/d8" --min-api 29 --lib "$android_jar" --output recovery-work/payload recovery-work/classes.jar
+          "$bt/aapt2" link -I "$android_jar" --manifest android/app/AndroidManifest.xml \
+            -A recovery-work/payload/assets -o recovery-work/unsigned.apk
+          (cd recovery-work/payload && zip -q -r ../unsigned.apk classes.dex lib)
+          "$bt/zipalign" -P 16 -f 4 recovery-work/unsigned.apk recovery-work/aligned.apk
+          keytool -genkeypair -keystore recovery-work/debug.jks -storepass android -keypass android \
+            -alias androiddebugkey -dname 'CN=Android Debug' -keyalg RSA -keysize 2048 -validity 10000
+          apk=recovery-work/DFDRecomp-Recovery-ARM64.apk
+          "$bt/apksigner" sign --ks recovery-work/debug.jks --ks-pass pass:android --key-pass pass:android \
+            --out "$apk" recovery-work/aligned.apk
+          "$bt/apksigner" verify --verbose "$apk"
+          "$bt/aapt2" dump xmltree "$apk" --file AndroidManifest.xml > recovery-work/manifest.txt
+          grep -F 'org.contatg.dfdrecomp.DriverLauncher' recovery-work/manifest.txt
+          grep -F '":turnip"' recovery-work/manifest.txt
+          grep -F '":vulkan"' recovery-work/manifest.txt
+          unzip -t "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DFDRecomp-Recovery-ARM64
+          path: recovery-work/DFDRecomp-Recovery-ARM64.apk
+          if-no-files-found: error
