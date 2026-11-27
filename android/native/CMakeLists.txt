@@ -22,3 +22,5 @@ target_include_directories(dfd_android PRIVATE
 target_include_directories(dfd_android SYSTEM PRIVATE
   "${DFD_DXVK_SOURCE}/include/native/windows" "${DFD_DXVK_SOURCE}/include/native/directx")
 target_link_libraries(dfd_android PRIVATE android log dl)
+
+add_subdirectory(software)

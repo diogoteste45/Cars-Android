@@ -33,7 +33,7 @@ struct IDirect3DSurface9 : IUnknown {
     virtual HRESULT GetDesc(D3DSURFACE_DESC*) = 0; virtual HRESULT LockRect(D3DLOCKED_RECT*, const RECT*, DWORD) = 0; virtual HRESULT UnlockRect() = 0;
 };
 struct IDirect3DDevice9;
-#define P(n) virtual HRESULT p##n() = 0;
+#define P(n) virtual HRESULT p##n() { return -1; }
 struct IDirect3D9 : IUnknown {
     P(3) P(4) P(5) P(6) P(7) P(8) P(9) P(10) P(11) P(12) P(13) P(14) P(15)
     virtual HRESULT CreateDevice(UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*, IDirect3DDevice9**) = 0;

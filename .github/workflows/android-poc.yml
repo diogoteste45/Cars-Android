@@ -123,6 +123,7 @@ jobs:
             -DDFD_GENERATED_DIR="$PWD/apk-work/gen" -DDFD_DXVK_SOURCE="$PWD/apk-work/dxvk"
           cmake --build apk-work/native --parallel 2
           cp apk-work/native/libdfd_android.so apk-work/payload/lib/arm64-v8a/
+          cp apk-work/native/software/libdfd_software.so apk-work/payload/lib/arm64-v8a/
           "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded apk-work/payload/lib/arm64-v8a/libdfd_android.so
       - name: Empacotar, assinar e verificar APK
         shell: bash

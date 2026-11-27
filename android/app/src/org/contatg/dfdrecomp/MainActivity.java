@@ -22,10 +22,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private boolean started;
     private boolean completed;
     static final String[] DRIVERS = {
-        "Turnip Gen8 V36", "Turnip v26.3.0-R5", "Vulkan do sistema"
+        "Turnip Gen8 V36", "Turnip v26.3.0-R5", "Vulkan do sistema", "CPU (sem Vulkan)"
     };
     private static final String[] DRIVER_ASSETS = {"gen8", "r5"};
 
+    private static native String runSoftware(Surface surface, String pe);
     private static native String runPoC(Surface surface, String pe, String library,
                                         String hooks, String driver, String mode);
 
@@ -70,7 +71,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         WORKER.execute(() -> {
             String message;
             try {
-                System.loadLibrary("dfd_android");
+                System.loadLibrary(selection == 3 ? "dfd_software" : "dfd_android");
                 File fixture = new File(getCacheDir(), "triangulo.exe");
                 copyAsset("triangulo.exe", fixture);
                 String driver = "";
@@ -85,9 +86,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 }
                 String hooks = getApplicationInfo().nativeLibraryDir;
                 File dxvk = new File(hooks, "libdxvk_d3d9.so");
-                message = currentSurface.isValid()
-                        ? runPoC(currentSurface, fixture.getPath(), dxvk.getPath(), hooks, driver, mode)
-                        : "Superfície indisponível.";
+                if (!currentSurface.isValid()) message = "Superfície indisponível.";
+                else if (selection == 3) message = runSoftware(currentSurface, fixture.getPath());
+                else message = runPoC(currentSurface, fixture.getPath(), dxvk.getPath(), hooks, driver, mode);
             } catch (Exception | LinkageError e) {
                 message = "Falha no teste. " + e.getMessage();
             }

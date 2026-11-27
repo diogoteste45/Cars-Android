@@ -71,7 +71,7 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
     } catch (const std::exception& e) { std::cerr << "[ERRO] " << e.what() << '\n'; return 2; }
 }
 
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(DFD_RUNNER_NO_MAIN)
 int main(int argc, char** argv) {
     if (argc != 3) { std::cerr << "Uso: dfd_poc_run <jogo.exe> <libdxvk_d3d9.so>\n"; return 2; }
     if (setenv("DXVK_WSI_DRIVER", "SDL2", 1) != 0) {
