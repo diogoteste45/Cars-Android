@@ -65,5 +65,6 @@ void init_d3d9(Runtime&, ImportTable&);               // vtables + imports de d3
 void init_win32(ImportTable&);                        // CreateWindowExA, Sleep, ExitProcess
 void release_all(Runtime&);                           // devolve referências COM vazadas, dispositivos primeiro
 std::string lower(std::string s);
+int run_guest(const char* pe_path, const char* library_path, WindowBackend& window);
 std::unique_ptr<WindowBackend> make_sdl2_window();   // window_sdl2.cpp
 }

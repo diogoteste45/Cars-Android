@@ -237,6 +237,7 @@ template <std::size_t N> u32 alloc_vtable(Runtime& r, const std::array<X86Handle
     return v;
 }
 // Itanium ABI (Linux x64): ponteiro para método virtual = 1 + deslocamento na vtable. Confere os índices contra os headers reais.
+#ifndef __ANDROID__
 template <class M> unsigned vslot(M m) {
     static_assert(sizeof(M) == 2 * sizeof(void*));
     std::uintptr_t w[2]; std::memcpy(w, &m, sizeof m); return static_cast<unsigned>((w[0] - 1) / sizeof(void*));
@@ -253,6 +254,7 @@ void check_layout() {
     for (const auto& e : k)
         if (e.got != e.want) throw std::runtime_error(std::string("índice de vtable diverge dos headers: ") + e.name + " = " + std::to_string(e.got));
 }
+#endif
 }  // namespace
 
 u32 alloc_thunk(Runtime& r, X86Handler h) {
@@ -261,7 +263,10 @@ u32 alloc_thunk(Runtime& r, X86Handler h) {
     return a;
 }
 void init_d3d9(Runtime& r, ImportTable& imports) {
-    g_rt = &r; check_layout();
+#ifndef __ANDROID__
+    check_layout();
+#endif
+    g_rt = &r;
     auto d3d = traps<0>(std::make_integer_sequence<unsigned, 17>{});
     d3d[1] = &com_addref; d3d[2] = &com_release; d3d[16] = &d3d9_create_device;
     auto dev = traps<1>(std::make_integer_sequence<unsigned, 119>{});

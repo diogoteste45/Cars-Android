@@ -7,15 +7,10 @@
 #include <cstring>
 #include <iostream>
 
-int main(int argc, char** argv) {
+int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBackend& window) {
     using namespace dfd;
-    if (argc != 3) { std::cerr << "Uso: dfd_poc_run <jogo.exe> <libdxvk_d3d9.so>\n"; return 2; }
-    if (setenv("DXVK_WSI_DRIVER", "SDL2", 1) != 0) {
-        std::cerr << "Falha ao selecionar o backend SDL2 do DXVK Native\n";
-        return 2;
-    }
     try {
-        const auto pe = Pe::load(argv[1]);
+        const auto pe = Pe::load(pe_path);
         hle::GuestSpace gs;
         gs.map_rw(pe.image_base, pe.image_size);
         if (auto h = pe.view(0); !h.empty()) std::memcpy(gs.base + pe.image_base, h.data(), h.size());
@@ -35,8 +30,8 @@ int main(int argc, char** argv) {
         dfd_registrar_funcoes(*table);                         // funções geradas, por endereço x86
         rt.table = table.get();
 
-        auto window = hle::make_sdl2_window(); rt.window = window.get();
-        graphics::DxvkD3d9 backend(argv[2]);
+        rt.window = &window;
+        graphics::DxvkD3d9 backend(library_path);
         rt.create_d3d9 = [&](unsigned sdk) -> void* { return backend.create_instance(sdk); };
         rt.trace = std::getenv("DFD_TRACE") != nullptr; rt.verify = std::getenv("DFD_VERIFY") != nullptr;
         rt.verify_triangle = rt.verify && std::getenv("DFD_VERIFY_TRIANGLE") != nullptr;
@@ -75,3 +70,20 @@ int main(int argc, char** argv) {
         return code;
     } catch (const std::exception& e) { std::cerr << "[ERRO] " << e.what() << '\n'; return 2; }
 }
+
+#ifndef __ANDROID__
+int main(int argc, char** argv) {
+    if (argc != 3) { std::cerr << "Uso: dfd_poc_run <jogo.exe> <libdxvk_d3d9.so>\n"; return 2; }
+    if (setenv("DXVK_WSI_DRIVER", "SDL2", 1) != 0) {
+        std::cerr << "Falha ao selecionar o backend SDL2 do DXVK Native\n";
+        return 2;
+    }
+    try {
+        auto window = dfd::hle::make_sdl2_window();
+        return dfd::hle::run_guest(argv[1], argv[2], *window);
+    } catch (const std::exception& e) {
+        std::cerr << "[ERRO] " << e.what() << '\n';
+        return 2;
+    }
+}
+#endif
