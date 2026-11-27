@@ -1,0 +1,76 @@
+// dfd_poc_run <jogo.exe> <libdxvk_d3d9.so>: mapeia o PE32 no espaço convidado, liga as importações ao dispatch e executa o entry recompilado.
+#include "hle.hpp"
+#include "dfd/pe.hpp"
+#include "dxvk_d3d9.hpp"
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+
+int main(int argc, char** argv) {
+    using namespace dfd;
+    if (argc != 3) { std::cerr << "Uso: dfd_poc_run <jogo.exe> <libdxvk_d3d9.so>\n"; return 2; }
+    if (setenv("DXVK_WSI_DRIVER", "SDL2", 1) != 0) {
+        std::cerr << "Falha ao selecionar o backend SDL2 do DXVK Native\n";
+        return 2;
+    }
+    try {
+        const auto pe = Pe::load(argv[1]);
+        hle::GuestSpace gs;
+        gs.map_rw(pe.image_base, pe.image_size);
+        if (auto h = pe.view(0); !h.empty()) std::memcpy(gs.base + pe.image_base, h.data(), h.size());
+        hle::Runtime rt; rt.base = gs.base;
+        for (const auto& s : pe.sections) {
+            auto v = pe.view(s.rva);
+            const std::size_t n = std::min<std::size_t>(v.size(), s.virtual_size ? std::min(s.virtual_size, s.raw_size) : s.raw_size);
+            if (n) std::memcpy(gs.base + pe.image_base + s.rva, v.data(), n);
+            if (s.executable()) {
+                const u32 b = pe.image_base + s.rva, e = b + std::max(s.virtual_size, s.raw_size);
+                rt.text_begin = rt.text_begin ? std::min(rt.text_begin, b) : b; rt.text_end = std::max(rt.text_end, e);
+            }
+        }
+        gs.map_rw(0x00200000, 0x00100000);                     // pilha do convidado
+        gs.map_rw(rt.heap, rt.heap_end - rt.heap);             // objetos COM e vtables
+        auto table = std::make_unique<X86Dispatch>();          // 8 MiB: fora da pilha do host
+        dfd_registrar_funcoes(*table);                         // funções geradas, por endereço x86
+        rt.table = table.get();
+
+        auto window = hle::make_sdl2_window(); rt.window = window.get();
+        graphics::DxvkD3d9 backend(argv[2]);
+        rt.create_d3d9 = [&](unsigned sdk) -> void* { return backend.create_instance(sdk); };
+        rt.trace = std::getenv("DFD_TRACE") != nullptr; rt.verify = std::getenv("DFD_VERIFY") != nullptr;
+        if (const char* m = std::getenv("DFD_EXPECT_MUL")) rt.expect_mul = std::atoi(m);
+
+        struct Cleanup {
+            hle::Runtime& rt;
+            ~Cleanup() {
+                hle::release_all(rt);
+                for (const auto& [handle, native] : rt.hwnds) {
+                    (void)handle;
+                    rt.window->destroy(native);
+                }
+            }
+        } cleanup{rt};
+        hle::ImportTable imports; hle::init_win32(imports); hle::init_d3d9(rt, imports);
+        for (const auto& imp : pe.imports) {                   // preenche a IAT com endereços de thunk registrados no dispatch
+            auto it = imports.find(hle::lower(imp.dll) + "!" + hle::lower(imp.name));
+            if (it == imports.end()) throw std::runtime_error("import sem HLE: " + imp.dll + "!" + imp.name);
+            dfd_store32(rt.base, imp.iat_va, hle::alloc_thunk(rt, it->second));
+        }
+
+        X86Context ctx; ctx.dispatch = table.get();
+        constexpr u32 sentinel = 0x7EFF0000;
+        ctx.esp = 0x002FFFF0 - 4; dfd_store32(rt.base, ctx.esp, sentinel);
+        auto entry = dfd_lookup(ctx, pe.image_base + pe.entry_rva);
+        if (!entry) throw std::runtime_error("entry sem função gerada");
+        int code = 0;
+        try {
+            entry(ctx, rt.base);
+            if (ctx.eip_atual != sentinel) throw std::runtime_error("retorno do entry divergente");
+            code = static_cast<int>(ctx.eax);
+        } catch (const hle::GuestExit& e) { code = e.code; }
+        std::cerr << "[DFD] Presents=" << rt.presents << " verificados=" << rt.verified << " saída=" << code << '\n';
+        if (rt.verify && (rt.verified != rt.presents || !rt.presents)) return 3;
+        return code;
+    } catch (const std::exception& e) { std::cerr << "[ERRO] " << e.what() << '\n'; return 2; }
+}

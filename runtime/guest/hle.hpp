@@ -1,0 +1,68 @@
+#pragma once
+// HLE do convidado x86: espaço de 4 GiB, objetos COM de 32 bits e thunks no X86Dispatch.
+// Inclui o dfd_runtime.hpp produzido por `dfdrecomp --emit` (X86Context, X86Dispatch, dfd_register...).
+#include "dfd_runtime.hpp"
+#include <sys/mman.h>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+
+namespace dfd::hle {
+using u32 = std::uint32_t;
+
+struct GuestExit { int code; };                       // ExitProcess / fechar janela
+
+struct WindowBackend {                                // única fronteira com SDL2 (ou GLFW/SDL3)
+    virtual ~WindowBackend() = default;
+    virtual void* create(const char* title, int x, int y, int w, int h) = 0;  // HWND nativo do DXVK Native
+    virtual void pump() = 0;
+    virtual void destroy(void* native) = 0;
+};
+
+struct GuestSpace {                                   // base + endereço_convidado = ponteiro do host
+    std::uint8_t* base = nullptr;
+    GuestSpace() {
+        void* p = mmap(nullptr, std::size_t{1} << 32, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (p == MAP_FAILED) throw std::runtime_error("mmap de 4 GiB falhou");
+        base = static_cast<std::uint8_t*>(p);
+    }
+    ~GuestSpace() { if (base) munmap(base, std::size_t{1} << 32); }
+    GuestSpace(const GuestSpace&) = delete; GuestSpace& operator=(const GuestSpace&) = delete;
+    void map_rw(u32 addr, u32 size) {
+        const u32 a = addr & ~4095u; const std::uint64_t end = (std::uint64_t{addr} + size + 4095) & ~std::uint64_t{4095};
+        if (mprotect(base + a, end - a, PROT_READ | PROT_WRITE)) throw std::runtime_error("mprotect do espaço convidado falhou");
+    }
+};
+
+struct ComObject { enum Kind : std::uint8_t { D3D9, Device } kind; void* real; unsigned guest_refs = 1; };
+
+struct Runtime {
+    std::uint8_t* base = nullptr;
+    X86Dispatch* table = nullptr;
+    WindowBackend* window = nullptr;
+    std::function<void*(unsigned)> create_d3d9;       // devolve IDirect3D9* nativo (uma referência nova)
+    u32 heap = 0x10000000, heap_end = 0x10100000;     // objetos e vtables do convidado
+    u32 thunk = 0x7F000000;                           // endereços sem memória: só chaves do dispatch
+    std::unordered_map<u32, void*> hwnds; u32 next_hwnd = 0x00010000;
+    std::unordered_map<u32, ComObject> com;
+    u32 vtbl_d3d9 = 0, vtbl_dev = 0;
+    bool trace = false, verify = false;               // DFD_TRACE, DFD_VERIFY
+    u32 text_begin = 0, text_end = 0;                 // faixa do .text recompilado (prova de origem)
+    int expect_mul = 0;                               // DFD_EXPECT_MUL: confere a fórmula de cor do PoC
+    unsigned presents = 0, verified = 0; u32 last_color = 0;
+};
+extern Runtime* g_rt;
+
+using ImportTable = std::map<std::string, X86Handler>;  // "dll.dll!Nome" em minúsculas
+u32  alloc_thunk(Runtime&, X86Handler);
+void init_d3d9(Runtime&, ImportTable&);               // vtables + imports de d3d9.dll
+void init_win32(ImportTable&);                        // CreateWindowExA, Sleep, ExitProcess
+void release_all(Runtime&);                           // devolve referências COM vazadas, dispositivos primeiro
+std::string lower(std::string s);
+std::unique_ptr<WindowBackend> make_sdl2_window();   // window_sdl2.cpp
+}

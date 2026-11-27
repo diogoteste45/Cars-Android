@@ -10,6 +10,7 @@ namespace dfd::graphics {
 struct DxvkD3d9::Impl {
     void* library = nullptr;
     IDirect3D9* d3d9 = nullptr;
+    decltype(&Direct3DCreate9) create = nullptr;
 
     ~Impl() {
         if (d3d9) d3d9->Release();
@@ -35,6 +36,7 @@ DxvkD3d9::DxvkD3d9(const char* library_path) : impl_(std::make_unique<Impl>()) {
         throw std::runtime_error(std::string("Falha ao resolver Direct3DCreate9: ") + error);
     }
     if (!create) throw std::runtime_error("Exportação Direct3DCreate9 indisponível");
+    impl_->create = create;
 
     impl_->d3d9 = create(D3D_SDK_VERSION);
     if (!impl_->d3d9)
@@ -42,6 +44,10 @@ DxvkD3d9::DxvkD3d9(const char* library_path) : impl_(std::make_unique<Impl>()) {
 }
 
 DxvkD3d9::~DxvkD3d9() = default;
+
+IDirect3D9* DxvkD3d9::create_instance(unsigned sdk_version) const {
+    return impl_->create(sdk_version);
+}
 
 IDirect3D9& DxvkD3d9::native() const noexcept {
     return *impl_->d3d9;

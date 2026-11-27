@@ -1,0 +1,121 @@
+// Teste de host do HLE D3D9 contra um MOCK do d3d9.h, usando o X86Dispatch/x86_icall/dfd_load32 REAIS do gerador.
+// Reproduz, no host, exatamente o protocolo que o código gerado usa em CALL indireto (push args, push retorno, x86_icall, checa eip_atual).
+#include "hle.hpp"
+#include <d3d9.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <vector>
+using namespace dfd::hle;
+#define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FALHOU %s:%d: %s\n", __FILE__, __LINE__, #c); std::exit(1); } } while (0)
+
+struct MockSurface : IDirect3DSurface9 {
+    ULONG ref = 1; std::vector<uint32_t> px; UINT w = 8, h = 8;
+    HRESULT QueryInterface(const void*, void**) override { return -1; }
+    ULONG AddRef() override { return ++ref; }
+    ULONG Release() override { ULONG r = --ref; if (!r) delete this; return r; }
+    HRESULT GetDesc(D3DSURFACE_DESC* d) override { d->Format = D3DFMT_X8R8G8B8; d->Width = w; d->Height = h; return 0; }
+    HRESULT LockRect(D3DLOCKED_RECT* l, const RECT*, DWORD) override { l->Pitch = int(w * 4); l->pBits = px.data(); return 0; }
+    HRESULT UnlockRect() override { return 0; }
+};
+static int live_objects = 0;
+struct MockDevice : IDirect3DDevice9 {
+    ULONG ref = 1; uint32_t back = 0; unsigned clears = 0, presents = 0; D3DCOLOR last = 0; DWORD last_flags = 0; HWND present_wnd = nullptr;
+    MockDevice() { ++live_objects; } ~MockDevice() { --live_objects; }
+    HRESULT QueryInterface(const void*, void**) override { return -1; }
+    ULONG AddRef() override { return ++ref; }
+    ULONG Release() override { ULONG r = --ref; if (!r) delete this; return r; }
+#define S(n) HRESULT p##n() override { return -1; }
+    S(3) S(4) S(5) S(6) S(7) S(8) S(9) S(10) S(11) S(12) S(13) S(14) S(15) S(16) S(19) S(20) S(21) S(22) S(23) S(24) S(25) S(26) S(27) S(28) S(29) S(30) S(31) S(33) S(34) S(35) S(37) S(38) S(39) S(40)
+    HRESULT Present(const RECT*, const RECT*, HWND w, const void*) override { ++presents; present_wnd = w; return 0; }
+    HRESULT GetBackBuffer(UINT, UINT, D3DBACKBUFFER_TYPE, IDirect3DSurface9** o) override { auto* s = new MockSurface; s->px.assign(64, back); *o = s; return 0; }
+    HRESULT GetRenderTargetData(IDirect3DSurface9* a, IDirect3DSurface9* b) override { static_cast<MockSurface*>(b)->px = static_cast<MockSurface*>(a)->px; return 0; }
+    HRESULT CreateOffscreenPlainSurface(UINT w, UINT h, D3DFORMAT, D3DPOOL, IDirect3DSurface9** o, void*) override { auto* s = new MockSurface; s->w = w; s->h = h; s->px.assign(w * h, 0); *o = s; return 0; }
+    HRESULT BeginScene() override { return 0; } HRESULT EndScene() override { return 0; }
+    HRESULT Clear(DWORD, const D3DRECT*, DWORD f, D3DCOLOR c, float, DWORD) override { ++clears; last = c; last_flags = f; if (f & D3DCLEAR_TARGET) back = c; return 0; }
+};
+#undef S
+#define S(n) HRESULT p##n() override { return -1; }
+struct MockD3D9 : IDirect3D9 {
+    ULONG ref = 1; D3DPRESENT_PARAMETERS pp{}; HWND focus = nullptr; DWORD flags = 0; UINT adapter = 9; D3DDEVTYPE type{}; MockDevice* dev = nullptr; D3DPRESENT_PARAMETERS pp_after{};
+    MockD3D9() { ++live_objects; } ~MockD3D9() { --live_objects; }
+    HRESULT QueryInterface(const void*, void**) override { return -1; }
+    ULONG AddRef() override { return ++ref; }
+    ULONG Release() override { ULONG r = --ref; if (!r) delete this; return r; }
+    S(3) S(4) S(5) S(6) S(7) S(8) S(9) S(10) S(11) S(12) S(13) S(14) S(15)
+    HRESULT CreateDevice(UINT a, D3DDEVTYPE t, HWND f, DWORD fl, D3DPRESENT_PARAMETERS* p, IDirect3DDevice9** o) override {
+        adapter = a; type = t; focus = f; flags = fl; pp = *p; dev = new MockDevice; *o = dev;
+        p->BackBufferWidth = 640; p->BackBufferHeight = 480; pp_after = *p; return 0;
+    }
+};
+struct FakeWindow : WindowBackend {
+    int created = 0, pumped = 0; int dummy = 0;
+    void* create(const char* t, int, int, int w, int h) override { ++created; title = t; ww = w; wh = h; return &dummy; }
+    void pump() override { ++pumped; } void destroy(void*) override {}
+    std::string title; int ww = 0, wh = 0;
+};
+
+static u32 call_stdcall(X86Context& c, std::uint8_t* b, u32 target, std::initializer_list<u32> args, u32 ret_addr) {
+    const u32 esp0 = c.esp, ebx = c.ebx, esi = c.esi, edi = c.edi, ebp = c.ebp;
+    std::vector<u32> v(args); for (auto it = v.rbegin(); it != v.rend(); ++it) { c.esp -= 4; dfd_store32(b, c.esp, *it); }
+    c.esp -= 4; dfd_store32(b, c.esp, ret_addr);
+    c.eip_atual = 0x40100A;                                  // o gerador grava o IP da instrução CALL antes de x86_icall
+    x86_icall(c, b, target);
+    CHECK(c.eip_atual == ret_addr);                          // = o `if(ctx.eip_atual != ret) x86_trap` do gerador
+    CHECK(c.esp == esp0);                                    // stdcall: o callee desempilhou retorno + argumentos
+    CHECK(c.ebx == ebx && c.esi == esi && c.edi == edi && c.ebp == ebp);   // registradores callee-saved intactos
+    return c.eax;
+}
+
+int main() {
+    GuestSpace gs; Runtime rt; rt.base = gs.base; rt.text_begin = 0x401000; rt.text_end = 0x4011C0;   // call-site 0x40100A dentro da faixa
+    gs.map_rw(0x00200000, 0x100000); gs.map_rw(rt.heap, rt.heap_end - rt.heap); gs.map_rw(0x00401000, 0x3000);
+    auto table = std::make_unique<X86Dispatch>(); rt.table = table.get();
+    FakeWindow win; rt.window = &win; rt.verify = true; rt.expect_mul = 2;
+    MockD3D9* mock = nullptr;
+    rt.create_d3d9 = [&](unsigned sdk) -> void* { CHECK(sdk == 32); mock = new MockD3D9; return mock; };
+    ImportTable imp; init_win32(imp); init_d3d9(rt, imp);
+    X86Context c; c.dispatch = table.get(); c.esp = 0x002FFFF0; c.ebx = 0xB0B0B0B0; c.esi = 0x51515151; c.edi = 0xD1D1D1D1; c.ebp = 0xEBEBEBEB;
+    std::uint8_t* b = gs.base;
+    const u32 T_CWE = alloc_thunk(rt, imp["user32.dll!createwindowexa"]), T_D3D = alloc_thunk(rt, imp["d3d9.dll!direct3dcreate9"]);
+    const u32 RET = 0x401050;
+    std::memcpy(b + 0x402100, "STATIC", 7); std::memcpy(b + 0x402110, "DFD PoC D3D9", 13);   // strings no "rdata" do convidado
+
+    const u32 hwnd = call_stdcall(c, b, T_CWE, {0, 0x402100, 0x402110, 0x10CF0000, 100, 100, 640, 480, 0, 0, 0, 0}, RET);
+    CHECK(hwnd != 0 && hwnd < 0x100000 && win.created == 1 && win.title == "DFD PoC D3D9" && win.ww == 640);   // handle convidado, nunca ponteiro do host
+    const u32 d3d = call_stdcall(c, b, T_D3D, {32}, RET);
+    CHECK(d3d >= rt.heap - 0x100000 && mock && mock->ref == 1);
+    const u32 vt = dfd_load32(b, d3d);
+    // D3DPRESENT_PARAMETERS de 32 bits no convidado (56 bytes), igual ao montado pelo PE de teste
+    const u32 pp = 0x002FF000, outp = 0x002FF100;
+    const u32 f[14] = {640, 480, 22, 1, 0, 0, 1, hwnd, 1, 0, 0, 0, 0, 0}; for (int i = 0; i < 14; ++i) dfd_store32(b, pp + 4 * i, f[i]);
+    CHECK(call_stdcall(c, b, dfd_load32(b, vt + 0x40), {d3d, 0, 1, hwnd, 0x20, pp, outp}, RET) == 0);   // CreateDevice
+    CHECK(mock->adapter == 0 && mock->type == D3DDEVTYPE_HAL && mock->flags == 0x20 && mock->focus == &win.dummy);
+    CHECK(mock->pp.BackBufferWidth == 640 && mock->pp.BackBufferHeight == 480 && mock->pp.BackBufferFormat == D3DFMT_X8R8G8B8);
+    CHECK(mock->pp.BackBufferCount == 1 && mock->pp.SwapEffect == D3DSWAPEFFECT_DISCARD && mock->pp.Windowed == 1 && mock->pp.hDeviceWindow == &win.dummy);
+    CHECK(sizeof(D3DPRESENT_PARAMETERS) == 64 && sizeof(u32) * 14 == 56);                              // host x64 != guest x86: por isso a conversão é campo a campo
+    const u32 dev = dfd_load32(b, outp); CHECK(dev != 0 && dfd_load32(b, pp + 28) == hwnd);           // hDeviceWindow permanece o handle convidado
+    const u32 dvt = dfd_load32(b, dev); CHECK(dvt == rt.vtbl_dev && vt == rt.vtbl_d3d9);
+    for (unsigned i = 0; i < 120; ++i) {                                                                // mesmo laço do PE de teste
+        const u32 color = 0xFF000000u | ((i * 2) << 16) | (255u - i * 2);
+        CHECK(call_stdcall(c, b, dfd_load32(b, dvt + 0xAC), {dev, 0, 0, 1, color, 0x3F800000, 0}, RET) == 0);
+        CHECK(mock->dev->last == color && mock->dev->last_flags == 1);
+        CHECK(call_stdcall(c, b, dfd_load32(b, dvt + 0x44), {dev, 0, 0, 0, 0}, RET) == 0);
+    }
+    CHECK(mock->dev->clears == 120 && mock->dev->presents == 120 && rt.presents == 120 && rt.verified == 120 && win.pumped == 120);
+    // slot sem implementação -> trap explícito
+    try { call_stdcall(c, b, dfd_load32(b, dvt + 44 * 4), {dev}, RET); CHECK(false); } catch (const std::runtime_error& e) { CHECK(std::string(e.what()).find("slot 44") != std::string::npos); }
+    c.esp = 0x002FFFF0;
+    // this de outra interface -> erro, não UB
+    try { call_stdcall(c, b, dfd_load32(b, dvt + 0xAC), {d3d, 0, 0, 1, 0, 0, 0}, RET); CHECK(false); } catch (const std::runtime_error&) {}
+    c.esp = 0x002FFFF0;
+    // chamada vinda de fora do .text recompilado -> erro de proveniência
+    { c.eip_atual = 0; std::vector<u32> a{dev}; c.esp -= 8; dfd_store32(b, c.esp + 4, dev); dfd_store32(b, c.esp, RET);
+      try { c.eip_atual = 0x500000; x86_icall(c, b, dfd_load32(b, dvt + 0x08)); CHECK(false); } catch (const std::runtime_error& e) { CHECK(std::string(e.what()).find("fora do .text") != std::string::npos); } c.esp = 0x002FFFF0; }
+    CHECK(call_stdcall(c, b, dfd_load32(b, dvt + 8), {dev}, RET) == 0);        // Release do dispositivo -> 0
+    CHECK(dfd_load32(b, dev) == 0);                                            // vtbl zerada após o último Release
+    CHECK(call_stdcall(c, b, dfd_load32(b, vt + 8), {d3d}, RET) == 0);
+    CHECK(live_objects == 0 && rt.com.empty());
+    std::puts("OK: HLE D3D9 (mock) — 120 frames, convenção stdcall, conversão de PP, handles, traps");
+}

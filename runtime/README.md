@@ -18,3 +18,14 @@ No Android, o mesmo projeto CMake pode ser configurado com o toolchain do NDK e 
 A API deste módulo é do host. A integração do convidado x86 precisa manter handles e vtables de 32 bits em memória convidada e encaminhar as chamadas para os objetos COM nativos. Criação de dispositivo, superfícies e apresentação fazem parte dessa integração. A validação diferencial com Unicorn continua necessária antes de validar a execução de um jogo recompilado.
 
 Referências: [DXVK](https://github.com/doitsujin/dxvk#dxvk-native) e [RunnerRecompiled](https://github.com/singlemate/RunnerRecompiled).
+
+
+## PoC PE32 recompilado
+
+O runner experimental em `guest/` mapeia o PE no endereço original, preenche a IAT e chama o entry point em C++ gerado. O PoC usa `Direct3DCreate9`, `CreateDevice`, `Clear`, `Present` e `Release` através de objetos COM de 32 bits no convidado. A integração de janela usa SDL2.
+
+O workflow `d3d9-poc.yml` usa o pacote Linux x64 do DXVK Native 3.1.1 com headers da mesma revisão, SDL2, Xvfb e Vulkan por software. O teste lê o pixel do back buffer para 120 frames e inclui um controle negativo que executa o mesmo C++ gerado com outro valor esperado.
+
+Para testar localmente, gere o PE32 com `python3 tests/poc/make_pe.py build-poc/dfd_d3d9_poc.exe` (crie o diretório primeiro), execute `dfdrecomp --emit` e configure `runtime/` com `-DDFD_BUILD_POC_RUN=ON`, `-DDFD_GENERATED_DIR=/caminho/absoluto/gen` e os headers DXVK Native. Execute `dfd_poc_run <PE32> <biblioteca DXVK Native>` com `DFD_VERIFY=1 DFD_EXPECT_MUL=2`. O teste sem DXVK, SDL2 nem GPU pode ser executado com `sh tests/poc/run_host_test.sh`.
+
+Execute apenas fixtures PE32 conhecidas. Este runner de teste usa mapeamento fixo, um contexto global de execução e suporte parcial às APIs de janela e D3D9. O runtime Android e a validação diferencial com Unicorn são marcos separados.
