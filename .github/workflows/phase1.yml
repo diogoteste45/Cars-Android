@@ -63,7 +63,7 @@ jobs:
 
   cars-bringup:
     if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'CI Cars: medir entrada privada'))) && github.ref == 'refs/heads/cars-marco-0' && github.repository == 'diogoteste45/DFDRecomp' && github.event.repository.private
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == 'dcb11bfa8e13db5a101a5ca9c195a53b795890ef')) && github.ref == 'refs/heads/cars-marco-0' && github.repository == 'diogoteste45/DFDRecomp' && github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
