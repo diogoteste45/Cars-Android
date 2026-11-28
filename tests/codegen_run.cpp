@@ -32,7 +32,40 @@ extern "C" void __imp__sub_00401030(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_00401038(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_0040100C(X86Context&, std::uint8_t*);
 void hook(X86Context& c,std::uint8_t* mem) {c.eax=99;c.eip_atual=dfd_load32(mem,c.esp);c.esp+=4;}
-int main(){std::array<std::uint8_t,256> mem{};mem[32]=0x78;mem[33]=0x56;mem[34]=0x34;mem[35]=0x12;X86Context c;c.esp=32;c.cf=1;__imp__sub_00401000(c,mem.data());if(c.eax!=0x12345679 || c.ecx!=0x12345678 || c.esp!=36 || c.eip_atual!=0x12345678 || c.cf!=0 || c.zf!=0 || c.sf!=0 || c.of!=0 || c.pf!=0){std::cerr<<"Estado x86 incorreto\n";return 1;}X86Context t;t.esp=32;t.ebp=0xaabbccddu;t.eax=0x13579bdfu;t.zf=1;__imp__sub_00401040(t,mem.data());if(t.esp!=44 || t.eip_atual!=0x12345678 || t.ebp!=0xaabbccddu || t.edx!=0x13579bdfu || t.zf!=1 || mem[24]!=0xdf || mem[27]!=0x13) return 4;X86Context call;call.esp=32;__imp__sub_00401080(call,mem.data());if(call.eax!=42 || call.esp!=36 || call.eip_atual!=0x12345678 || mem[28]!=0x85 || mem[29]!=0x10 || mem[30]!=0x40 || mem[31]!=0) return 5;
+extern "C" void __imp__sub_00401060(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401065(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_0040106A(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_0040106E(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401071(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401075(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401078(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401090(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004010A8(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004010B0(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004010B3(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004010B7(X86Context&, std::uint8_t*);
+static int testar_flags_memoria() {
+ const auto funcoes=std::array{__imp__sub_00401060,__imp__sub_00401065,__imp__sub_0040106A,__imp__sub_0040106E,__imp__sub_00401071,__imp__sub_00401075,__imp__sub_00401078,__imp__sub_00401090,__imp__sub_004010A8,__imp__sub_004010B0,__imp__sub_004010B3,__imp__sub_004010B7};
+ unsigned forma, flags;
+ std::uint32_t eax, dado;
+ while(std::cin>>forma>>eax>>dado>>flags) {
+  if(forma>=funcoes.size()) return 1;
+  X86Context ctx{};
+  std::array<std::uint8_t,256> mem{};
+  ctx.eax=eax; ctx.ebx=101; ctx.esp=32;
+  ctx.cf=flags&1; ctx.pf=(flags>>2)&1; ctx.af=(flags>>4)&1;
+  ctx.zf=(flags>>6)&1; ctx.sf=(flags>>7)&1; ctx.of=(flags>>11)&1;
+  for(unsigned i=0;i<4;++i) mem[101+i]=static_cast<std::uint8_t>(dado>>(8*i));
+  funcoes[forma](ctx,mem.data());
+  const unsigned resultado=ctx.cf|(ctx.pf<<2)|(ctx.af<<4)|(ctx.zf<<6)|(ctx.sf<<7)|(ctx.of<<11);
+  std::cout<<ctx.eax<<' '<<dfd_load_n(mem.data(),101,4)<<' '<<resultado<<' '<<ctx.ebx<<' '<<ctx.esp<<'\n';
+ }
+ return 0;
+}
+
+int main(int argc,char**) {
+ if(argc==2) return testar_flags_memoria();
+std::array<std::uint8_t,256> mem{};mem[32]=0x78;mem[33]=0x56;mem[34]=0x34;mem[35]=0x12;X86Context c;c.esp=32;c.cf=1;__imp__sub_00401000(c,mem.data());if(c.eax!=0x12345679 || c.ecx!=0x12345678 || c.esp!=36 || c.eip_atual!=0x12345678 || c.cf!=0 || c.zf!=0 || c.sf!=0 || c.of!=0 || c.pf!=0){std::cerr<<"Estado x86 incorreto\n";return 1;}X86Context t;t.esp=32;t.ebp=0xaabbccddu;t.eax=0x13579bdfu;t.zf=1;__imp__sub_00401040(t,mem.data());if(t.esp!=44 || t.eip_atual!=0x12345678 || t.ebp!=0xaabbccddu || t.edx!=0x13579bdfu || t.zf!=1 || mem[24]!=0xdf || mem[27]!=0x13) return 4;X86Context call;call.esp=32;__imp__sub_00401080(call,mem.data());if(call.eax!=42 || call.esp!=36 || call.eip_atual!=0x12345678 || mem[28]!=0x85 || mem[29]!=0x10 || mem[30]!=0x40 || mem[31]!=0) return 5;
 X86Context memory;memory.esp=32;memory.eax=0xdeadbeefu;memory.ebx=64;memory.ecx=2;__imp__sub_00401100(memory,mem.data());if(memory.edx!=0xdeadbeefu || mem[68]!=0xef || mem[71]!=0xde || memory.esp!=36)return 8;
 X86Context yes;yes.esp=32;yes.zf=1;__imp__sub_00401140(yes,mem.data());if(yes.eax!=2 || yes.esp!=36)return 13;
 X86Context no;no.esp=32;no.zf=0;__imp__sub_00401140(no,mem.data());if(no.eax!=1 || no.esp!=36)return 14;

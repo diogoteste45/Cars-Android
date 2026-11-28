@@ -18,6 +18,12 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Testar
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Comparar flags do CRT com Unicorn
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dfd-venv"
+          "$RUNNER_TEMP/dfd-venv/bin/pip" install unicorn==2.1.4
+          "$RUNNER_TEMP/dfd-venv/bin/python" tests/codegen_memory_flags.py "$(find build -type f -name codegen_run -print -quit)"
       - name: Preparar MSVC x86
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
@@ -63,7 +69,7 @@ jobs:
 
   cars-bringup:
     if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '773e596c14e6886a956f21f123fa365ef8269658')) && github.ref == 'refs/heads/cars-marco-0' && github.repository == 'diogoteste45/DFDRecomp'
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '305498491eb4f73d6689cb3ab5014f8049cfc14a')) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
