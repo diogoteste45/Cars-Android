@@ -123,7 +123,8 @@ jobs:
           xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_TRACE=1 \
             ./build-rt/dfd_poc_run build-poc/import-exploratorio.exe "$lib" --lenient-imports \
             > build-poc/import-exploratorio.log 2>&1 || rc=$?
-          grep -F '[FALTA] kernel32.dll!CloseHandle (chamado de 0x' build-poc/import-exploratorio.log
+          tail -12 build-poc/import-exploratorio.log
+          grep -F '[FALTA] KERNEL32.dll!CloseHandle (chamado de 0x' build-poc/import-exploratorio.log
           test "$rc" -eq 0 || test "$rc" -eq 2
       - name: Recompilar e validar triângulo
         shell: bash
