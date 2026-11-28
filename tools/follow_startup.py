@@ -10,6 +10,7 @@ TARGET = re.compile(
     r"\[DFD\] Alvo indireto (0x[0-9a-f]+) desde (0x[0-9a-f]+), "
     r"seção ([^,\n]+), bytes divergentes do PE=0/([1-9][0-9]*)"
 )
+TRAP = re.compile(r"\[ERRO\] Instrução x86 não implementada: .*? em (\d+)\s*$", re.M)
 SEEDS = re.compile(r"^(functions_va\s*=\s*)\[([^\]]*)\]", re.M)
 
 
@@ -38,7 +39,15 @@ def main():
                 return child.returncode or 1
             with ZipFile(archive) as bundle:
                 run_log = bundle.read("execucao.log").decode("utf-8", errors="replace")
-            print("\n".join(run_log.splitlines()[-30:]), flush=True)
+                print("\n".join(run_log.splitlines()[-30:]), flush=True)
+                errors = TRAP.findall(run_log)
+                if errors and "instrucoes_nao_suportadas.txt" in bundle.namelist():
+                    address = f" | 0x{int(errors[-1]):08X} | ".encode()
+                    with bundle.open("instrucoes_nao_suportadas.txt") as inventory:
+                        for row in inventory:
+                            if address in row:
+                                print("[DFD] Forma no inventário: " + row.decode("utf-8", errors="replace").strip(), flush=True)
+                                break
             confirmed = list(TARGET.finditer(run_log))
             target = confirmed[-1] if confirmed else None
             summary = f"{index}\t{child.returncode}"
