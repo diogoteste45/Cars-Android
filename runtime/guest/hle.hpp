@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <filesystem>
 #include <mutex>
 #include <bitset>
 #include <chrono>
@@ -81,6 +82,8 @@ struct Runtime {
     std::chrono::steady_clock::time_point boot_time = std::chrono::steady_clock::now();
     u32 image_base = 0, image_size = 0, command_line = 0;
     std::string image_name;
+    std::filesystem::path game_root;
+    std::filesystem::path game_cwd;
     std::map<std::string, X86Handler> exports;
     std::unordered_map<u32, Module> modules;
     std::unordered_map<std::string, u32> import_thunks;

@@ -6,7 +6,7 @@ from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
 from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_EFLAGS, UC_X86_REG_ESP, UC_X86_REG_FS, UC_X86_REG_GDTR
 from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EIP, UC_X86_REG_EDX, UC_X86_REG_EBP
 
-FORMAS = ["803bff","66833bff","833bff","3823","663903","3903","f60380","66f7030080","f70300000080","8423","668503","8503","800b80","66830b80","830b80","0823","660903","0903","64a100000000","64a300000000","648d439b","648f0500000000","8f0424","80237f","662103","832300","3023","668333ff","3103","8003ff","662903","8313ff","831bff","8323ff","fe03","66ff03","ff03","fe0b","66ff0b","ff0b","f61b","66f71b","f71b","f613","66f713","f713","fec4","f6d4","f3a5","f3aa","f3a6","f2ae","66ad","6061","66606661","9c58","509d","9f","9e"]
+FORMAS = ["803bff","66833bff","833bff","3823","663903","3903","f60380","66f7030080","f70300000080","8423","668503","8503","800b80","66830b80","830b80","0823","660903","0903","64a100000000","64a300000000","648d439b","648f0500000000","8f0424","80237f","662103","832300","3023","668333ff","3103","8003ff","662903","8313ff","831bff","8323ff","fe03","66ff03","ff03","fe0b","66ff0b","ff0b","f61b","66f71b","f71b","f613","66f713","f713","fec4","f6d4","f3a5","f3aa","f3a6","f2ae","66ad","6061","66606661","9c58","509d","9f","9e","f0ff0b","f0668303ff","f08313ff","f08023ff","8623","668703","8703"]
 rng = random.Random(86)
 uc = Uc(UC_ARCH_X86, UC_MODE_32)
 uc.mem_map(0, 4096)
@@ -27,14 +27,14 @@ for forma, hexcode in enumerate(FORMAS):
     casos = [(0x80008080, valor) for valor in
              (0, 0xff, 0xffff, 0xffffffff, 0x80000000, 0x7fffffff, 0x8000, 0x80)]
     casos += [(rng.getrandbits(32), rng.getrandbits(32)) for _ in range(256)]
-    endereco_dado = 36 if forma == 22 else 64 if 18 <= forma <= 21 else 101
+    endereco_dado = 36 if forma == 22 else 64 if 18 <= forma <= 21 else 104 if forma >= 59 else 101
     for eax, dado in casos:
         if forma == 56:
             eax = (eax & 0x240cd5) | 0x202
         flags = rng.randrange(4096) & 0x8d5
         entradas.append(f"{forma} {eax} {dado} {flags}")
         uc.reg_write(UC_X86_REG_EAX, eax)
-        uc.reg_write(UC_X86_REG_EBX, 101)
+        uc.reg_write(UC_X86_REG_EBX, 104 if forma >= 59 else 101)
         uc.reg_write(UC_X86_REG_ESP, 32)
         uc.reg_write(UC_X86_REG_EDX, 0)
         uc.reg_write(UC_X86_REG_EBP, 0)
@@ -50,7 +50,7 @@ for forma, hexcode in enumerate(FORMAS):
         if forma in (21, 22):
             uc.mem_write(32, eax.to_bytes(4, "little"))
         uc.emu_start(endereco, endereco + len(codigo))
-        mascara = 0x8d5 if forma < 6 or 18 <= forma <= 22 or 29 <= forma <= 32 or forma >= 34 else 0x8c5
+        mascara = 0x8d5 if forma < 6 or 18 <= forma <= 22 or 29 <= forma <= 32 or (forma >= 34 and forma != 62) else 0x8c5
         esperados.append((mascara, (uc.reg_read(UC_X86_REG_EAX),
                           int.from_bytes(uc.mem_read(endereco_dado, 4), "little"),
                           uc.reg_read(UC_X86_REG_EFLAGS) & mascara,

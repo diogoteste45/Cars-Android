@@ -8,8 +8,70 @@
 #include <iostream>
 #include <string_view>
 #include <filesystem>
+#ifndef __ANDROID__
+#include <cerrno>
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 namespace {
+#ifndef __ANDROID__
+thread_local const X86Context* active_guest = nullptr;
+void signal_snapshot(int number, siginfo_t* info, void*) {
+    const auto saved_errno = errno;
+    const auto* ctx = active_guest;
+    if (ctx) {
+        char line[256];
+        auto* cursor = line;
+        const auto append = [&](const char* value) {
+            while (*value) *cursor++ = *value++;
+        };
+        const auto hex = [&](const char* name, std::uintptr_t value, unsigned width) {
+            append(name);
+            for (unsigned i = width; i > 0; --i)
+                *cursor++ = "0123456789abcdef"[(value >> ((i - 1) * 4)) & 15];
+        };
+        append("[DFD] Snapshot Linux");
+        hex(" sinal=0x", static_cast<unsigned>(number), 2);
+        if (number != SIGUSR1 && info) hex(" host_va=0x", reinterpret_cast<std::uintptr_t>(info->si_addr), sizeof(std::uintptr_t) * 2);
+        hex(" EIP=0x", ctx->eip_atual, 8);
+        hex(" EAX=0x", ctx->eax, 8);
+        hex(" EBX=0x", ctx->ebx, 8);
+        hex(" ECX=0x", ctx->ecx, 8);
+        hex(" EDX=0x", ctx->edx, 8);
+        hex(" ESI=0x", ctx->esi, 8);
+        hex(" EDI=0x", ctx->edi, 8);
+        hex(" EBP=0x", ctx->ebp, 8);
+        hex(" ESP=0x", ctx->esp, 8);
+        *cursor++ = '\n';
+        (void)write(STDERR_FILENO, line, static_cast<std::size_t>(cursor - line));
+    }
+    errno = saved_errno;
+    if (number != SIGUSR1) (void)kill(getpid(), number); // SA_RESETHAND restaura o tratamento fatal.
+}
+class GuestSignalProbe {
+    static constexpr int signals[] = {SIGUSR1, SIGSEGV, SIGBUS, SIGILL, SIGFPE};
+    struct sigaction previous[5]{};
+    bool installed[5]{};
+public:
+    explicit GuestSignalProbe(const X86Context* context) {
+        if (!context) return;
+        active_guest = context;
+        for (unsigned i = 0; i < 5; ++i) {
+            struct sigaction action {};
+            sigemptyset(&action.sa_mask);
+            action.sa_sigaction = &signal_snapshot;
+            action.sa_flags = SA_SIGINFO | (signals[i] == SIGUSR1 ? SA_RESTART : SA_RESETHAND);
+            installed[i] = sigaction(signals[i], &action, &previous[i]) == 0;
+        }
+    }
+    ~GuestSignalProbe() {
+        for (unsigned i = 0; i < 5; ++i)
+            if (installed[i]) sigaction(signals[i], &previous[i], nullptr);
+        active_guest = nullptr;
+    }
+};
+#endif
 void log_registers(const X86Context& ctx) {
     std::cerr << std::hex << " EIP=0x" << ctx.eip_atual << " EAX=0x" << ctx.eax
               << " EBX=0x" << ctx.ebx << " ECX=0x" << ctx.ecx << " EDX=0x" << ctx.edx
@@ -88,6 +150,7 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         hle::Runtime rt; rt.base = gs.base; rt.lenient_imports = lenient_imports;
         rt.image_base = pe.image_base;
         rt.image_size = pe.image_size;
+        rt.game_root = std::filesystem::canonical(std::filesystem::absolute(pe_path).parent_path());
         rt.image_name = "C:\\" + std::filesystem::path(pe_path).filename().string();
         for (const auto& s : pe.sections) {
             auto v = pe.view(s.rva);
@@ -193,6 +256,9 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         try {
             if (rt.trace) std::cerr << "[DFD] Entrada PE 0x" << std::hex << pe.image_base + pe.entry_rva
                                     << std::dec << ", imports sem HLE=" << rt.unresolved_imports.size() << '\n';
+#ifndef __ANDROID__
+            const GuestSignalProbe signals(rt.trace ? &ctx : nullptr);
+#endif
             entry(ctx, rt.base);
             if (ctx.eip_atual != sentinel) throw std::runtime_error("retorno do entry divergente");
             code = static_cast<int>(ctx.eax);

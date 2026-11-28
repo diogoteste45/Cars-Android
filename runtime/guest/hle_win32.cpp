@@ -702,6 +702,82 @@ void GlobalMemoryStatus(X86Context& c, std::uint8_t* b) {
     for (u32 i = 0; i < 8; ++i) dfd_store32(b, output + i * 4, fields[i]);
     ret(c, b, 0, 1);
 }
+std::filesystem::path resolve_guest_path(std::string path, bool final_missing = false) {
+    namespace fs = std::filesystem;
+    std::replace(path.begin(), path.end(), '\\', '/');
+    if (path.starts_with("//")) throw std::runtime_error("Caminho UNC ainda sem suporte");
+    auto relative = rt().game_cwd;
+    if (path.size() >= 2 && path[1] == ':') {
+        if (path[0] != 'c' && path[0] != 'C') return {};
+        path.erase(0, 2);
+    }
+    if (!path.empty() && path.front() == '/') {
+        relative.clear();
+        path.erase(0, path.find_first_not_of('/'));
+    }
+    const auto requested = (relative / path).lexically_normal();
+    auto resolved = rt().game_root;
+    for (auto component = requested.begin(); component != requested.end(); ++component) {
+        if (component->empty() || *component == ".") continue;
+        if (*component == ".." || component->string().find(':') != std::string::npos) return {};
+        const auto candidate = resolved / *component;
+        std::error_code error;
+        if (fs::exists(candidate, error)) {
+            resolved = fs::canonical(candidate, error);
+        } else {
+            const auto folded = lower(component->string());
+            bool found = false;
+            for (fs::directory_iterator it(resolved, error), end; !error && it != end; it.increment(error)) {
+                if (lower(it->path().filename().string()) != folded) continue;
+                resolved = fs::canonical(it->path(), error);
+                found = true;
+                break;
+            }
+            if (!found) {
+                if (error || !final_missing || std::next(component) != requested.end()) return {};
+                resolved = candidate;
+            }
+        }
+        if (error) return {};
+        const auto from_root = resolved.lexically_relative(rt().game_root);
+        if (from_root.empty() || *from_root.begin() == "..") return {};
+    }
+    return resolved;
+}
+void GetCurrentDirectoryA(X86Context& c, std::uint8_t* b) {
+    const auto capacity = arg(c, b, 0), output = arg(c, b, 1);
+    auto path = rt().game_cwd.generic_string();
+    std::replace(path.begin(), path.end(), '/', '\\');
+    path = "C:\\" + path;
+    if (capacity <= path.size()) return ret(c, b, static_cast<u32>(path.size() + 1), 2);
+    if (!output) return fail(c, b, 87, 2);
+    std::memcpy(b + output, path.c_str(), path.size() + 1);
+    ret(c, b, static_cast<u32>(path.size()), 2);
+}
+void SetCurrentDirectoryA(X86Context& c, std::uint8_t* b) {
+    const auto address = arg(c, b, 0);
+    if (!address) return fail(c, b, 87, 1);
+    const auto path = resolve_guest_path(cstr(b, address, 32767));
+    std::error_code error;
+    if (path.empty() || !std::filesystem::is_directory(path, error)) return fail(c, b, 3, 1);
+    rt().game_cwd = path == rt().game_root ? std::filesystem::path{} : path.lexically_relative(rt().game_root);
+    ret(c, b, 1, 1);
+}
+void GetFileAttributesA(X86Context& c, std::uint8_t* b) {
+    const auto address = arg(c, b, 0);
+    const auto input = address ? cstr(b, address, 32767) : "";
+    const auto path = input.empty() ? std::filesystem::path{} : resolve_guest_path(input);
+    std::error_code error;
+    const auto status = std::filesystem::status(path, error);
+    if (path.empty() || error || !std::filesystem::exists(status)) {
+        if (rt().trace) std::cerr << "[DFD] GetFileAttributesA: caminho não encontrado: " << input << '\n';
+        dfd_store32(b, dfd_fs_base(c) + 0x34, 2);
+        return ret(c, b, 0xffffffffu, 1);
+    }
+    const auto readonly = (status.permissions() & std::filesystem::perms::owner_write) == std::filesystem::perms::none;
+    const u32 attributes = std::filesystem::is_directory(status) ? 0x10 : 0x20;
+    ret(c, b, attributes | readonly, 1);
+}
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {

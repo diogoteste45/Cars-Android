@@ -54,7 +54,7 @@ def arguments():
     return args
 
 
-def command(argv, log, timeout, *, cwd=ROOT, env=None):
+def command(argv, log, timeout, *, cwd=ROOT, env=None, capture_guest=False):
     with log.open("ab") as stream:
         stream.write(("$ " + " ".join(map(str, argv)) + "\n").encode())
         stream.flush()
@@ -65,7 +65,16 @@ def command(argv, log, timeout, *, cwd=ROOT, env=None):
                 try:
                     return process.wait(timeout=timeout)
                 except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    if capture_guest:
+                        try:
+                            os.kill(process.pid, signal.SIGUSR1)
+                            process.wait(timeout=1)
+                        except (ProcessLookupError, subprocess.TimeoutExpired):
+                            pass
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
                     process.wait()
                     stream.write(f"Limite de {timeout} s excedido.\n".encode())
                     return 124
@@ -242,7 +251,7 @@ def analyse(args, work, output):
                 if args.lenient_imports:
                     runner.append("--lenient-imports")
                 result = command(runner,
-                                 execute_log, args.timeout, cwd=args.exe.resolve().parent, env=env)
+                                 execute_log, args.timeout, cwd=args.exe.resolve().parent, env=env, capture_guest=True)
             with execute_log.open(encoding="utf-8", errors="replace") as log:
                 last_calls = deque((line for line in log if line.startswith("[API] ")), maxlen=200)
             (output / "ultimas-apis.log").write_text("".join(last_calls), encoding="utf-8")

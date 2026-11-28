@@ -36,6 +36,7 @@ int main() {
     runtime.heap_arena_end = 0xa000;
     runtime.window = &window;
     runtime.table = &dispatch;
+    runtime.game_root = std::filesystem::canonical(std::filesystem::current_path());
     runtime.image_base = 0x400000;
     runtime.image_name = "C:\\Cars.exe";
     runtime.command_line = 512;
@@ -225,6 +226,14 @@ int main() {
             expected = 1;
         } else if(key.ends_with("!getsysteminfo") || key.ends_with("!globalmemorystatus")) {
             set(0, 0x11000);
+        } else if(key.ends_with("!getcurrentdirectorya")) {
+            set(0, 10);
+            set(1, 0x11000);
+            expected = 3;
+        } else if(key.ends_with("!setcurrentdirectorya") || key.ends_with("!getfileattributesa")) {
+            std::memcpy(b + 0x11000, "C:\\", 4);
+            set(0, 0x11000);
+            expected = key.ends_with("!setcurrentdirectorya") ? 1 : 0x10;
         } else if(!key.ends_with("!sleep") && !key.ends_with("!exitprocess")) {
             throw std::runtime_error("Falta cenário de teste para " + key);
         }
@@ -269,6 +278,7 @@ int main() {
         if (key.ends_with("!getsysteminfo")) assert(dfd_load32(b, 0x11004) == 4096);
         if (key.ends_with("!globalmemorystatus"))
             assert(dfd_load32(b, 0x11000) == 32 && dfd_load32(b, 0x11004) <= 100 && dfd_load32(b, 0x11008));
+        if (key.ends_with("!getcurrentdirectorya")) assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), "C:\\") == 0);
         assert(ctx.esp == 68 + 4 * argc && ctx.eip_atual == 0x12345678 && ctx.eax == expected);
         if(key.ends_with("!getmodulefilenamea"))
             assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), runtime.image_name.c_str()) == 0);
