@@ -329,17 +329,38 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     out<<"  { const auto tmp = ctx."<<reg(ops[0].reg.value)<<"; ctx."<<reg(ops[0].reg.value)<<" = ctx."<<reg(ops[1].reg.value)<<"; ctx."<<reg(ops[1].reg.value)<<" = tmp; }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_CDQ) {
     out<<"  ctx.edx = (ctx.eax & 0x80000000u) ? 0xffffffffu : 0u;\n";
-   } else if((ins.mnemonic==ZYDIS_MNEMONIC_NEG || ins.mnemonic==ZYDIS_MNEMONIC_NOT) && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)) {
-    const char* dst=reg(ops[0].reg.value);
-    if(ins.mnemonic==ZYDIS_MNEMONIC_NEG)out<<"  ctx."<<dst<<" = dfd_arit(ctx,0u,ctx."<<dst<<",true);\n";
-    else out<<"  ctx."<<dst<<" = ~ctx."<<dst<<";\n";
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_NEG || ins.mnemonic==ZYDIS_MNEMONIC_NOT ||
+              ins.mnemonic==ZYDIS_MNEMONIC_INC || ins.mnemonic==ZYDIS_MNEMONIC_DEC) &&
+             ins.operand_count_visible==1 && !(ins.attributes & ZYDIS_ATTRIB_HAS_LOCK) &&
+             ((ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER &&
+               (reg(ops[0].reg.value) || subreg(ops[0].reg.value))) || mem_address(ins,ops[0]))) {
+    const auto width=ops[0].size;
+    const auto m=ins.mnemonic;
+    const auto address=mem_address(ins,ops[0]);
+    const auto full=address?nullptr:reg(ops[0].reg.value);
+    const auto part=(address || full)?std::optional<SubReg>{}:subreg(ops[0].reg.value);
+    const auto source=address?"dfd_load_n(base,"+*address+","+std::to_string(width/8)+"u)":
+                      full?"ctx."+std::string(full):subread(*part);
+    out<<"  { ";
+    if(m==ZYDIS_MNEMONIC_NOT) out<<"const auto r = ~("<<source<<"); ";
+    else if(m==ZYDIS_MNEMONIC_NEG)
+     out<<"const auto r = dfd_arit_n(ctx,0u,"<<source<<","<<width<<"u,true); ";
+    else {
+     out<<"const auto old_cf = ctx.cf; const auto r = dfd_arit_n(ctx,"<<source<<",1u,"
+        <<width<<"u,"<<(m==ZYDIS_MNEMONIC_DEC?"true":"false")<<"); ctx.cf = old_cf; ";
+    }
+    if(address) out<<"dfd_store_n(base,"<<*address<<",r,"<<(width/8)<<"u);";
+    else if(full) out<<"ctx."<<full<<" = r;";
+    else {
+     const u32 mask=((1u<<part->width)-1u)<<part->shift;
+     out<<"ctx."<<part->base<<" = (ctx."<<part->base<<" & "<<~mask<<"u) | ((r << "
+        <<part->shift<<"u) & "<<mask<<"u);";
+    }
+    out<<" }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_LEA && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && mem_address(ins,ops[1])) {
     out<<"  ctx."<<reg(ops[0].reg.value)<<" = "<<*mem_address(ins,ops[1])<<";\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_LEAVE && ins.operand_width==32) {
     out<<"  ctx.esp = ctx.ebp; ctx.ebp = dfd_load32(base,ctx.esp); ctx.esp += 4u;\n";
-   } else if((ins.mnemonic==ZYDIS_MNEMONIC_INC || ins.mnemonic==ZYDIS_MNEMONIC_DEC) && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)) {
-    const char* dst=reg(ops[0].reg.value);
-    out<<"  { const auto old_cf = ctx.cf; ctx."<<dst<<" = dfd_arit(ctx,ctx."<<dst<<",1u,"<<(ins.mnemonic==ZYDIS_MNEMONIC_DEC?"true":"false")<<"); ctx.cf = old_cf; }\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_TEST || ins.mnemonic==ZYDIS_MNEMONIC_XOR || ins.mnemonic==ZYDIS_MNEMONIC_AND || ins.mnemonic==ZYDIS_MNEMONIC_OR) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && subreg(ops[0].reg.value) && (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==ops[0].size && subreg(ops[1].reg.value)) || (ops[1].size==ops[0].size && mem_address(ins,ops[1])))) {
     const auto dst=*subreg(ops[0].reg.value);const u32 mask=(dst.width==8?0xffu:0xffffu)<<dst.shift;
     out<<"  { const auto r = dfd_logic_n(ctx,"<<subread(dst)<<(ins.mnemonic==ZYDIS_MNEMONIC_XOR?" ^ ":ins.mnemonic==ZYDIS_MNEMONIC_OR?" | ":" & ");
