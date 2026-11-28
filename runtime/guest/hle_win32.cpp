@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <ctime>
+#include <limits>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -504,6 +505,94 @@ void system_time(X86Context& c, std::uint8_t* b, bool local) {
 }
 void GetSystemTime(X86Context& c, std::uint8_t* b) { system_time(c, b, false); }
 void GetLocalTime(X86Context& c, std::uint8_t* b) { system_time(c, b, true); }
+u32 code_page(u32 value) {
+    return value == 0 || value == 3 ? 1252 : value == 1 ? 437 : value;
+}
+bool supported_code_page(u32 value) { return value == 1252 || value == 437; }
+u32 decode_byte(u32 page, std::uint8_t byte) {
+    static constexpr std::uint16_t oem[] = {
+        0xc7, 0xfc, 0xe9, 0xe2, 0xe4, 0xe0, 0xe5, 0xe7, 0xea, 0xeb, 0xe8, 0xef,
+        0xee, 0xec, 0xc4, 0xc5, 0xc9, 0xe6, 0xc6, 0xf4, 0xf6, 0xf2, 0xfb, 0xf9,
+        0xff, 0xd6, 0xdc, 0xa2, 0xa3, 0xa5, 0x20a7, 0x192, 0xe1, 0xed, 0xf3, 0xfa,
+        0xf1, 0xd1, 0xaa, 0xba, 0xbf, 0x2310, 0xac, 0xbd, 0xbc, 0xa1, 0xab, 0xbb,
+        0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556, 0x2555, 0x2563, 0x2551, 0x2557,
+        0x255d, 0x255c, 0x255b, 0x2510, 0x2514, 0x2534, 0x252c, 0x251c, 0x2500, 0x253c, 0x255e, 0x255f,
+        0x255a, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256c, 0x2567, 0x2568, 0x2564, 0x2565, 0x2559,
+        0x2558, 0x2552, 0x2553, 0x256b, 0x256a, 0x2518, 0x250c, 0x2588, 0x2584, 0x258c, 0x2590, 0x2580,
+        0x3b1, 0xdf, 0x393, 0x3c0, 0x3a3, 0x3c3, 0xb5, 0x3c4, 0x3a6, 0x398, 0x3a9, 0x3b4,
+        0x221e, 0x3c6, 0x3b5, 0x2229, 0x2261, 0xb1, 0x2265, 0x2264, 0x2320, 0x2321, 0xf7, 0x2248,
+        0xb0, 0x2219, 0xb7, 0x221a, 0x207f, 0xb2, 0x25a0, 0xa0
+    };
+    if (page == 1252) return ansi_to_utf16(byte);
+    return byte < 128 ? byte : oem[byte - 128];
+}
+void GetACP(X86Context& c, std::uint8_t* b) { ret(c, b, 1252, 0); }
+void GetOEMCP(X86Context& c, std::uint8_t* b) { ret(c, b, 437, 0); }
+void IsValidCodePage(X86Context& c, std::uint8_t* b) {
+    ret(c, b, supported_code_page(arg(c, b, 0)), 1);
+}
+void GetCPInfo(X86Context& c, std::uint8_t* b) {
+    const auto output = arg(c, b, 1);
+    if (!supported_code_page(code_page(arg(c, b, 0))) || !output) return fail(c, b, 87, 2);
+    std::memset(b + output, 0, 20);
+    dfd_store32(b, output, 1);
+    b[output + 4] = '?';
+    ret(c, b, 1, 2);
+}
+u32 conversion_length(std::uint8_t* b, u32 input, std::int32_t limit, u32 unit) {
+    if (limit > 0) return static_cast<u32>(limit);
+    for (u32 i = 0; i < static_cast<u32>(std::numeric_limits<std::int32_t>::max()); ++i)
+        if (!dfd_load_n(b, input + unit * i, unit)) return i + 1;
+    throw std::runtime_error("String para conversão sem terminador");
+}
+void MultiByteToWideChar(X86Context& c, std::uint8_t* b) {
+    const auto page = code_page(arg(c, b, 0));
+    const auto flags = arg(c, b, 1), input = arg(c, b, 2), output = arg(c, b, 4);
+    const auto count = static_cast<std::int32_t>(arg(c, b, 3));
+    const auto capacity = static_cast<std::int32_t>(arg(c, b, 5));
+    if (!supported_code_page(page)) return fail(c, b, 87, 6);
+    if (flags & ~9u)
+        throw std::runtime_error("MultiByteToWideChar: flags de conversão ainda sem suporte");
+    if (!input || count == 0 || count < -1 || capacity < 0 ||
+        (capacity && (!output || input == output))) return fail(c, b, 87, 6);
+    const auto length = conversion_length(b, input, count, 1);
+    if (!capacity) return ret(c, b, length, 6);
+    if (length > static_cast<u32>(capacity)) return fail(c, b, 122, 6);
+    for (u32 i = 0; i < length; ++i)
+        dfd_store_n(b, output + i * 2, decode_byte(page, b[input + i]), 2);
+    ret(c, b, length, 6);
+}
+void WideCharToMultiByte(X86Context& c, std::uint8_t* b) {
+    const auto page = code_page(arg(c, b, 0));
+    const auto flags = arg(c, b, 1), input = arg(c, b, 2), output = arg(c, b, 4);
+    const auto count = static_cast<std::int32_t>(arg(c, b, 3));
+    const auto capacity = static_cast<std::int32_t>(arg(c, b, 5));
+    const auto fallback = arg(c, b, 6), substituted = arg(c, b, 7);
+    if (!supported_code_page(page)) return fail(c, b, 87, 8);
+    if (flags & ~0x400u)
+        throw std::runtime_error("WideCharToMultiByte: flags de conversão ainda sem suporte");
+    if (!input || count == 0 || count < -1 || capacity < 0 ||
+        (capacity && (!output || input == output))) return fail(c, b, 87, 8);
+    const auto length = conversion_length(b, input, count, 2);
+    if (capacity && length > static_cast<u32>(capacity)) return fail(c, b, 122, 8);
+    bool used_default = false;
+    for (u32 i = 0; i < length; ++i) {
+        const auto value = dfd_load_n(b, input + i * 2, 2);
+        u32 encoded = value;
+        if (value >= 128) {
+            encoded = 128;
+            while (encoded < 256 && decode_byte(page, static_cast<std::uint8_t>(encoded)) != value)
+                ++encoded;
+        }
+        if (encoded == 256) {
+            used_default = true;
+            encoded = fallback ? b[fallback] : '?';
+        }
+        if (capacity) b[output + i] = static_cast<std::uint8_t>(encoded);
+    }
+    if (substituted) dfd_store32(b, substituted, used_default);
+    ret(c, b, length, 8);
+}
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {

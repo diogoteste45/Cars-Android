@@ -183,6 +183,28 @@ int main() {
             set(0, 0x11000);
         } else if(key.ends_with("!gettickcount") || key.ends_with("!timegettime")) {
             runtime.boot_time = std::chrono::steady_clock::now() - std::chrono::seconds(3);
+        } else if(key.ends_with("!getacp")) {
+            expected = 1252;
+        } else if(key.ends_with("!getoemcp")) {
+            expected = 437;
+        } else if(key.ends_with("!isvalidcodepage") || key.ends_with("!getcpinfo")) {
+            set(0, 1252);
+            if (argc == 2) set(1, 0x11000);
+            expected = 1;
+        } else if(key.ends_with("!multibytetowidechar") || key.ends_with("!widechartomultibyte")) {
+            set(0, 1252);
+            set(2, 0x11000);
+            set(3, 0xffffffffu);
+            set(4, 0x11010);
+            set(5, 2);
+            if (argc == 6) {
+                b[0x11000] = 0x80;
+                b[0x11001] = 0;
+            } else {
+                dfd_store_n(b, 0x11000, 0x20ac, 2);
+                dfd_store_n(b, 0x11002, 0, 2);
+            }
+            expected = 2;
         } else if(!key.ends_with("!sleep") && !key.ends_with("!exitprocess")) {
             throw std::runtime_error("Falta cenário de teste para " + key);
         }
@@ -218,6 +240,9 @@ int main() {
             assert(ctx.eax >= 3000 && ctx.eax < 4000);
             expected = ctx.eax;
         }
+        if (key.ends_with("!getcpinfo")) assert(dfd_load32(b, 0x11000) == 1 && b[0x11004] == '?');
+        if (key.ends_with("!multibytetowidechar")) assert(dfd_load_n(b, 0x11010, 2) == 0x20ac);
+        if (key.ends_with("!widechartomultibyte")) assert(b[0x11010] == 0x80 && b[0x11011] == 0);
         assert(ctx.esp == 68 + 4 * argc && ctx.eip_atual == 0x12345678 && ctx.eax == expected);
         if(key.ends_with("!getmodulefilenamea"))
             assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), runtime.image_name.c_str()) == 0);
