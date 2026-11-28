@@ -82,7 +82,7 @@ jobs:
 
   cars-bringup:
     if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == 'bfba19f1d46e8019ba9d4eae2a90d35ee9d9ee17')) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '89fb293b29302250bb056046afcf5426f1b4f7f7')) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:

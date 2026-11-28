@@ -609,6 +609,52 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
         <<part->shift<<"u) & "<<mask<<"u);";
     }
     out<<" }\n";
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_XADD || ins.mnemonic==ZYDIS_MNEMONIC_CMPXCHG) &&
+             ins.operand_count_visible==2 && ops[0].size==ops[1].size &&
+             ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER &&
+             (reg(ops[1].reg.value)||subreg(ops[1].reg.value)) &&
+             ((ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER &&
+               (reg(ops[0].reg.value)||subreg(ops[0].reg.value))) || mem_address(ins,ops[0]))) {
+    const auto address=mem_address(ins,ops[0]);
+    const unsigned width=ops[0].size;
+    const auto mask=static_cast<u32>((u64{1}<<width)-1);
+    const bool exchange=ins.mnemonic==ZYDIS_MNEMONIC_XADD;
+    const bool lock=ins.attributes & ZYDIS_ATTRIB_HAS_LOCK;
+    const auto read=[&](const auto& op) {
+     if(const auto name=reg(op.reg.value)) return "ctx."+std::string(name);
+     return subread(*subreg(op.reg.value));
+    };
+    const auto assign=[&](const auto& op,const char* name) {
+     if(const auto full=reg(op.reg.value)) out<<"ctx."<<full<<" = "<<name<<"; ";
+     else {
+      const auto part=*subreg(op.reg.value);
+      const u32 bits=mask<<part.shift;
+      out<<"ctx."<<part.base<<" = (ctx."<<part.base<<" & "<<~bits<<"u) | (("<<name
+         <<" << "<<part.shift<<"u) & "<<bits<<"u); ";
+     }
+    };
+    out<<"  { const auto rhs = "<<read(ops[1])<<"; ";
+    if(!exchange) out<<"const auto acc = ctx.eax & "<<mask<<"u; ";
+    if(address) out<<"const auto address = "<<*address<<"; ";
+    if(lock) {
+     out<<"const auto old = dfd_atomic_update(ctx,base,address,"<<(width/8)
+        <<"u,[&](std::uint32_t value) { return "
+        <<(exchange?"value + rhs":"value == acc ? rhs : value")<<"; }); ";
+    } else if(address) out<<"const auto old = dfd_load_n(base,address,"<<(width/8)<<"u); ";
+    else out<<"const auto old = "<<read(ops[0])<<"; ";
+    if(exchange) {
+     if(lock) out<<"(void)dfd_arit_n(ctx,old,rhs,"<<width<<"u,false); ";
+     else out<<"const auto sum = dfd_arit_n(ctx,old,rhs,"<<width<<"u,false); ";
+     assign(ops[1],"old");
+     if(address && !lock) out<<"dfd_store_n(base,address,sum,"<<(width/8)<<"u); ";
+     else if(!address) assign(ops[0],"sum");
+    } else {
+     out<<"(void)dfd_arit_n(ctx,acc,old,"<<width<<"u,true); ";
+     if(address && !lock) out<<"dfd_store_n(base,address,ctx.zf ? rhs : old,"<<(width/8)<<"u); ";
+     else if(!address) { out<<"if(ctx.zf) { "; assign(ops[0],"rhs"); out<<"} "; }
+     out<<"if(!ctx.zf) ctx.eax = (ctx.eax & "<<~mask<<"u) | old; ";
+    }
+    out<<"}\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_XCHG && ins.operand_count_visible==2 &&
              ops[0].size==ops[1].size &&
              ((ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && mem_address(ins,ops[0]) &&

@@ -778,6 +778,19 @@ void GetFileAttributesA(X86Context& c, std::uint8_t* b) {
     const u32 attributes = std::filesystem::is_directory(status) ? 0x10 : 0x20;
     ret(c, b, attributes | readonly, 1);
 }
+void InterlockedIncrement(X86Context& c, std::uint8_t* b) {
+    const auto old = dfd_atomic_update(c, b, arg(c, b, 0), 4, [](u32 value) { return value + 1; });
+    ret(c, b, old + 1, 1);
+}
+void InterlockedDecrement(X86Context& c, std::uint8_t* b) {
+    const auto old = dfd_atomic_update(c, b, arg(c, b, 0), 4, [](u32 value) { return value - 1; });
+    ret(c, b, old - 1, 1);
+}
+void InterlockedExchange(X86Context& c, std::uint8_t* b) {
+    const auto value = arg(c, b, 1);
+    const auto old = dfd_atomic_update(c, b, arg(c, b, 0), 4, [value](u32) { return value; });
+    ret(c, b, old, 2);
+}
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {

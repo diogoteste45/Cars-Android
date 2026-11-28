@@ -27,7 +27,7 @@ struct WindowTest : dfd::hle::WindowBackend {
 
 int main() {
     using namespace dfd::hle;
-    std::array<std::uint8_t, 0x12000> memory{};
+    alignas(4) std::array<std::uint8_t, 0x12000> memory{};
     auto* b = memory.data();
     X86Dispatch dispatch;
     Runtime runtime;
@@ -234,6 +234,11 @@ int main() {
             std::memcpy(b + 0x11000, "C:\\", 4);
             set(0, 0x11000);
             expected = key.ends_with("!setcurrentdirectorya") ? 1 : 0x10;
+        } else if(key.find("!interlocked") != std::string::npos) {
+            set(0, 0x11000);
+            if (argc == 2) set(1, 72);
+            dfd_store32(b, 0x11000, 10);
+            expected = key.ends_with("increment") ? 11 : key.ends_with("decrement") ? 9 : 10;
         } else if(!key.ends_with("!sleep") && !key.ends_with("!exitprocess")) {
             throw std::runtime_error("Falta cenário de teste para " + key);
         }
@@ -279,6 +284,8 @@ int main() {
         if (key.ends_with("!globalmemorystatus"))
             assert(dfd_load32(b, 0x11000) == 32 && dfd_load32(b, 0x11004) <= 100 && dfd_load32(b, 0x11008));
         if (key.ends_with("!getcurrentdirectorya")) assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), "C:\\") == 0);
+        if (key.find("!interlocked") != std::string::npos)
+            assert(dfd_load32(b, 0x11000) == (key.ends_with("exchange") ? 72 : expected));
         assert(ctx.esp == 68 + 4 * argc && ctx.eip_atual == 0x12345678 && ctx.eax == expected);
         if(key.ends_with("!getmodulefilenamea"))
             assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), runtime.image_name.c_str()) == 0);
