@@ -69,11 +69,11 @@ jobs:
 
   cars-bringup:
     if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == 'b33bf83ab4090ef4502a41c8f460d6a1bc55f522')) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '2186f68a5d4a40c236524c05e88aa8d8c33ff43e')) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -118,17 +118,31 @@ jobs:
           path: ${{ runner.temp }}/cars-mini-inventario.zip
           retention-days: 3
           if-no-files-found: ignore
-      - name: Compilar unidades do Cars em Linux x64 com orçamento limitado
+      - name: Preparar DXVK e ambiente sem monitor
         run: |
-          CXX=clang++ bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev mesa-vulkan-drivers xvfb xauth
+          mkdir -p "$RUNNER_TEMP/dxvk-cars"
+          curl -fsSL --retry 3 https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-native-3.1.1-steamrt-sniper.tar.gz -o "$RUNNER_TEMP/dxvk-cars/archive.tar.gz"
+          echo "506fa1ea5bb6ce9a89e11436f7ab5191bc0196e8a577e0cf0b16a45bbc9991b7  $RUNNER_TEMP/dxvk-cars/archive.tar.gz" | sha256sum -c
+          tar -xf "$RUNNER_TEMP/dxvk-cars/archive.tar.gz" -C "$RUNNER_TEMP/dxvk-cars"
+      - name: Sondar o início do Cars recompilado
+        run: |
+          set -euo pipefail
+          dxvk="$RUNNER_TEMP/dxvk-cars/usr"
+          lib=$(find "$dxvk/lib" -name 'libdxvk_d3d9.so*' -print -quit)
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -n "$lib" && test -n "$icd"
+          xvfb-run -a env VK_DRIVER_FILES="$icd" CXX=clang++ bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
             --dfdrecomp "$PWD/build/dfdrecomp" \
             --config "$RUNNER_TEMP/cars-ci.toml" \
-            --timeout 65 --compile-budget 155 --jobs 2 \
-            --out "$RUNNER_TEMP/cars-mini.zip"
+            --timeout 240 --jobs 2 --run --probe-startup \
+            --dxvk-library "$lib" --dxvk-includes "$dxvk/include/dxvk" \
+            --out "$RUNNER_TEMP/cars-startup.zip"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cars-mini
-          path: ${{ runner.temp }}/cars-mini.zip
+          name: cars-startup
+          path: ${{ runner.temp }}/cars-startup.zip
           retention-days: 3
           if-no-files-found: ignore
