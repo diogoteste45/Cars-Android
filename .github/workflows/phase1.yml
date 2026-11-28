@@ -24,6 +24,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/dfd-venv"
           "$RUNNER_TEMP/dfd-venv/bin/pip" install unicorn==2.1.4
           "$RUNNER_TEMP/dfd-venv/bin/python" tests/codegen_memory_flags.py "$(find build -type f -name codegen_run -print -quit)"
+      - name: Conferir contratos dos imports Win32
+        if: runner.os == 'Linux'
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Ibuild/codigo_gerado -Iruntime/guest tests/win32_import_contract.cpp runtime/guest/hle_win32.cpp -o build/win32_import_contract
+          build/win32_import_contract
       - name: Preparar MSVC x86
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1

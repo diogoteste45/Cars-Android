@@ -1,0 +1,114 @@
+#include "hle.hpp"
+#include <array>
+#include <cassert>
+#include <cstring>
+#include <iostream>
+
+namespace dfd::hle {
+Runtime* g_rt;
+u32 alloc_thunk(Runtime& r, X86Handler h) {
+    const auto id = r.thunk;
+    r.thunk += 16;
+    dfd_register(*r.table, id, h);
+    return id;
+}
+std::string lower(std::string text) {
+    for (auto& c : text) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return text;
+}
+}
+
+struct WindowTest : dfd::hle::WindowBackend {
+    void* create(const char*, int, int, int, int) override { return this; }
+    void destroy(void*) override {}
+    void pump() override {}
+};
+
+int main() {
+    using namespace dfd::hle;
+    std::array<std::uint8_t, 0x12000> memory{};
+    auto* b = memory.data();
+    X86Dispatch dispatch;
+    Runtime runtime;
+    WindowTest window;
+    runtime.window = &window;
+    runtime.table = &dispatch;
+    runtime.image_base = 0x400000;
+    runtime.image_name = "C:\\Cars.exe";
+    runtime.command_line = 512;
+    runtime.modules.emplace(0x7d000000, Runtime::Module{"kernel32.dll", 1});
+    g_rt = &runtime;
+    init_win32(runtime.exports);
+    X86Context ctx{};
+    ctx.dispatch = &dispatch;
+    ctx.fs_base = 256;
+    const auto run = [&](const char* name, unsigned argc) {
+        ctx.esp = 64;
+        ctx.ebx = 0x01020304;
+        ctx.esi = 0x05060708;
+        ctx.edi = 0x090a0b0c;
+        ctx.ebp = 0x0d0e0f10;
+        dfd_store32(b, 64, 0x12345678);
+        for(unsigned i = 0; i < argc; ++i) dfd_store32(b, 68 + 4 * i, 0);
+        const auto clear = [&] {
+            assert(ctx.ebx == 0x01020304 && ctx.esi == 0x05060708);
+            assert(ctx.edi == 0x090a0b0c && ctx.ebp == 0x0d0e0f10);
+        };
+        const auto set = [&](unsigned i, u32 value) { dfd_store32(b, 68 + 4 * i, value); };
+        const std::string key = lower(name);
+        u32 expected = 0;
+        if(key.ends_with("!createwindowexa")) {
+            std::memcpy(b + 0x11000, "STATIC", 7);
+            set(1, 0x11000);
+            expected = runtime.next_hwnd;
+        } else if(key.ends_with("!getversionexa")) {
+            set(0, 0x11000);
+            dfd_store32(b, 0x11000, 156);
+            expected = 1;
+        } else if(key.ends_with("!getlasterror")) {
+            dfd_store32(b, ctx.fs_base + 0x34, 23);
+            expected = 23;
+        } else if(key.ends_with("!setlasterror")) {
+            set(0, 29);
+        } else if(key.ends_with("!getmodulehandlea")) {
+            expected = 0x400000;
+        } else if(key.ends_with("!loadlibrarya")) {
+            std::memcpy(b + 0x11000, "KERNEL32", 9);
+            set(0, 0x11000);
+            expected = 0x7d000000;
+        } else if(key.ends_with("!freelibrary")) {
+            runtime.modules.at(0x7d000000).references = 2;
+            set(0, 0x7d000000);
+            expected = 1;
+        } else if(key.ends_with("!getprocaddress")) {
+            std::memcpy(b + 0x11000, "GetModuleHandleA", 17);
+            set(0, 0x7d000000);
+            set(1, 0x11000);
+            expected = runtime.thunk;
+        } else if(key.ends_with("!getcommandlinea")) {
+            expected = 512;
+        } else if(key.ends_with("!getstartupinfoa")) {
+            set(0, 0x11000);
+        } else if(!key.ends_with("!sleep") && !key.ends_with("!exitprocess")) {
+            throw std::runtime_error("Falta cenário de teste para " + key);
+        }
+        try {
+            runtime.exports.at(key)(ctx, b);
+            assert(!key.ends_with("!exitprocess"));
+        } catch(const GuestExit& error) {
+            assert(key.ends_with("!exitprocess") && error.code == 0);
+            clear();
+            return;
+        }
+        clear();
+        assert(ctx.esp == 68 + 4 * argc && ctx.eip_atual == 0x12345678 && ctx.eax == expected);
+        if(key.ends_with("!getstartupinfoa")) assert(dfd_load32(b, 0x11000) == 68);
+        if(key.ends_with("!setlasterror")) assert(dfd_load32(b, ctx.fs_base + 0x34) == 29);
+        if(key.ends_with("!getversionexa")) assert(dfd_load32(b, 0x11000 + 12) == 2600);
+        if(key.ends_with("!getprocaddress")) assert(dfd_lookup(ctx, ctx.eax) == runtime.exports.at("kernel32.dll!getmodulehandlea"));
+    };
+#define DFD_IMPORT(dll, name, nargs, convention, handler) run(dll "!" #name, nargs);
+#include "imports.def"
+#undef DFD_IMPORT
+    std::cout << "Contratos Win32 conferidos: " << runtime.exports.size() << '\n';
+}
