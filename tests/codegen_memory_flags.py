@@ -4,9 +4,9 @@ import sys
 
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
 from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_EFLAGS, UC_X86_REG_ESP, UC_X86_REG_FS, UC_X86_REG_GDTR
-from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EIP
+from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EIP, UC_X86_REG_EDX, UC_X86_REG_EBP
 
-FORMAS = ["803bff","66833bff","833bff","3823","663903","3903","f60380","66f7030080","f70300000080","8423","668503","8503","800b80","66830b80","830b80","0823","660903","0903","64a100000000","64a300000000","648d439b","648f0500000000","8f0424","80237f","662103","832300","3023","668333ff","3103","8003ff","662903","8313ff","831bff","8323ff","fe03","66ff03","ff03","fe0b","66ff0b","ff0b","f61b","66f71b","f71b","f613","66f713","f713","fec4","f6d4","f3a5","f3aa","f3a6","f2ae","66ad"]
+FORMAS = ["803bff","66833bff","833bff","3823","663903","3903","f60380","66f7030080","f70300000080","8423","668503","8503","800b80","66830b80","830b80","0823","660903","0903","64a100000000","64a300000000","648d439b","648f0500000000","8f0424","80237f","662103","832300","3023","668333ff","3103","8003ff","662903","8313ff","831bff","8323ff","fe03","66ff03","ff03","fe0b","66ff0b","ff0b","f61b","66f71b","f71b","f613","66f713","f713","fec4","f6d4","f3a5","f3aa","f3a6","f2ae","66ad","6061","66606661","9c58","509d","9f","9e"]
 rng = random.Random(86)
 uc = Uc(UC_ARCH_X86, UC_MODE_32)
 uc.mem_map(0, 4096)
@@ -29,15 +29,20 @@ for forma, hexcode in enumerate(FORMAS):
     casos += [(rng.getrandbits(32), rng.getrandbits(32)) for _ in range(256)]
     endereco_dado = 36 if forma == 22 else 64 if 18 <= forma <= 21 else 101
     for eax, dado in casos:
+        if forma == 56:
+            eax = (eax & 0x240cd5) | 0x202
         flags = rng.randrange(4096) & 0x8d5
         entradas.append(f"{forma} {eax} {dado} {flags}")
         uc.reg_write(UC_X86_REG_EAX, eax)
         uc.reg_write(UC_X86_REG_EBX, 101)
         uc.reg_write(UC_X86_REG_ESP, 32)
+        uc.reg_write(UC_X86_REG_EDX, 0)
+        uc.reg_write(UC_X86_REG_EBP, 0)
+        uc.mem_write(0, bytes(32))
         uc.reg_write(UC_X86_REG_ESI, 101)
         uc.reg_write(UC_X86_REG_EDI, 125)
         uc.reg_write(UC_X86_REG_ECX, (eax >> 8) & 3)
-        uc.reg_write(UC_X86_REG_EFLAGS, flags | 2 | (((eax >> 10) & 1) << 10))
+        uc.reg_write(UC_X86_REG_EFLAGS, flags | 0x202 | (((eax >> 10) & 1) << 10))
         uc.mem_write(117, bytes(20))
         uc.mem_write(93, bytes(16))
         uc.mem_write(125, (eax ^ (0xffffffff if eax & 0x800 else 0)).to_bytes(4, "little"))
@@ -52,7 +57,7 @@ for forma, hexcode in enumerate(FORMAS):
                           uc.reg_read(UC_X86_REG_EBX), uc.reg_read(UC_X86_REG_ESP) + 4,
                           uc.reg_read(UC_X86_REG_ESI), uc.reg_read(UC_X86_REG_EDI),
                           uc.reg_read(UC_X86_REG_ECX), (uc.reg_read(UC_X86_REG_EFLAGS) >> 10) & 1,
-                          *(int.from_bytes(uc.mem_read(pos, 4), "little") for pos in (125, 121, 129, 117)))))
+                          *(int.from_bytes(uc.mem_read(pos, 4), "little") for pos in (125, 121, 129, 117, *range(0, 32, 4))))))
 
 saida = subprocess.run([sys.argv[1], "--flags-memoria"], input="\n".join(entradas),
                        text=True, check=True, capture_output=True).stdout.splitlines()

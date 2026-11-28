@@ -105,7 +105,7 @@ GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesyste
 struct X86Context;
 using X86Handler = void (*)(X86Context&, std::uint8_t*);
 struct X86Dispatch { std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
-struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{},indirect_target{}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
+struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{},indirect_target{},eflags_extra{0x202u}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
 [[noreturn]] inline void x86_trap(X86Context& ctx,std::uint32_t eip,const char* text) {ctx.eip_atual=eip;throw std::runtime_error(std::string("Instrução x86 não implementada: ")+text+" em "+std::to_string(eip));}
 inline void dfd_register(X86Dispatch& d,std::uint32_t address,X86Handler handler) {auto& p=d.pages[address>>12];if(!p)p=std::make_unique<X86Handler[]>(4096);p[address&4095]=handler;}
 inline X86Handler dfd_lookup(X86Context& c,std::uint32_t address) {if(!c.dispatch)return nullptr;auto& p=c.dispatch->pages[address>>12];return p?p[address&4095]:nullptr;}
@@ -173,6 +173,32 @@ inline std::uint32_t dfd_read_cmov(const volatile std::uint8_t* base, std::uint3
  return value;
 }
 inline void dfd_store_n(std::uint8_t* base,std::uint32_t a,std::uint32_t v,unsigned n) {for(unsigned i=0;i<n;++i)base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
+inline std::uint32_t dfd_flags(const X86Context& c) {
+ return c.eflags_extra | c.cf | (c.pf<<2) | (c.af<<4) | (c.zf<<6) |
+        (c.sf<<7) | (c.df<<10) | (c.of<<11);
+}
+inline void dfd_set_status_flags(X86Context& c,std::uint32_t flags) {
+ c.cf=flags&1; c.pf=(flags>>2)&1; c.af=(flags>>4)&1; c.zf=(flags>>6)&1; c.sf=(flags>>7)&1;
+}
+inline void dfd_all_registers(X86Context& c, std::uint8_t* base, unsigned bytes, bool pop) {
+ std::uint32_t* const regs[]={&c.eax,&c.ecx,&c.edx,&c.ebx,&c.esp,&c.ebp,&c.esi,&c.edi};
+ if(pop) {
+  for(unsigned i=8;i>0;--i) {
+   if(i!=5) {
+    auto& reg=*regs[i-1];
+    const auto value=dfd_load_n(base,c.esp,bytes);
+    reg=bytes==4?value:(reg&0xffff0000u)|value;
+   }
+   c.esp+=bytes;
+  }
+ } else {
+  const auto esp=c.esp;
+  for(unsigned i=0;i<8;++i) {
+   c.esp-=bytes;
+   dfd_store_n(base,c.esp,i==4?esp:*regs[i],bytes);
+  }
+ }
+}
 enum class StringOp { movs, stos, lods, cmps, scas };
 enum class RepMode { none, repeat, equal, unequal };
 inline void dfd_string(X86Context& c, std::uint8_t* base, StringOp op, unsigned bytes,
@@ -477,6 +503,24 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     // O endereço de destino de POP [esp+deslocamento] usa o ESP já incrementado.
     out<<"  { const auto v = dfd_load32(base,ctx.esp); ctx.esp += 4u; dfd_store32(base,"
        <<*mem_address(ins,ops[0])<<",v); }\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_PUSHAD || ins.mnemonic==ZYDIS_MNEMONIC_PUSHA ||
+             ins.mnemonic==ZYDIS_MNEMONIC_POPAD || ins.mnemonic==ZYDIS_MNEMONIC_POPA) {
+    const bool pop=ins.mnemonic==ZYDIS_MNEMONIC_POPAD || ins.mnemonic==ZYDIS_MNEMONIC_POPA;
+    const unsigned bytes=ins.mnemonic==ZYDIS_MNEMONIC_PUSHAD || ins.mnemonic==ZYDIS_MNEMONIC_POPAD?4:2;
+    out<<"  dfd_all_registers(ctx,base,"<<bytes<<"u,"<<(pop?"true":"false")<<");\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_PUSHFD || ins.mnemonic==ZYDIS_MNEMONIC_PUSHF) {
+    const auto bytes=ins.mnemonic==ZYDIS_MNEMONIC_PUSHFD?4u:2u;
+    out<<"  ctx.esp -= "<<bytes<<"u; dfd_store_n(base,ctx.esp,dfd_flags(ctx),"<<bytes<<"u);\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_POPFD || ins.mnemonic==ZYDIS_MNEMONIC_POPF) {
+    const auto bytes=ins.mnemonic==ZYDIS_MNEMONIC_POPFD?4u:2u;
+    out<<"  { const auto flags = dfd_load_n(base,ctx.esp,"<<bytes<<"u); ctx.esp += "<<bytes<<"u;"
+          " dfd_set_status_flags(ctx,flags); ctx.df = (flags >> 10) & 1u; ctx.of = (flags >> 11) & 1u;";
+    if(bytes==4) out<<" ctx.eflags_extra = 0x202u | (flags & 0x240000u);";
+    out<<" }\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_LAHF) {
+    out<<"  ctx.eax = (ctx.eax & 0xffff00ffu) | ((dfd_flags(ctx) & 0xd7u) << 8);\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_SAHF) {
+    out<<"  dfd_set_status_flags(ctx,ctx.eax >> 8);\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_RET && (ins.length==1 || (ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].size==16))) {
     out<<"  ctx.eip_atual = dfd_load32(base,ctx.esp); ctx.esp += "<<(ins.length==1?4u:4u+static_cast<u32>(ops[0].imm.value.u))<<"u; return;\n";done=true;
    } else {const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic);out<<"T("<<ip<<","<<(mnemonic?mnemonic:"desconhecido")<<");\n";++result.unsupported;done=true;}
