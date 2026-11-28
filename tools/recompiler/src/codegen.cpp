@@ -195,11 +195,24 @@ inline void dfd_store_n(std::uint8_t* base,std::uint32_t a,std::uint32_t v,unsig
 template<class T, class Update>
 inline std::uint32_t dfd_atomic_update_t(X86Context& c, std::uint8_t* base, std::uint32_t address, Update update) {
  auto* data=base+address;
- if(reinterpret_cast<std::uintptr_t>(data)%std::atomic_ref<T>::required_alignment)
+#if defined(__cpp_lib_atomic_ref)
+ constexpr auto alignment=std::atomic_ref<T>::required_alignment;
+#else
+ constexpr auto alignment=sizeof(T);
+#endif
+ if(reinterpret_cast<std::uintptr_t>(data)%alignment)
   x86_trap(c,c.eip_atual,"operando atômico desalinhado");
- std::atomic_ref<T> word(*reinterpret_cast<T*>(data));
+ auto* pointer=reinterpret_cast<T*>(data);
+#if defined(__cpp_lib_atomic_ref)
+ std::atomic_ref<T> word(*pointer);
  auto old=word.load();
  while(!word.compare_exchange_weak(old,static_cast<T>(update(old)))) {}
+#else
+ // libc++ do NDK r28 não disponibiliza atomic_ref. Mantém as mesmas ordens da versão C++.
+ auto old=__atomic_load_n(pointer,__ATOMIC_SEQ_CST);
+ while(!__atomic_compare_exchange_n(pointer,&old,static_cast<T>(update(old)),true,
+                                    __ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST)) {}
+#endif
  return old;
 }
 template<class Update>
