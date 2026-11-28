@@ -4,7 +4,7 @@ import sys
 
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
 from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_EFLAGS, UC_X86_REG_ESP, UC_X86_REG_FS, UC_X86_REG_GDTR
-from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_ESI, UC_X86_REG_EDI
+from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EIP
 
 FORMAS = ["803bff","66833bff","833bff","3823","663903","3903","f60380","66f7030080","f70300000080","8423","668503","8503","800b80","66830b80","830b80","0823","660903","0903","64a100000000","64a300000000","648d439b","648f0500000000","8f0424","80237f","662103","832300","3023","668333ff","3103","8003ff","662903","8313ff","831bff","8323ff","fe03","66ff03","ff03","fe0b","66ff0b","ff0b","f61b","66f71b","f71b","f613","66f713","f713","fec4","f6d4","f3a5","f3aa","f3a6","f2ae","66ad"]
 rng = random.Random(86)
@@ -64,3 +64,18 @@ for entrada, linha, (mascara, esperado) in zip(entradas, saida, esperados):
     if obtido != esperado:
         raise SystemExit(f"Divergência: {entrada}; esperado={esperado}; obtido={obtido}")
 print(f"{len(saida)} estados conferidos contra Unicorn")
+
+# O salto indireto reutiliza o endereço de retorno original.
+uc.mem_map(0x401000, 4096)
+uc.mem_write(0x400800, bytes.fromhex("ff23"))
+uc.mem_write(0x4010a0, bytes.fromhex("b829000000c3"))
+uc.reg_write(UC_X86_REG_EBX, 101)
+uc.reg_write(UC_X86_REG_ESP, 32)
+uc.mem_write(32, (0x400ff0).to_bytes(4, "little"))
+uc.mem_write(101, (0x4010a0).to_bytes(4, "little"))
+uc.emu_start(0x400800, 0x400ff0)
+esperado = [uc.reg_read(reg) for reg in (UC_X86_REG_EAX, UC_X86_REG_EIP, UC_X86_REG_ESP, UC_X86_REG_EBX)]
+obtido = list(map(int, subprocess.check_output([sys.argv[1], "--salto-memoria"]).split()))
+if obtido != esperado:
+    raise SystemExit(f"JMP em memória divergiu: esperado={esperado}; obtido={obtido}")
+print("JMP em memória conferido contra Unicorn")

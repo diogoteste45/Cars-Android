@@ -429,6 +429,17 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     else out<<"dfd_logic(ctx,ctx."<<dst<<(mnemonic==ZYDIS_MNEMONIC_XOR?" ^ ":mnemonic==ZYDIS_MNEMONIC_OR?" | ":" & ");
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)out<<static_cast<u32>(ops[1].imm.is_signed ? ops[1].imm.value.s : static_cast<ZyanI64>(ops[1].imm.value.u))<<"u";else if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[1].reg.value); else out<<"dfd_load32(base,"<<*mem_address(ins,ops[1])<<")";
     if(mnemonic==ZYDIS_MNEMONIC_CMP)out<<",true);\n";else out<<");\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_JMP && ins.operand_width==32 &&
+             ins.operand_count_visible==1 && ops[0].size==32 &&
+             ((ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && reg(ops[0].reg.value)) ||
+              (ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY &&
+               ops[0].mem.index==ZYDIS_REGISTER_NONE && mem_address(ins,ops[0])))) {
+    // O destino retorna ao chamador original, sem outro endereço na pilha.
+    out<<"  x86_icall(ctx,base,";
+    if(ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[0].reg.value);
+    else out<<"dfd_load32(base,"<<*mem_address(ins,ops[0])<<")";
+    out<<"); return;\n";
+    done=true;
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_JMP || branch_condition(ins.mnemonic)) && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].imm.is_relative) {
     ZyanU64 target=0; const bool valid=ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],ip,&target)) && target<=0xffffffffu && fn.instructions.contains(static_cast<u32>(target));
     auto cond=branch_condition(ins.mnemonic);

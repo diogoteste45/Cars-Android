@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <thread>
 #include <sys/stat.h>
+#include <sys/sysinfo.h>
 
 namespace dfd::hle {
 namespace {
@@ -671,6 +672,36 @@ void map_string(X86Context& c, std::uint8_t* b, bool wide) {
 }
 void LCMapStringA(X86Context& c, std::uint8_t* b) { map_string(c, b, false); }
 void LCMapStringW(X86Context& c, std::uint8_t* b) { map_string(c, b, true); }
+constexpr u32 guest_min_address = 0x10000;
+constexpr u32 guest_max_address = 0x7ffeffff;
+void GetSystemInfo(X86Context& c, std::uint8_t* b) {
+    const auto output = arg(c, b, 0);
+    if (!output) throw std::runtime_error("GetSystemInfo: ponteiro nulo");
+    constexpr u32 fields[] = {0, 4096, guest_min_address, guest_max_address,
+                             1, 1, 586, 65536, 6};
+    for (u32 i = 0; i < 9; ++i) dfd_store32(b, output + i * 4, fields[i]);
+    ret(c, b, 0, 1);
+}
+void GlobalMemoryStatus(X86Context& c, std::uint8_t* b) {
+    const auto output = arg(c, b, 0);
+    if (!output) throw std::runtime_error("GlobalMemoryStatus: ponteiro nulo");
+    struct sysinfo info {};
+    if (sysinfo(&info) != 0) throw std::runtime_error("GlobalMemoryStatus: sysinfo falhou");
+    const auto ram = std::uint64_t(info.totalram) * info.mem_unit;
+    const auto available = std::min(ram, (std::uint64_t(info.freeram) + info.bufferram) * info.mem_unit);
+    const auto limit32 = [](std::uint64_t bytes) { return static_cast<u32>(std::min(bytes, std::uint64_t{0x7fffffffu})); };
+    constexpr u32 address_space = guest_max_address - guest_min_address + 1;
+    const auto mapped = std::uint64_t(rt().image_size) + 0x204000u +
+                        rt().heap_arena_end - rt().heap_arena_begin;
+    const u32 fields[] = {
+        32, static_cast<u32>(ram ? (ram - available) * 100 / ram : 0),
+        limit32(ram), limit32(available),
+        limit32(ram + std::uint64_t(info.totalswap) * info.mem_unit),
+        limit32(available + std::uint64_t(info.freeswap) * info.mem_unit),
+        address_space, mapped < address_space ? address_space - static_cast<u32>(mapped) : 0u};
+    for (u32 i = 0; i < 8; ++i) dfd_store32(b, output + i * 4, fields[i]);
+    ret(c, b, 0, 1);
+}
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {

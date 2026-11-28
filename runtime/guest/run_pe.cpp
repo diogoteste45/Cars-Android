@@ -69,6 +69,7 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         if (auto h = pe.view(0); !h.empty()) std::memcpy(gs.base + pe.image_base, h.data(), h.size());
         hle::Runtime rt; rt.base = gs.base; rt.lenient_imports = lenient_imports;
         rt.image_base = pe.image_base;
+        rt.image_size = pe.image_size;
         rt.image_name = "C:\\" + std::filesystem::path(pe_path).filename().string();
         for (const auto& s : pe.sections) {
             auto v = pe.view(s.rva);

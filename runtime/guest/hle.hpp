@@ -79,7 +79,7 @@ struct Runtime {
     static constexpr u32 std_handle_base = 0x7B000000;
     std::array<u32, 3> std_handles{std_handle_base, std_handle_base + 1, std_handle_base + 2};
     std::chrono::steady_clock::time_point boot_time = std::chrono::steady_clock::now();
-    u32 image_base = 0, command_line = 0;
+    u32 image_base = 0, image_size = 0, command_line = 0;
     std::string image_name;
     std::map<std::string, X86Handler> exports;
     std::unordered_map<u32, Module> modules;
