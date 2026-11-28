@@ -66,6 +66,9 @@ struct Runtime {
     u32 next_heap = process_heap + 1;
     std::map<u32, HeapBlock> heap_blocks;
     std::map<u32, u32> heap_limits{{process_heap, 0}};
+    std::map<std::string, std::string> environment{
+        {"SYSTEMROOT", "C:\\WINDOWS"}, {"WINDIR", "C:\\WINDOWS"}};
+    std::unordered_map<u32, bool> environment_blocks;
     u32 image_base = 0, command_line = 0;
     std::string image_name;
     std::map<std::string, X86Handler> exports;

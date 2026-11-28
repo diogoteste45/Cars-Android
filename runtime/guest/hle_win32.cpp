@@ -329,6 +329,61 @@ void DeleteCriticalSection(X86Context& c, std::uint8_t* b) {
     std::memset(b + address, 0, 24);
     ret(c, b, 0, 1);
 }
+u32 ansi_to_utf16(std::uint8_t ch) {
+    static constexpr u32 special[] = {
+        0x20ac, 0x81, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
+        0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8d, 0x017d, 0x8f,
+        0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+        0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x9d, 0x017e, 0x0178};
+    return ch >= 0x80 && ch < 0xa0 ? special[ch - 0x80] : ch;
+}
+void environment_strings(X86Context& c, std::uint8_t* b, bool wide) {
+    std::string raw;
+    for (const auto& [name, value] : rt().environment) {
+        raw += name + "=" + value;
+        raw.push_back('\0');
+    }
+    if (raw.empty()) raw.push_back('\0');
+    raw.push_back('\0');
+    if (raw.size() > (rt().heap_arena_end - rt().heap_arena_begin) / (wide ? 2u : 1u))
+        return fail(c, b, 8, 0);
+    const auto bytes = static_cast<u32>(raw.size() * (wide ? 2 : 1));
+    const auto capacity = heap_capacity(bytes);
+    const auto address = find_heap_gap(capacity);
+    if (!address) return fail(c, b, 8, 0);
+    rt().heap_blocks.emplace(address, Runtime::HeapBlock{Runtime::process_heap, capacity, bytes});
+    rt().environment_blocks.emplace(address, wide);
+    if (wide) {
+        for (u32 i = 0; i < raw.size(); ++i)
+            dfd_store_n(b, address + i * 2, ansi_to_utf16(static_cast<std::uint8_t>(raw[i])), 2);
+    } else {
+        std::memcpy(b + address, raw.data(), bytes);
+    }
+    ret(c, b, address, 0);
+}
+void GetEnvironmentStrings(X86Context& c, std::uint8_t* b) { environment_strings(c, b, false); }
+void GetEnvironmentStringsW(X86Context& c, std::uint8_t* b) { environment_strings(c, b, true); }
+void free_environment_strings(X86Context& c, std::uint8_t* b, bool wide) {
+    const auto address = arg(c, b, 0);
+    const auto block = rt().environment_blocks.find(address);
+    if (block == rt().environment_blocks.end() || block->second != wide) return fail(c, b, 87, 1);
+    rt().environment_blocks.erase(block);
+    rt().heap_blocks.erase(address);
+    ret(c, b, 1, 1);
+}
+void FreeEnvironmentStringsA(X86Context& c, std::uint8_t* b) { free_environment_strings(c, b, false); }
+void FreeEnvironmentStringsW(X86Context& c, std::uint8_t* b) { free_environment_strings(c, b, true); }
+void SetEnvironmentVariableA(X86Context& c, std::uint8_t* b) {
+    const auto name_address = arg(c, b, 0);
+    const auto value = arg(c, b, 1);
+    if (!name_address) return fail(c, b, 87, 2);
+    auto name = cstr(b, name_address, 32767);
+    if (name.empty() || name.find('=') != std::string::npos) return fail(c, b, 87, 2);
+    for (auto& ch : name) if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
+    if (value) rt().environment.insert_or_assign(name, cstr(b, value, 32767));
+    else if (!rt().environment.erase(name)) return fail(c, b, 203, 2);
+    ret(c, b, 1, 2);
+}
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {

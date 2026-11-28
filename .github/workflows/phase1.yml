@@ -82,7 +82,7 @@ jobs:
 
   cars-bringup:
     if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == 'e1313a6e6a6cd62a9eb5f1969291f4f5eddeafe7')) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '3b6348944f11d4adfbc61133f9779c02f433b649')) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -118,7 +118,7 @@ jobs:
         run: |
           set -euo pipefail
           sed 's/^max_instructions = 1000000$/max_instructions = 5000000/' \
-            configs/example.toml > "$RUNNER_TEMP/cars-ci.toml"
+            configs/cars-bringup.toml > "$RUNNER_TEMP/cars-ci.toml"
           bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
             --dfdrecomp "$PWD/build/dfdrecomp" \
             --config "$RUNNER_TEMP/cars-ci.toml" \
