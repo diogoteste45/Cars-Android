@@ -30,12 +30,19 @@ jobs:
           link /nologo /subsystem:windows /entry:entrada /nodefaultlib /fixed /base:0x400000 /dynamicbase:no /safeseh:no /machine:x86 /out:quad-indexado.exe quad-indexado.obj kernel32.lib user32.lib d3d9.lib
           if errorlevel 1 exit /b %errorlevel%
           dumpbin /headers quad-indexado.exe | findstr /C:"14C machine (x86)"
+          if errorlevel 1 exit /b %errorlevel%
+          cl /nologo /TC /c /DFD_TEST_D3D9EX /O1 /Oy- /GS- /Gy- /Oi- /Zl /arch:IA32 /Fo:quad-ex.obj tests\poc\quad_vertex_buffer.c
+          if errorlevel 1 exit /b %errorlevel%
+          link /nologo /subsystem:windows /entry:entrada /nodefaultlib /fixed /base:0x400000 /dynamicbase:no /safeseh:no /machine:x86 /out:quad-ex.exe quad-ex.obj kernel32.lib user32.lib d3d9.lib
+          if errorlevel 1 exit /b %errorlevel%
+          dumpbin /imports quad-ex.exe | findstr /C:"Direct3DCreate9Ex"
       - uses: actions/upload-artifact@v4
         with:
           name: d3d9-quad-msvc-x86
           path: |
             quad.exe
             quad-indexado.exe
+            quad-ex.exe
           if-no-files-found: error
 
   dxvk:
@@ -137,6 +144,20 @@ jobs:
           grep -F 'offset=20 tipo=UINT16 count=6 tamanho=128' build-poc/quad-indexado.log
           grep -F 'offset=0 tipo=UINT16 count=6 tamanho=128' build-poc/quad-indexado.log
           grep -F 'Presents=90 verificados=90 saída=0' build-poc/quad-indexado.log
+      - name: Executar o PE32 Direct3D9Ex recompilado
+        shell: bash
+        run: |
+          ./build/dfdrecomp --emit quad-msvc/quad-ex.exe configs/example.toml build-poc/quad-ex.json build-poc/gen-ex
+          cp build-poc/gen-ex/instrucoes_nao_suportadas.txt build-poc/quad-ex-instrucoes.txt
+          cat build-poc/quad-ex-instrucoes.txt
+          test "$(wc -l < build-poc/quad-ex-instrucoes.txt)" -eq 1
+          cmake -S runtime -B build-rt -DDFD_GENERATED_DIR="$PWD/build-poc/gen-ex"
+          cmake --build build-rt --parallel 2
+          lib=$(find "$PWD/dxvk-poc/usr/lib" -name 'libdxvk_d3d9.so*' -print -quit)
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_VERIFY=1 DFD_VERIFY_TRIANGLE=1 DFD_EXPECT_MUL=2 DFD_EXPECT_FRAMES=90 \
+            ./build-rt/dfd_poc_run quad-msvc/quad-ex.exe "$lib" 2>&1 | tee build-poc/quad-ex.log
+          grep -F 'Presents=90 verificados=90 saída=0' build-poc/quad-ex.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -148,4 +169,6 @@ jobs:
             build-poc/quad-instrucoes.txt
             build-poc/quad-indexado.json
             build-poc/quad-indexado-instrucoes.txt
+            build-poc/quad-ex.json
+            build-poc/quad-ex-instrucoes.txt
             build-poc/gen/instrucoes_nao_suportadas.txt

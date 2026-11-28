@@ -33,6 +33,12 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         rt.window = &window;
         graphics::DxvkD3d9 backend(library_path);
         rt.create_d3d9 = [&](unsigned sdk) -> void* { return backend.create_instance(sdk); };
+        rt.create_d3d9_ex = [&](unsigned sdk, void*& out) {
+            IDirect3D9Ex* instance = nullptr;
+            const auto hr = backend.create_instance_ex(sdk, instance);
+            out = instance;
+            return hr;
+        };
         rt.trace = std::getenv("DFD_TRACE") != nullptr; rt.verify = std::getenv("DFD_VERIFY") != nullptr;
         rt.verify_triangle = rt.verify && std::getenv("DFD_VERIFY_TRIANGLE") != nullptr;
         rt.verify_indexed_quad = rt.verify && std::getenv("DFD_VERIFY_INDEXED_QUAD") != nullptr;

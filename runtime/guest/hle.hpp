@@ -47,6 +47,7 @@ struct ComObject {
     u32 size = 0, shadow = 0, usage = 0;
     u32 lock_offset = 0, lock_size = 0, lock_flags = 0;
     u32 index_buffer = 0;
+    bool extended = false;
 };
 
 struct Runtime {
@@ -54,6 +55,7 @@ struct Runtime {
     X86Dispatch* table = nullptr;
     WindowBackend* window = nullptr;
     std::function<void*(unsigned)> create_d3d9;       // devolve IDirect3D9* nativo (uma referência nova)
+    std::function<std::int32_t(unsigned, void*&)> create_d3d9_ex;
     u32 heap = 0x10000000, heap_end = 0x10100000;     // objetos e vtables do convidado
     u32 thunk = 0x7F000000;                           // endereços sem memória: só chaves do dispatch
     std::unordered_map<u32, void*> hwnds; u32 next_hwnd = 0x00010000;
