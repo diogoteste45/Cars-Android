@@ -24,11 +24,16 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     static final String[] DRIVERS = {
         "Turnip Gen8 V36", "Turnip v26.3.0-R5", "Vulkan do sistema", "CPU (sem Vulkan)"
     };
+    protected static final int SOFTWARE_RENDERER = 3;
     private static final String[] DRIVER_ASSETS = {"gen8", "r5"};
 
     private static native String runSoftware(Surface surface, String pe);
     private static native String runPoC(Surface surface, String pe, String library,
                                         String hooks, String driver, String mode);
+
+    protected int selectedRenderer() {
+        return getIntent().getIntExtra(DriverLauncher.EXTRA_DRIVER, 2);
+    }
 
     @Override
     public void onCreate(Bundle state) {
@@ -37,7 +42,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         layout.setOrientation(LinearLayout.VERTICAL);
         status = new TextView(this);
         status.setPadding(24, 14, 24, 14);
-        status.setText("DFDRecomp · preparando DXVK Native");
+        status.setText("DFDRecomp · preparando " + DRIVERS[selectedRenderer()]);
         status.setTextIsSelectable(true);
         layout.addView(status);
         SurfaceView view = new SurfaceView(this);
@@ -65,13 +70,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         if (currentSurface == null || !currentSurface.isValid()) return;
         final int token = ++generation;
         started = true;
-        final int selection = getIntent().getIntExtra(DriverLauncher.EXTRA_DRIVER, 2);
+        final int selection = selectedRenderer();
         final String mode = DRIVERS[selection];
         status.setText("Testando " + mode);
         WORKER.execute(() -> {
             String message;
             try {
-                System.loadLibrary(selection == 3 ? "dfd_software" : "dfd_android");
+                System.loadLibrary(selection == SOFTWARE_RENDERER ? "dfd_software" : "dfd_android");
                 File fixture = new File(getCacheDir(), "triangulo.exe");
                 copyAsset("triangulo.exe", fixture);
                 String driver = "";
@@ -87,7 +92,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 String hooks = getApplicationInfo().nativeLibraryDir;
                 File dxvk = new File(hooks, "libdxvk_d3d9.so");
                 if (!currentSurface.isValid()) message = "Superfície indisponível.";
-                else if (selection == 3) message = runSoftware(currentSurface, fixture.getPath());
+                else if (selection == SOFTWARE_RENDERER) message = runSoftware(currentSurface, fixture.getPath());
                 else message = runPoC(currentSurface, fixture.getPath(), dxvk.getPath(), hooks, driver, mode);
             } catch (Exception | LinkageError e) {
                 message = "Falha no teste. " + e.getMessage();

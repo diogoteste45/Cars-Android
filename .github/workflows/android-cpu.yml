@@ -1,0 +1,96 @@
+name: APK CPU Android ARM64
+on:
+  push:
+    paths:
+      - '.github/workflows/android-cpu.yml'
+      - 'android/native/software/**'
+      - 'runtime/guest/**'
+      - 'tools/recompiler/**'
+      - 'tests/poc/**'
+      - 'android/app/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - name: Preparar Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+      - name: Recompilar fixture e testar renderização CPU no Linux
+        shell: bash
+        run: |
+          mkdir -p cpu-work/payload/assets cpu-work/payload/lib/arm64-v8a
+          pe=cpu-work/payload/assets/triangulo.exe
+          python3 tests/poc/make_pe.py --triangle --frames 90 "$pe"
+          rm -f "$pe.text.bin"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target dfdrecomp --parallel 2
+          ./build/dfdrecomp --emit "$pe" configs/example.toml cpu-work/rel.json cpu-work/gen
+          test "$(wc -l < cpu-work/gen/instrucoes_nao_suportadas.txt)" -eq 1
+          cmake -S android/native/software -B cpu-work/host -DCMAKE_BUILD_TYPE=Release \
+            -DDFD_GENERATED_DIR="$PWD/cpu-work/gen"
+          cmake --build cpu-work/host --parallel 2
+          cpu-work/host/dfd_software "$pe"
+      - name: Compilar renderizador CPU ARM64
+        shell: bash
+        run: |
+          ndk="$ANDROID_HOME/ndk/28.2.13676358"
+          cmake -S android/native/software -B cpu-work/native -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
+            -DDFD_GENERATED_DIR="$PWD/cpu-work/gen"
+          cmake --build cpu-work/native --parallel 2
+          cp cpu-work/native/libdfd_software.so cpu-work/payload/lib/arm64-v8a/
+          "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded \
+            cpu-work/payload/lib/arm64-v8a/libdfd_software.so
+      - name: Empacotar, assinar e verificar APK CPU
+        shell: bash
+        run: |
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          android_jar="$ANDROID_HOME/platforms/android-35/android.jar"
+          mkdir -p cpu-work/classes cpu-work/payload
+          javac --release 8 -classpath "$android_jar" -d cpu-work/classes $(find android/app/src -name '*.java')
+          jar cf cpu-work/classes.jar -C cpu-work/classes .
+          "$bt/d8" --min-api 29 --lib "$android_jar" --output cpu-work/payload cpu-work/classes.jar
+          "$bt/aapt2" link -I "$android_jar" --manifest android/app/AndroidManifest.cpu.xml \
+            -A cpu-work/payload/assets -o cpu-work/unsigned.apk
+          (cd cpu-work/payload && zip -q -r ../unsigned.apk classes.dex lib)
+          "$bt/zipalign" -P 16 -f 4 cpu-work/unsigned.apk cpu-work/aligned.apk
+          keytool -genkeypair -keystore cpu-work/debug.jks -storepass android -keypass android \
+            -alias androiddebugkey -dname 'CN=Android Debug' -keyalg RSA -keysize 2048 -validity 10000
+          apk=cpu-work/DFDRecomp-CPU-ARM64.apk
+          "$bt/apksigner" sign --ks cpu-work/debug.jks --ks-pass pass:android --key-pass pass:android \
+            --out "$apk" cpu-work/aligned.apk
+          "$bt/apksigner" verify --verbose "$apk"
+          "$bt/aapt2" dump xmltree "$apk" --file AndroidManifest.xml > cpu-work/manifest.txt
+          grep -F 'org.contatg.dfdrecomp.SoftwareRenderer' cpu-work/manifest.txt
+          if grep -E 'DriverLauncher|SystemRenderer|:turnip|:vulkan' cpu-work/manifest.txt; then
+            exit 1
+          fi
+          test "$(unzip -Z1 "$apk" 'lib/*' | grep '\.so$')" = 'lib/arm64-v8a/libdfd_software.so'
+          ndk="$ANDROID_HOME/ndk/28.2.13676358"
+          "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d \
+            cpu-work/payload/lib/arm64-v8a/libdfd_software.so > cpu-work/dependencias.txt
+          if grep -iE 'vulkan|dxvk|adrenotools' cpu-work/dependencias.txt; then
+            exit 1
+          fi
+          unzip -t "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DFDRecomp-CPU-ARM64
+          path: cpu-work/DFDRecomp-CPU-ARM64.apk
+          if-no-files-found: error
