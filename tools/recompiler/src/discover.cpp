@@ -51,8 +51,8 @@ Analysis discover(const Pe& pe,const Config& c) {
         }
     }
     ZydisDecoder decoder; if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32))) throw std::runtime_error("Falha ao iniciar Zydis");
-    // Cache global: evita decodificar a mesma instrução várias vezes; cobertura por função é separada.
-    std::map<u32,Decoded> decoded; std::set<u32> failed;
+    // Guarda só o comprimento por endereço. Os operandos são temporários por visita.
+    std::map<u32,u8> decoded_lengths; std::set<u32> failed;
     std::set<std::pair<u32,std::string>> reported;
     auto site=[&](std::vector<Site>& dest,u32 a,std::string type,std::string detail) {if(reported.emplace(a,type).second) dest.push_back({a,std::move(type),std::move(detail)});};
     while((!pending.empty() || !vtables.empty()) && result.complete) {
@@ -65,9 +65,17 @@ Analysis discover(const Pe& pe,const Config& c) {
                 if(fn.instructions.contains(a) || failed.contains(a)) break;
                 auto bytes=pe.code_view(a); if(bytes.empty()) {site(result.external_branches,a,"fora_codigo","Fluxo saiu de seção executável com dados"); break;}
                 if(result.instruction_count>=c.max_instructions) {result.complete=false; result.warnings.push_back("Limite de visitas a instruções atingido; análise parcial"); break;}
-                auto it=decoded.find(a);
-                if(it==decoded.end()) { Decoded d; if(!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&d.ins,d.ops))) {failed.insert(a); site(result.decode_errors,a,"decode_error","Zydis não conseguiu decodificar"); break;} it=decoded.emplace(a,d).first; const char* m=ZydisMnemonicGetString(d.ins.mnemonic); result.mnemonics[m?m:"desconhecido"]++; }
-                ++result.instruction_count; fn.instructions.insert(a); const auto& d=it->second; u64 next64=u64(a)+d.ins.length; if(next64>0xffffffffu) break; u32 next=static_cast<u32>(next64);
+                Decoded d;
+                if(!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&d.ins,d.ops))) {
+                    failed.insert(a);
+                    site(result.decode_errors,a,"decode_error","Zydis não conseguiu decodificar");
+                    break;
+                }
+                if(decoded_lengths.try_emplace(a,d.ins.length).second) {
+                    const char* m=ZydisMnemonicGetString(d.ins.mnemonic);
+                    result.mnemonics[m?m:"desconhecido"]++;
+                }
+                ++result.instruction_count; fn.instructions.insert(a); u64 next64=u64(a)+d.ins.length; if(next64>0xffffffffu) break; u32 next=static_cast<u32>(next64);
                 const auto cat=d.ins.meta.category;
                 if(cat==ZYDIS_CATEGORY_CALL || cat==ZYDIS_CATEGORY_UNCOND_BR || cat==ZYDIS_CATEGORY_COND_BR) {
                     bool call=cat==ZYDIS_CATEGORY_CALL, conditional=cat==ZYDIS_CATEGORY_COND_BR;
@@ -86,7 +94,7 @@ Analysis discover(const Pe& pe,const Config& c) {
         }
     }
     // As sementes são hipóteses. Detectar entradas que caem dentro de outra instrução.
-    u64 previous_end=0; for(const auto& [a,d]:decoded) {if(u64(a)<previous_end) result.warnings.push_back("Decodificações sobrepostas em "+hex(a)); previous_end=std::max(previous_end,u64(a)+d.ins.length);}
+    u64 previous_end=0; for(const auto& [a,length]:decoded_lengths) {if(u64(a)<previous_end) result.warnings.push_back("Decodificações sobrepostas em "+hex(a)); previous_end=std::max(previous_end,u64(a)+length);}
     return result;
 }
 }
