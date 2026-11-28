@@ -40,7 +40,13 @@ struct GuestSpace {                                   // base + endereço_convid
     }
 };
 
-struct ComObject { enum Kind : std::uint8_t { D3D9, Device } kind; void* real; unsigned guest_refs = 1; };
+struct ComObject {
+    enum Kind : std::uint8_t { D3D9, Device, VertexBuffer } kind;
+    void* real;
+    unsigned guest_refs = 1;
+    u32 size = 0, shadow = 0, usage = 0;
+    u32 lock_offset = 0, lock_size = 0, lock_flags = 0;
+};
 
 struct Runtime {
     std::uint8_t* base = nullptr;
@@ -51,7 +57,7 @@ struct Runtime {
     u32 thunk = 0x7F000000;                           // endereços sem memória: só chaves do dispatch
     std::unordered_map<u32, void*> hwnds; u32 next_hwnd = 0x00010000;
     std::unordered_map<u32, ComObject> com;
-    u32 vtbl_d3d9 = 0, vtbl_dev = 0;
+    u32 vtbl_d3d9 = 0, vtbl_dev = 0, vtbl_vb = 0;
     bool trace = false, verify = false;               // DFD_TRACE, DFD_VERIFY
     u32 text_begin = 0, text_end = 0;                 // faixa do .text recompilado (prova de origem)
     bool verify_triangle = false;

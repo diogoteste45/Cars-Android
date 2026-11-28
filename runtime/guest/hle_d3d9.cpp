@@ -48,7 +48,8 @@ u32 make_object(ComObject::Kind kind, void* real) {   // 8 bytes no convidado: [
     auto& r = rt();
     if (r.heap + 8 > r.heap_end) throw std::runtime_error("heap do convidado esgotado");
     const u32 g = r.heap; r.heap += 8;
-    dfd_store32(r.base, g, kind == ComObject::D3D9 ? r.vtbl_d3d9 : r.vtbl_dev);
+    dfd_store32(r.base, g, kind == ComObject::D3D9 ? r.vtbl_d3d9 :
+                      kind == ComObject::Device ? r.vtbl_dev : r.vtbl_vb);
     dfd_store32(r.base, g + 4, 0);
     r.com[g] = {kind, real};
     return g;
@@ -226,9 +227,103 @@ void dev_draw_primitive_up(X86Context& c, std::uint8_t* b) {
     ret(c, b, static_cast<u32>(hr), 5);
 }
 
+constexpr u32 invalid_call = static_cast<u32>(D3DERR_INVALIDCALL);
+
+void dev_create_vertex_buffer(X86Context& c, std::uint8_t* b) {
+    enter(c, "IDirect3DDevice9::CreateVertexBuffer");
+    auto* dev = static_cast<IDirect3DDevice9*>(object(arg(c, b, 0), ComObject::Device).real);
+    const u32 length = arg(c, b, 1), usage = arg(c, b, 2), out = arg(c, b, 5);
+    auto& r = rt();
+    if (!out || !length || arg(c, b, 6) || r.heap_end - r.heap < 8 ||
+        ((std::uint64_t{length} + 3u) & ~std::uint64_t{3}) > r.heap_end - r.heap - 8) {
+        ret(c, b, invalid_call, 7);
+        return;
+    }
+    dfd_store32(b, out, 0);
+    IDirect3DVertexBuffer9* vb = nullptr;
+    const HRESULT hr = dev->CreateVertexBuffer(length, usage, arg(c, b, 3),
+        static_cast<D3DPOOL>(arg(c, b, 4)), &vb, nullptr);
+    if (SUCCEEDED(hr) && vb) {
+        u32 guest;
+        try {
+            guest = make_object(ComObject::VertexBuffer, vb);
+        } catch (...) {
+            vb->Release();
+            throw;
+        }
+        auto& obj = object(guest, ComObject::VertexBuffer);
+        obj.size = length;
+        obj.usage = usage;
+        obj.shadow = r.heap;
+        // Preserva o alinhamento das vtables e dos objetos COM seguintes.
+        r.heap += (length + 3u) & ~3u;
+        dfd_store32(b, out, guest);
+    }
+    ret(c, b, static_cast<u32>(hr), 7);
+}
+
+void vb_lock(X86Context& c, std::uint8_t* b) {
+    enter(c, "IDirect3DVertexBuffer9::Lock");
+    auto& vb = object(arg(c, b, 0), ComObject::VertexBuffer);
+    const u32 offset = arg(c, b, 1), requested = arg(c, b, 2);
+    const u32 out = arg(c, b, 3), flags = arg(c, b, 4);
+    constexpr u32 modes = D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE;
+    if (!out || vb.lock_size || offset >= vb.size || requested > vb.size - offset ||
+        (flags & ~modes) || (flags & modes) == modes ||
+        ((flags & modes) && !(vb.usage & D3DUSAGE_DYNAMIC))) {
+        ret(c, b, invalid_call, 5);
+        return;
+    }
+    vb.lock_offset = offset;
+    vb.lock_size = requested ? requested : vb.size - offset;
+    vb.lock_flags = flags;
+    std::memset(b + vb.shadow + offset, 0, vb.lock_size);
+    dfd_store32(b, out, vb.shadow + offset);
+    ret(c, b, D3D_OK, 5);
+}
+
+void vb_unlock(X86Context& c, std::uint8_t* b) {
+    enter(c, "IDirect3DVertexBuffer9::Unlock");
+    auto& vb = object(arg(c, b, 0), ComObject::VertexBuffer);
+    if (!vb.lock_size) { ret(c, b, invalid_call, 1); return; }
+    auto* real = static_cast<IDirect3DVertexBuffer9*>(vb.real);
+    void* destination = nullptr;
+    HRESULT hr = real->Lock(vb.lock_offset, vb.lock_size, &destination, vb.lock_flags);
+    if (SUCCEEDED(hr)) {
+        if (destination)
+            std::memcpy(destination, b + vb.shadow + vb.lock_offset, vb.lock_size);
+        hr = real->Unlock();
+        if (!destination && SUCCEEDED(hr)) hr = D3DERR_INVALIDCALL;
+    }
+    vb.lock_size = 0;
+    ret(c, b, static_cast<u32>(hr), 1);
+}
+
+void dev_set_stream_source(X86Context& c, std::uint8_t* b) {
+    enter(c, "IDirect3DDevice9::SetStreamSource");
+    auto* dev = static_cast<IDirect3DDevice9*>(object(arg(c, b, 0), ComObject::Device).real);
+    const u32 handle = arg(c, b, 2);
+    auto* vb = handle ? static_cast<IDirect3DVertexBuffer9*>(object(handle, ComObject::VertexBuffer).real) : nullptr;
+    ret(c, b, static_cast<u32>(dev->SetStreamSource(arg(c, b, 1), vb, arg(c, b, 3), arg(c, b, 4))), 5);
+}
+
+void dev_draw_primitive(X86Context& c, std::uint8_t* b) {
+    enter(c, "IDirect3DDevice9::DrawPrimitive");
+    auto* dev = static_cast<IDirect3DDevice9*>(object(arg(c, b, 0), ComObject::Device).real);
+    const auto type = static_cast<D3DPRIMITIVETYPE>(arg(c, b, 1));
+    ret(c, b, static_cast<u32>(dev->DrawPrimitive(type, arg(c, b, 2), arg(c, b, 3))), 4);
+}
+
+void dev_set_render_state(X86Context& c, std::uint8_t* b) {
+    enter(c, "IDirect3DDevice9::SetRenderState");
+    auto* dev = static_cast<IDirect3DDevice9*>(object(arg(c, b, 0), ComObject::Device).real);
+    ret(c, b, static_cast<u32>(dev->SetRenderState(
+        static_cast<D3DRENDERSTATETYPE>(arg(c, b, 1)), arg(c, b, 2))), 3);
+}
+
 // ---- slots sem implementação: trap explícito, nunca sucesso silencioso
 template <unsigned Iface, unsigned Slot> void unimplemented(X86Context& c, std::uint8_t*) {
-    throw std::runtime_error(std::string(Iface ? "IDirect3DDevice9" : "IDirect3D9") + " slot " + std::to_string(Slot) + " não implementado (eip=0x" + hx(c.eip_atual) + ")");
+    throw std::runtime_error(std::string(Iface == 2 ? "IDirect3DVertexBuffer9" : Iface == 1 ? "IDirect3DDevice9" : "IDirect3D9") + " slot " + std::to_string(Slot) + " não implementado (eip=0x" + hx(c.eip_atual) + ")");
 }
 template <unsigned Iface, unsigned... I> std::array<X86Handler, sizeof...(I)> traps(std::integer_sequence<unsigned, I...>) {
     return {&unimplemented<Iface, I>...};
@@ -253,7 +348,13 @@ void check_layout() {
         {vslot(&IDirect3DDevice9::GetBackBuffer), 18, "GetBackBuffer"}, {vslot(&IDirect3DDevice9::BeginScene), 41, "BeginScene"},
         {vslot(&IDirect3DDevice9::EndScene), 42, "EndScene"}, {vslot(&IDirect3DDevice9::Clear), 43, "Clear"},
         {vslot(&IDirect3DDevice9::DrawPrimitiveUP), 83, "DrawPrimitiveUP"},
-        {vslot(&IDirect3DDevice9::SetFVF), 89, "SetFVF"}};
+        {vslot(&IDirect3DDevice9::SetFVF), 89, "SetFVF"},
+        {vslot(&IDirect3DDevice9::CreateVertexBuffer), 26, "CreateVertexBuffer"},
+        {vslot(&IDirect3DDevice9::SetRenderState), 57, "SetRenderState"},
+        {vslot(&IDirect3DDevice9::DrawPrimitive), 81, "DrawPrimitive"},
+        {vslot(&IDirect3DDevice9::SetStreamSource), 100, "SetStreamSource"},
+        {vslot(&IDirect3DVertexBuffer9::Lock), 11, "VertexBuffer::Lock"},
+        {vslot(&IDirect3DVertexBuffer9::Unlock), 12, "VertexBuffer::Unlock"}};
     for (const auto& e : k)
         if (e.got != e.want) throw std::runtime_error(std::string("índice de vtable diverge dos headers: ") + e.name + " = " + std::to_string(e.got));
 }
@@ -276,11 +377,15 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     dev[1] = &com_addref; dev[2] = &com_release; dev[17] = &dev_present;
     dev[41] = &dev_begin_scene; dev[42] = &dev_end_scene; dev[43] = &dev_clear;
     dev[83] = &dev_draw_primitive_up; dev[89] = &dev_set_fvf;
-    r.vtbl_d3d9 = alloc_vtable(r, d3d); r.vtbl_dev = alloc_vtable(r, dev);
+    dev[26] = &dev_create_vertex_buffer; dev[57] = &dev_set_render_state;
+    dev[81] = &dev_draw_primitive; dev[100] = &dev_set_stream_source;
+    auto vb = traps<2>(std::make_integer_sequence<unsigned, 14>{});
+    vb[1] = &com_addref; vb[2] = &com_release; vb[11] = &vb_lock; vb[12] = &vb_unlock;
+    r.vtbl_d3d9 = alloc_vtable(r, d3d); r.vtbl_dev = alloc_vtable(r, dev); r.vtbl_vb = alloc_vtable(r, vb);
     imports["d3d9.dll!direct3dcreate9"] = &hle_Direct3DCreate9;
 }
 void release_all(Runtime& r) {
-    for (auto kind : {ComObject::Device, ComObject::D3D9})
+    for (auto kind : {ComObject::VertexBuffer, ComObject::Device, ComObject::D3D9})
         for (auto it = r.com.begin(); it != r.com.end();) {
             if (it->second.kind != kind) { ++it; continue; }
             for (unsigned ref = 0; ref < it->second.guest_refs; ++ref)

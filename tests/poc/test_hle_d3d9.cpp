@@ -20,15 +20,56 @@ struct MockSurface : IDirect3DSurface9 {
     HRESULT UnlockRect() override { return 0; }
 };
 static int live_objects = 0;
+struct MockVertexBuffer : IDirect3DVertexBuffer9 {
+    ULONG refs = 1;
+    std::vector<std::uint8_t> bytes;
+    unsigned locks = 0, unlocks = 0;
+    DWORD flags = 0;
+
+    explicit MockVertexBuffer(UINT size) : bytes(size, 0xCD) { ++live_objects; }
+    ~MockVertexBuffer() { --live_objects; }
+    HRESULT QueryInterface(const void*, void**) override { return -1; }
+    ULONG AddRef() override { return ++refs; }
+    ULONG Release() override { const ULONG result = --refs; if (!result) delete this; return result; }
+    HRESULT Lock(UINT offset, UINT size, void** out, DWORD flag) override {
+        CHECK(size && offset + size <= bytes.size());
+        ++locks;
+        flags = flag;
+        *out = bytes.data() + offset;
+        return D3D_OK;
+    }
+    HRESULT Unlock() override { ++unlocks; return D3D_OK; }
+};
+
 struct MockDevice : IDirect3DDevice9 {
+    MockVertexBuffer* vb = nullptr;
+    unsigned buffered_draws = 0;
+    HRESULT CreateVertexBuffer(UINT size, DWORD, DWORD, D3DPOOL, IDirect3DVertexBuffer9** out, void*) override {
+        vb = new MockVertexBuffer(size);
+        *out = vb;
+        return D3D_OK;
+    }
+    HRESULT SetStreamSource(UINT stream, IDirect3DVertexBuffer9* buffer, UINT offset, UINT stride) override {
+        CHECK(stream == 0 && buffer == vb && offset == 4 && stride == 20);
+        return D3D_OK;
+    }
+    HRESULT DrawPrimitive(D3DPRIMITIVETYPE type, UINT first, UINT count) override {
+        CHECK(type == D3DPT_TRIANGLELIST && first == 2 && count == 2);
+        ++buffered_draws;
+        return D3D_OK;
+    }
+    HRESULT SetRenderState(D3DRENDERSTATETYPE state, DWORD value) override {
+        CHECK(state == 7 && value == 0);
+        return D3D_OK;
+    }
     ULONG ref = 1; uint32_t back = 0; unsigned clears = 0, presents = 0; D3DCOLOR last = 0; DWORD last_flags = 0; HWND present_wnd = nullptr;
     MockDevice() { ++live_objects; } ~MockDevice() { --live_objects; }
     HRESULT QueryInterface(const void*, void**) override { return -1; }
     ULONG AddRef() override { return ++ref; }
     ULONG Release() override { ULONG r = --ref; if (!r) delete this; return r; }
 #define S(n) HRESULT p##n() override { return -1; }
-    S(3) S(4) S(5) S(6) S(7) S(8) S(9) S(10) S(11) S(12) S(13) S(14) S(15) S(16) S(19) S(20) S(21) S(22) S(23) S(24) S(25) S(26) S(27) S(28) S(29) S(30) S(31) S(33) S(34) S(35) S(37) S(38) S(39) S(40)
-    S(44) S(45) S(46) S(47) S(48) S(49) S(50) S(51) S(52) S(53) S(54) S(55) S(56) S(57) S(58) S(59) S(60) S(61) S(62) S(63) S(64) S(65) S(66) S(67) S(68) S(69) S(70) S(71) S(72) S(73) S(74) S(75) S(76) S(77) S(78) S(79) S(80) S(81) S(82)
+    S(3) S(4) S(5) S(6) S(7) S(8) S(9) S(10) S(11) S(12) S(13) S(14) S(15) S(16) S(19) S(20) S(21) S(22) S(23) S(24) S(25) S(27) S(28) S(29) S(30) S(31) S(33) S(34) S(35) S(37) S(38) S(39) S(40)
+    S(44) S(45) S(46) S(47) S(48) S(49) S(50) S(51) S(52) S(53) S(54) S(55) S(56) S(58) S(59) S(60) S(61) S(62) S(63) S(64) S(65) S(66) S(67) S(68) S(69) S(70) S(71) S(72) S(73) S(74) S(75) S(76) S(77) S(78) S(79) S(80) S(82)
     S(84) S(85) S(86) S(87) S(88)
     HRESULT DrawPrimitiveUP(unsigned, UINT, const void*, UINT) override { return -1; }
     HRESULT SetFVF(DWORD) override { return -1; }
@@ -108,6 +149,30 @@ int main() {
         CHECK(call_stdcall(c, b, dfd_load32(b, dvt + 0x44), {dev, 0, 0, 0, 0}, RET) == 0);
     }
     CHECK(mock->dev->clears == 120 && mock->dev->presents == 120 && rt.presents == 120 && rt.verified == 120 && win.pumped == 120);
+    auto invoke = [&](u32 self, unsigned slot, std::initializer_list<u32> args) {
+        return call_stdcall(c, b, dfd_load32(b, dfd_load32(b, self) + 4 * slot), args, RET);
+    };
+    CHECK(invoke(dev, 26, {dev, 128, D3DUSAGE_DYNAMIC, 0x44, D3DPOOL_DEFAULT, outp, 0}) == D3D_OK);
+    const u32 vb = dfd_load32(b, outp);
+    const u32 rejected = static_cast<u32>(D3DERR_INVALIDCALL);
+    CHECK(invoke(vb, 11, {vb, 120, 12, outp, 0}) == rejected);
+    CHECK(invoke(vb, 11, {vb, 4, 8, outp, D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE}) == rejected);
+    CHECK(invoke(vb, 11, {vb, 4, 8, outp, D3DLOCK_DISCARD}) == D3D_OK);
+    const u32 shadow = dfd_load32(b, outp);
+    CHECK(shadow >= 0x10000000 && shadow < rt.heap_end);
+    CHECK(dfd_load32(b, shadow) == 0 && dfd_load32(b, shadow + 4) == 0 && mock->dev->vb->locks == 0);
+    CHECK(invoke(vb, 11, {vb, 4, 8, outp, 0}) == rejected);
+    dfd_store32(b, shadow, 0x12345678);
+    CHECK(invoke(vb, 12, {vb}) == D3D_OK);
+    CHECK(mock->dev->vb->bytes[4] == 0x78 && mock->dev->vb->bytes[3] == 0xCD);
+    CHECK(mock->dev->vb->flags == D3DLOCK_DISCARD && mock->dev->vb->unlocks == 1);
+    CHECK(invoke(vb, 12, {vb}) == rejected);
+    CHECK(invoke(vb, 11, {vb, 8, 0, outp, D3DLOCK_NOOVERWRITE}) == D3D_OK);
+    CHECK(invoke(vb, 12, {vb}) == D3D_OK && mock->dev->vb->flags == D3DLOCK_NOOVERWRITE);
+    CHECK(invoke(dev, 100, {dev, 0, vb, 4, 20}) == D3D_OK);
+    CHECK(invoke(dev, 57, {dev, 7, 0}) == D3D_OK);
+    CHECK(invoke(dev, 81, {dev, D3DPT_TRIANGLELIST, 2, 2}) == D3D_OK && mock->dev->buffered_draws == 1);
+    CHECK(invoke(vb, 2, {vb}) == 0 && dfd_load32(b, vb) == 0);
     // slot sem implementação -> trap explícito
     try { call_stdcall(c, b, dfd_load32(b, dvt + 44 * 4), {dev}, RET); CHECK(false); } catch (const std::runtime_error& e) { CHECK(std::string(e.what()).find("slot 44") != std::string::npos); }
     c.esp = 0x002FFFF0;

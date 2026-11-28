@@ -11,13 +11,39 @@ on:
 permissions:
   contents: read
 jobs:
+  msvc32:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar quad com MSVC x86 sem CRT
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars32.bat"
+          cl /nologo /TC /c /O1 /Oy- /GS- /Gy- /Oi- /Zl /arch:IA32 /Fo:quad.obj tests\poc\quad_vertex_buffer.c
+          if errorlevel 1 exit /b %errorlevel%
+          link /nologo /subsystem:windows /entry:entrada /nodefaultlib /fixed /base:0x400000 /dynamicbase:no /safeseh:no /machine:x86 /out:quad.exe quad.obj kernel32.lib user32.lib d3d9.lib
+          if errorlevel 1 exit /b %errorlevel%
+          dumpbin /headers quad.exe | findstr /C:"14C machine (x86)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: d3d9-quad-msvc-x86
+          path: quad.exe
+          if-no-files-found: error
+
   dxvk:
+    needs: msvc32
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - uses: actions/download-artifact@v4
+        with:
+          name: d3d9-quad-msvc-x86
+          path: quad-msvc
+      - name: Testar thunks COM e sombra do vertex buffer
+        run: bash tests/poc/run_host_test.sh
       - name: Instalar SDL2, Vulkan e Xvfb
         run: |
           sudo apt-get update
@@ -73,6 +99,20 @@ jobs:
             ./build-rt/dfd_poc_run build-poc/triangulo.exe "$lib" 2>&1 | tee build-poc/triangulo.log
           grep -F 'triângulo: fundo=0x0000FF interior=0x00FF00' build-poc/triangulo.log
           grep -F 'Presents=3 verificados=3 saída=0' build-poc/triangulo.log
+      - name: Recompilar o quad MSVC e verificar pixels pelo DXVK
+        shell: bash
+        run: |
+          ./build/dfdrecomp --emit quad-msvc/quad.exe configs/example.toml build-poc/quad.json build-poc/gen-quad
+          cp build-poc/gen-quad/instrucoes_nao_suportadas.txt build-poc/quad-instrucoes.txt
+          cat build-poc/quad-instrucoes.txt
+          test "$(wc -l < build-poc/quad-instrucoes.txt)" -eq 1
+          cmake -S runtime -B build-rt -DDFD_GENERATED_DIR="$PWD/build-poc/gen-quad"
+          cmake --build build-rt --parallel 2
+          lib=$(find "$PWD/dxvk-poc/usr/lib" -name 'libdxvk_d3d9.so*' -print -quit)
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_VERIFY=1 DFD_VERIFY_TRIANGLE=1 DFD_EXPECT_MUL=2 DFD_EXPECT_FRAMES=90 \
+            ./build-rt/dfd_poc_run quad-msvc/quad.exe "$lib" 2>&1 | tee build-poc/quad.log
+          grep -F 'Presents=90 verificados=90 saída=0' build-poc/quad.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -80,4 +120,6 @@ jobs:
           path: |
             build-poc/*.log
             build-poc/rel.json
+            build-poc/quad.json
+            build-poc/quad-instrucoes.txt
             build-poc/gen/instrucoes_nao_suportadas.txt
