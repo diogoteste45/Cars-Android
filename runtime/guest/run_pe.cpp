@@ -118,6 +118,11 @@ void trace_missing(const X86Context& ctx, const std::uint8_t* base, std::uint32_
     }
     std::cerr << ", fora das seções executáveis do PE\n";
 }
+void trace_return(const X86Context& ctx, std::uint32_t callsite, std::uint32_t expected) {
+    std::cerr << "[DFD] RET de CALL em 0x" << std::hex << callsite << " esperava 0x" << expected
+              << " mas seguiu para 0x" << ctx.eip_atual << " (ESP=0x" << ctx.esp << ')'
+              << std::dec << '\n';
+}
 void trace_api(const X86Context& ctx, std::uint32_t target) {
     const auto& labels = dfd::hle::g_rt->api_labels;
     const auto it = labels.find(target);
@@ -246,6 +251,7 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         if (rt.trace) {
             ctx.observe_icall = &trace_api;
             ctx.observe_missing = &trace_missing;
+            ctx.observe_return = &trace_return;
         }
         constexpr u32 sentinel = 0x7EFF0000;
         ctx.esp = stack_base - 0x10 - 4; dfd_store32(rt.base, ctx.esp, sentinel);
@@ -268,7 +274,8 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
             const GuestSignalProbe signals(rt.trace ? &ctx : nullptr);
 #endif
             entry(ctx, rt.base);
-            if (ctx.eip_atual != sentinel) throw std::runtime_error("retorno do entry divergente");
+            // Um RET que não pertence a um frame C++ ativo volta ao dispatcher.
+            while (ctx.eip_atual != sentinel) x86_icall(ctx, rt.base, ctx.eip_atual);
             code = static_cast<int>(ctx.eax);
         } catch (const hle::GuestExit& e) { code = e.code; }
         catch (const std::exception&) {

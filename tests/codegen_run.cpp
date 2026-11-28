@@ -198,7 +198,22 @@ static int testar_cpu() {
  const auto second=(std::uint64_t(c.edx)<<32)|c.eax;
  return first<=second && c.esp==36 && c.cf && c.df ? 0 : 1;
 }
+extern "C" void __imp__sub_00401340(X86Context&, std::uint8_t*);
+static int testar_retorno_redirecionado() {
+ std::array<std::uint8_t,256> mem{};
+ X86Dispatch table;
+ dfd_registrar_funcoes(table);
+ X86Context ctx{};
+ ctx.dispatch=&table; ctx.esp=32;
+ dfd_store32(mem.data(),ctx.esp,0x400ff0);
+ __imp__sub_00401340(ctx,mem.data());
+ if(ctx.eip_atual!=0x401360 || ctx.esp!=32) return 1;
+ x86_icall(ctx,mem.data(),ctx.eip_atual);
+ std::cout<<ctx.eax<<' '<<ctx.eip_atual<<' '<<ctx.esp<<'\n';
+ return 0;
+}
 int main(int argc,char** argv) {
+ if(argc==2 && std::string_view(argv[1])=="--retorno-redirecionado") return testar_retorno_redirecionado();
  if(argc==2 && std::string_view(argv[1])=="--cpu") return testar_cpu();
  if(argc==2 && std::string_view(argv[1])=="--salto-memoria") return testar_salto();
  if(argc==2) return testar_flags_memoria();

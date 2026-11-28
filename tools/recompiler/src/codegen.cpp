@@ -114,7 +114,8 @@ struct X86Context;
 using X86Handler = void (*)(X86Context&, std::uint8_t*);
 struct X86Dispatch { std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
 struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){};
-                    void (*observe_missing)(const X86Context&, const std::uint8_t*, std::uint32_t){}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{},indirect_target{},eflags_extra{0x202u}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
+                    void (*observe_missing)(const X86Context&, const std::uint8_t*, std::uint32_t){};
+                    void (*observe_return)(const X86Context&, std::uint32_t, std::uint32_t){}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{},indirect_target{},eflags_extra{0x202u}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
 [[noreturn]] inline void x86_trap(X86Context& ctx,std::uint32_t eip,const char* text) {ctx.eip_atual=eip;throw std::runtime_error(std::string("Instrução x86 não implementada: ")+text+" em "+std::to_string(eip));}
 inline void dfd_register(X86Dispatch& d,std::uint32_t address,X86Handler handler) {auto& p=d.pages[address>>12];if(!p)p=std::make_unique<X86Handler[]>(4096);p[address&4095]=handler;}
 inline X86Handler dfd_lookup(X86Context& c,std::uint32_t address) {if(!c.dispatch)return nullptr;auto& p=c.dispatch->pages[address>>12];return p?p[address&4095]:nullptr;}
@@ -733,7 +734,9 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
      out<<"  x86_trap(ctx,"<<ip<<"u,\"call direto sem função gerada\");\n"; ++result.unsupported;done=true;
     } else {
      out<<"  ctx.esp -= 4u; dfd_store32(base,ctx.esp,"<<ret<<"u); { auto f = dfd_lookup(ctx,"<<target<<"u); if(f) f(ctx,base); else __imp__sub_"<<symbol(static_cast<u32>(target))<<"(ctx,base); }\n";
-     out<<"  if(ctx.eip_atual != "<<ret<<"u) x86_trap(ctx,ctx.eip_atual,\"retorno divergente do call\");\n";
+     // A CPU convidada pode substituir o endereço empilhado pelo CALL.
+     out<<"  if(ctx.eip_atual != "<<ret<<"u) { if(ctx.observe_return) "
+        <<"ctx.observe_return(ctx,"<<ip<<"u,"<<ret<<"u); return; }\n";
     }
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_CALL && ins.operand_width==32 && ins.operand_count_visible==1 && ((ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)) || (ops[0].size==32 && mem_address(ins,ops[0])))) {
     const u64 ret=u64(ip)+ins.length;
@@ -742,7 +745,9 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
      out<<"  { const std::uint32_t target = ";
      if(ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<"ctx."<<reg(ops[0].reg.value); else out<<"dfd_load32(base,"<<*mem_address(ins,ops[0])<<")";
      out<<"; ctx.esp -= 4u; dfd_store32(base,ctx.esp,"<<ret<<"u); x86_icall(ctx,base,target); }\n";
-     out<<"  if(ctx.eip_atual != "<<ret<<"u) x86_trap(ctx,ctx.eip_atual,\"retorno divergente do call\");\n";
+     // A CPU convidada pode substituir o endereço empilhado pelo CALL.
+     out<<"  if(ctx.eip_atual != "<<ret<<"u) { if(ctx.observe_return) "
+        <<"ctx.observe_return(ctx,"<<ip<<"u,"<<ret<<"u); return; }\n";
     }
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_PUSH && ins.operand_width==32 && ins.operand_count_visible==1 && (ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)) || (ops[0].size==32 && mem_address(ins,ops[0])))) {
     out<<"  { const std::uint32_t v = ";

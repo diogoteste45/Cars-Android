@@ -116,3 +116,16 @@ esperado = [
 if [tuple(map(int, line.split())) for line in cpu] != esperado:
     raise SystemExit(f"Perfil CPUID divergente: {cpu}")
 print("Perfil CPUID e monotonicidade de RDTSC conferidos")
+
+# O callee troca o retorno em [ESP] e segue para outro destino.
+uc.mem_write(0x401340, bytes.fromhex("e80b000000b8adde0000c3"))
+uc.mem_write(0x401350, bytes.fromhex("c7042460134000c3"))
+uc.mem_write(0x401360, bytes.fromhex("b82a000000c3"))
+uc.reg_write(UC_X86_REG_ESP, 32)
+uc.mem_write(32, (0x400ff0).to_bytes(4, "little"))
+uc.emu_start(0x401340, 0x400ff0)
+esperado = [uc.reg_read(reg) for reg in (UC_X86_REG_EAX, UC_X86_REG_EIP, UC_X86_REG_ESP)]
+obtido = list(map(int, subprocess.check_output([sys.argv[1], "--retorno-redirecionado"]).split()))
+if obtido != esperado:
+    raise SystemExit(f"RET redirecionado divergiu: esperado={esperado}; obtido={obtido}")
+print("RET redirecionado conferido contra Unicorn")
