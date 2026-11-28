@@ -4,6 +4,8 @@
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include <locale.h>
+#include <wctype.h>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -593,6 +595,82 @@ void WideCharToMultiByte(X86Context& c, std::uint8_t* b) {
     if (substituted) dfd_store32(b, substituted, used_default);
     ret(c, b, length, 8);
 }
+locale_t character_locale() {
+    struct Locale {
+        locale_t value = newlocale(LC_CTYPE_MASK, "C.UTF-8", nullptr);
+        ~Locale() { if (value) freelocale(value); }
+    };
+    static const Locale locale;
+    if (!locale.value) throw std::runtime_error("Locale C.UTF-8 indisponível para classificação Win32");
+    return locale.value;
+}
+bool supported_locale(u32 lcid) {
+    return lcid == 0 || lcid == 0x409 || lcid == 0x400 || lcid == 0x800 || lcid == 0x7f;
+}
+u32 ctype1(u32 ch) {
+    const auto l = character_locale();
+    u32 flags = 0;
+    if (iswupper_l(ch, l)) flags |= 1;
+    if (iswlower_l(ch, l)) flags |= 2;
+    if (iswdigit_l(ch, l)) flags |= 4;
+    if (iswspace_l(ch, l)) flags |= 8;
+    if (iswpunct_l(ch, l)) flags |= 0x10;
+    if (iswcntrl_l(ch, l)) flags |= 0x20;
+    if (iswblank_l(ch, l)) flags |= 0x40;
+    if (iswxdigit_l(ch, l)) flags |= 0x80;
+    if (iswalpha_l(ch, l)) flags |= 0x100;
+    if (ch < 256 || iswprint_l(ch, l) || iswcntrl_l(ch, l)) flags |= 0x200;
+    return flags;
+}
+void get_string_type(X86Context& c, std::uint8_t* b, bool wide) {
+    const unsigned offset = wide ? 0 : 1;
+    if (!wide && !supported_locale(arg(c, b, 0))) return fail(c, b, 87, 5);
+    if (arg(c, b, offset) != 1) throw std::runtime_error("GetStringType: apenas CT_CTYPE1 é suportado");
+    const auto input = arg(c, b, offset + 1), output = arg(c, b, offset + 3);
+    const auto count = static_cast<std::int32_t>(arg(c, b, offset + 2));
+    const unsigned nargs = 4 + offset;
+    if (!input || !output || input == output || count == 0 || count < -1)
+        return fail(c, b, 87, nargs);
+    const auto length = conversion_length(b, input, count, wide ? 2 : 1);
+    for (u32 i = 0; i < length; ++i) {
+        const auto value = wide ? dfd_load_n(b, input + i * 2, 2) : ansi_to_utf16(b[input + i]);
+        dfd_store_n(b, output + i * 2, ctype1(value), 2);
+    }
+    ret(c, b, 1, nargs);
+}
+void GetStringTypeA(X86Context& c, std::uint8_t* b) { get_string_type(c, b, false); }
+void GetStringTypeW(X86Context& c, std::uint8_t* b) { get_string_type(c, b, true); }
+void map_string(X86Context& c, std::uint8_t* b, bool wide) {
+    if (!supported_locale(arg(c, b, 0))) return fail(c, b, 87, 6);
+    const auto flags = arg(c, b, 1) & ~0x40000000u; // LOCALE_USE_CP_ACP
+    if (flags != 0x100 && flags != 0x200)
+        throw std::runtime_error("LCMapString: mapeamento além de maiúsculas/minúsculas sem suporte");
+    const auto input = arg(c, b, 2), output = arg(c, b, 4);
+    const auto count = static_cast<std::int32_t>(arg(c, b, 3));
+    const auto capacity = static_cast<std::int32_t>(arg(c, b, 5));
+    if (!input || count == 0 || count < -1 || capacity < 0 || (capacity && !output))
+        return fail(c, b, 87, 6);
+    const auto length = conversion_length(b, input, count, wide ? 2 : 1);
+    if (!capacity) return ret(c, b, length, 6);
+    if (length > static_cast<u32>(capacity)) return fail(c, b, 122, 6);
+    const auto locale = character_locale();
+    for (u32 i = 0; i < length; ++i) {
+        const auto value = wide ? dfd_load_n(b, input + i * 2, 2) : ansi_to_utf16(b[input + i]);
+        const auto mapped = flags == 0x100 ? towlower_l(value, locale) : towupper_l(value, locale);
+        if (wide) {
+            dfd_store_n(b, output + i * 2, mapped <= 0xffff ? mapped : value, 2);
+        } else if (mapped < 128) {
+            b[output + i] = static_cast<std::uint8_t>(mapped);
+        } else {
+            unsigned byte = 128;
+            while (byte < 256 && ansi_to_utf16(static_cast<std::uint8_t>(byte)) != mapped) ++byte;
+            b[output + i] = byte < 256 ? static_cast<std::uint8_t>(byte) : b[input + i];
+        }
+    }
+    ret(c, b, length, 6);
+}
+void LCMapStringA(X86Context& c, std::uint8_t* b) { map_string(c, b, false); }
+void LCMapStringW(X86Context& c, std::uint8_t* b) { map_string(c, b, true); }
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {

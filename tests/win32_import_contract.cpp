@@ -205,6 +205,24 @@ int main() {
                 dfd_store_n(b, 0x11002, 0, 2);
             }
             expected = 2;
+        } else if(key.ends_with("!getstringtypea") || key.ends_with("!getstringtypew")) {
+            const unsigned offset = argc == 5 ? 1 : 0;
+            if (offset) set(0, 0x409);
+            set(offset, 1);
+            set(offset + 1, 0x11000);
+            set(offset + 2, 1);
+            set(offset + 3, 0x11010);
+            dfd_store_n(b, 0x11000, 'A', 2);
+            expected = 1;
+        } else if(key.ends_with("!lcmapstringa") || key.ends_with("!lcmapstringw")) {
+            set(0, 0x409);
+            set(1, 0x100);
+            set(2, 0x11000);
+            set(3, 1);
+            set(4, 0x11010);
+            set(5, 1);
+            dfd_store_n(b, 0x11000, 'A', 2);
+            expected = 1;
         } else if(!key.ends_with("!sleep") && !key.ends_with("!exitprocess")) {
             throw std::runtime_error("Falta cenário de teste para " + key);
         }
@@ -243,6 +261,9 @@ int main() {
         if (key.ends_with("!getcpinfo")) assert(dfd_load32(b, 0x11000) == 1 && b[0x11004] == '?');
         if (key.ends_with("!multibytetowidechar")) assert(dfd_load_n(b, 0x11010, 2) == 0x20ac);
         if (key.ends_with("!widechartomultibyte")) assert(b[0x11010] == 0x80 && b[0x11011] == 0);
+        if (key.ends_with("!getstringtypea") || key.ends_with("!getstringtypew"))
+            assert((dfd_load_n(b, 0x11010, 2) & 0x181) == 0x181);
+        if (key.ends_with("!lcmapstringa") || key.ends_with("!lcmapstringw")) assert(b[0x11010] == 'a');
         assert(ctx.esp == 68 + 4 * argc && ctx.eip_atual == 0x12345678 && ctx.eax == expected);
         if(key.ends_with("!getmodulefilenamea"))
             assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), runtime.image_name.c_str()) == 0);

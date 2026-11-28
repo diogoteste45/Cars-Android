@@ -82,7 +82,7 @@ jobs:
 
   cars-bringup:
     if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == 'd31a9473059bbc3c019e154e7adb528970730e97')) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '1af9a5a5da9d28f8b3246168035b48525b78f1f4')) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -114,6 +114,8 @@ jobs:
             > "$RUNNER_TEMP/cars-input/Cars.exe"
           python3 -c 'import sys; f = open(sys.argv[1], "rb"); sys.exit(f.read(2) != b"MZ")' \
             "$RUNNER_TEMP/cars-input/Cars.exe"
+      - name: Conferir a chamada de entrada da aplicação no CRT
+        run: objdump -d --start-address=0x691042 --stop-address=0x691073 "$RUNNER_TEMP/cars-input/Cars.exe"
       - name: Medir o --emit e preservar o inventário
         run: |
           set -euo pipefail
