@@ -1,6 +1,6 @@
 [discovery]
 # Alvo indireto observado durante a inicialização da versão medida do Cars.
-functions_va = [0x0069BA76, 0x00692E14, 0x00ED6140, 0x0096CFBA]
+functions_va = [0x0069BA76, 0x00692E14, 0x00ED6140, 0x0096CFBA, 0x0097E703]
 functions_rva = []
 scan_rdata = true
 scan_relocations = true
