@@ -27,7 +27,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: d3d9-quad-msvc-x86
-          run-id: 46101836492
+          run-id: 46102024667
           github-token: ${{ github.token }}
           path: quad-msvc
       - uses: actions/download-artifact@v4
