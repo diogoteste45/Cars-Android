@@ -14,7 +14,7 @@ typedef void* HWND; typedef DWORD D3DCOLOR;
 struct RECT { LONG left, top, right, bottom; };
 typedef RECT D3DRECT_;
 struct D3DRECT { LONG x1, y1, x2, y2; };
-enum D3DFORMAT { D3DFMT_UNKNOWN = 0, D3DFMT_X8R8G8B8 = 22 };
+enum D3DFORMAT { D3DFMT_UNKNOWN = 0, D3DFMT_X8R8G8B8 = 22, D3DFMT_INDEX16 = 101 };
 enum D3DMULTISAMPLE_TYPE { D3DMULTISAMPLE_NONE = 0 };
 enum D3DSWAPEFFECT { D3DSWAPEFFECT_DISCARD = 1 };
 enum D3DDEVTYPE { D3DDEVTYPE_HAL = 1 };
@@ -42,6 +42,11 @@ struct IDirect3DVertexBuffer9 : IUnknown {
     virtual HRESULT Lock(UINT, UINT, void**, DWORD) = 0;
     virtual HRESULT Unlock() = 0;
 };
+struct IDirect3DIndexBuffer9 : IUnknown {
+    P(3) P(4) P(5) P(6) P(7) P(8) P(9) P(10)
+    virtual HRESULT Lock(UINT, UINT, void**, DWORD) = 0;
+    virtual HRESULT Unlock() = 0;
+};
 struct IDirect3D9 : IUnknown {
     P(3) P(4) P(5) P(6) P(7) P(8) P(9) P(10) P(11) P(12) P(13) P(14) P(15)
     virtual HRESULT CreateDevice(UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*, IDirect3DDevice9**) = 0;
@@ -52,7 +57,8 @@ struct IDirect3DDevice9 : IUnknown {
     virtual HRESULT GetBackBuffer(UINT, UINT, D3DBACKBUFFER_TYPE, IDirect3DSurface9**) = 0;                     // 18
     P(19) P(20) P(21) P(22) P(23) P(24) P(25)
     virtual HRESULT CreateVertexBuffer(UINT, DWORD, DWORD, D3DPOOL, IDirect3DVertexBuffer9**, void*) { return -1; }
-    P(27) P(28) P(29) P(30) P(31)
+    virtual HRESULT CreateIndexBuffer(UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DIndexBuffer9**, void*) { return -1; }
+    P(28) P(29) P(30) P(31)
     virtual HRESULT GetRenderTargetData(IDirect3DSurface9*, IDirect3DSurface9*) = 0;                            // 32
     P(33) P(34) P(35)
     virtual HRESULT CreateOffscreenPlainSurface(UINT, UINT, D3DFORMAT, D3DPOOL, IDirect3DSurface9**, void*) = 0; // 36
@@ -64,12 +70,14 @@ struct IDirect3DDevice9 : IUnknown {
     virtual HRESULT SetRenderState(D3DRENDERSTATETYPE, DWORD) { return -1; }
     P(58) P(59) P(60) P(61) P(62) P(63) P(64) P(65) P(66) P(67) P(68) P(69) P(70) P(71) P(72) P(73) P(74) P(75) P(76) P(77) P(78) P(79) P(80)
     virtual HRESULT DrawPrimitive(D3DPRIMITIVETYPE, UINT, UINT) { return -1; }
-    P(82)
+    virtual HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE, int, UINT, UINT, UINT, UINT) { return -1; }
     virtual HRESULT DrawPrimitiveUP(unsigned, UINT, const void*, UINT) = 0;
     P(84) P(85) P(86) P(87) P(88)
     virtual HRESULT SetFVF(DWORD) = 0;
     P(90) P(91) P(92) P(93) P(94) P(95) P(96) P(97) P(98) P(99)
     virtual HRESULT SetStreamSource(UINT, IDirect3DVertexBuffer9*, UINT, UINT) { return -1; }
+    P(101) P(102) P(103)
+    virtual HRESULT SetIndices(IDirect3DIndexBuffer9*) { return -1; }
 };
 #define D3D_SDK_VERSION 32
 IDirect3D9* Direct3DCreate9(UINT);

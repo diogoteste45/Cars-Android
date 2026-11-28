@@ -1,8 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.contatg.dfdrecomp.vulkanfps"
-    android:versionCode="7" android:versionName="0.7-vulkan-fps">
+    package="org.contatg.dfdrecomp.vulkanindexado"
+    android:versionCode="8" android:versionName="0.8-indexado">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
-    <application android:label="DFDRecomp Vulkan FPS" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+    <application android:label="DFDRecomp Quad Indexado" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:extractNativeLibs="true" android:enableOnBackInvokedCallback="false">
         <activity android:name="org.contatg.dfdrecomp.DriverLauncher" android:exported="true" android:screenOrientation="landscape">
             <intent-filter>

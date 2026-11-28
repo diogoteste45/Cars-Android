@@ -238,3 +238,25 @@ replace("dxvk_cmdlist.cpp", """  : m_device        (device),
     m_deviceMaintenance5(device->features().khrMaintenance5.maintenance5),
     m_deviceMaintenance6(device->features().khrMaintenance6.maintenance6),
     m_vkd           (device->vkd()),""")
+
+replace("dxvk_context.cpp", """    drawGeneric<true>(count, draws);
+  }""", """#ifdef __ANDROID__
+    if (!m_device->features().khrMaintenance5.maintenance5 &&
+        env::getEnvVar("DFD_VERIFY_INDEXED_QUAD") == "1") {
+      if (!m_state.vi.indexBuffer.defined())
+        throw DxvkError("DrawIndexed: sem index buffer Vulkan");
+      const auto slice = m_state.vi.indexBuffer.getSliceInfo();
+      const VkDeviceSize stride = m_state.vi.indexType == VK_INDEX_TYPE_UINT16 ? 2 : 4;
+      for (uint32_t i = 0; i < count; ++i) {
+        const VkDeviceSize start = VkDeviceSize(draws[i].firstIndex) * stride;
+        const VkDeviceSize bytes = VkDeviceSize(draws[i].indexCount) * stride;
+        if (start > slice.size || bytes > slice.size - start)
+          throw DxvkError("DrawIndexed: intervalo excede a fatia do index buffer Vulkan");
+        Logger::debug(str::format("Bind legado: buffer=", slice.buffer, " offset=", slice.offset,
+          " primeiroByte=", start, " tipo=", m_state.vi.indexType == VK_INDEX_TYPE_UINT16 ? "UINT16" : "UINT32",
+          " count=", draws[i].indexCount, " tamanho=", slice.size));
+      }
+    }
+#endif
+    drawGeneric<true>(count, draws);
+  }""")

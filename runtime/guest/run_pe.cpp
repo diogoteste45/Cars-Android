@@ -35,6 +35,7 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         rt.create_d3d9 = [&](unsigned sdk) -> void* { return backend.create_instance(sdk); };
         rt.trace = std::getenv("DFD_TRACE") != nullptr; rt.verify = std::getenv("DFD_VERIFY") != nullptr;
         rt.verify_triangle = rt.verify && std::getenv("DFD_VERIFY_TRIANGLE") != nullptr;
+        rt.verify_indexed_quad = rt.verify && std::getenv("DFD_VERIFY_INDEXED_QUAD") != nullptr;
         if (const char* m = std::getenv("DFD_EXPECT_MUL")) rt.expect_mul = std::atoi(m);
 
         struct Cleanup {
