@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/d3d9-poc.yml'
       - 'runtime/**'
+      - 'tools/bringup.*'
+      - 'tools/recompiler/src/report.cpp'
       - 'android/third_party/relax_dxvk_d3d9.py'
       - 'tests/poc/**'
   workflow_dispatch:
@@ -137,12 +139,34 @@ jobs:
           grep -F 'offset=20 tipo=UINT16 count=6 tamanho=128' build-poc/quad-indexado.log
           grep -F 'offset=0 tipo=UINT16 count=6 tamanho=128' build-poc/quad-indexado.log
           grep -F 'Presents=90 verificados=90 saída=0' build-poc/quad-indexado.log
+      - name: Verificar o ZIP de bring-up com PE sintético
+        shell: bash
+        run: |
+          lib=$(find "$PWD/dxvk-poc/usr/lib" -name 'libdxvk_d3d9.so*' -print -quit)
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_VERIFY=1 DFD_VERIFY_TRIANGLE=1 DFD_EXPECT_MUL=2 DFD_EXPECT_FRAMES=3 \
+            bash tools/bringup.sh build-poc/triangulo.exe --out build-poc/bringup-fixture.zip \
+              --run --dxvk-library "$lib" --dxvk-includes "$PWD/dxvk-poc/usr/include/dxvk"
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          import json
+          with ZipFile("build-poc/bringup-fixture.zip") as archive:
+              names = archive.namelist()
+              assert not any(name.endswith((".exe", ".cpp", ".hpp", ".o")) for name in names)
+              report = json.loads(archive.read("relatorio.json"))
+              assert any(s["entry"] and s["decoded_sites"] for s in report["section_evidence"])
+              summary = archive.read("resumo.txt").decode()
+              assert "Ocorrências com trap: 0" in summary
+              assert "Compilação C++ sem link: 1/1" in summary
+              assert "Presents=3 verificados=3 saída=0" in archive.read("execucao.log").decode()
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: d3d9-poc-logs
           path: |
             build-poc/*.log
+            build-poc/bringup-fixture.zip
             build-poc/rel.json
             build-poc/quad.json
             build-poc/quad-instrucoes.txt

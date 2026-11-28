@@ -1,6 +1,8 @@
 #include "dfd/codegen.hpp"
 #include <Zydis/Zydis.h>
 #include <fstream>
+#include <sstream>
+#include <string_view>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -173,13 +175,21 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
  h<<"}\n";
  if(!h)throw std::runtime_error("Falha ao gravar cabeçalho");
  ZydisDecoder decoder; if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))throw std::runtime_error("Falha ao iniciar Zydis");
- GenerateSummary result; std::ofstream out; size_t index=0;
+ ZydisFormatter formatter;
+ if(!ZYAN_SUCCESS(ZydisFormatterInit(&formatter,ZYDIS_FORMATTER_STYLE_INTEL)))
+    throw std::runtime_error("Falha ao configurar formato Intel");
+ GenerateSummary result;
+ std::ofstream unit;
+ std::size_t index=0, written=0;
+ constexpr std::size_t limit=20'000'000;
+ constexpr std::string_view prologue="#include \"dfd_runtime.hpp\"\n#define T(a,m) x86_trap(ctx,a,#m)\n";
+
  std::ofstream traps(dir/"instrucoes_nao_suportadas.txt");
  if(!traps)throw std::runtime_error("Falha ao criar relatório de instruções não suportadas");
  traps<<"Função | Endereço | Instrução ou motivo\n";
  for(const auto& [start,fn]:a.functions) {
-  if(index%2000==0){if(out.is_open()){out.close();if(!out)throw std::runtime_error("Falha ao gravar arquivo gerado");}out.open(dir/("funcoes_"+std::to_string(index/2000)+".cpp")); if(!out)throw std::runtime_error("Falha ao criar arquivo gerado");out<<"#include \"dfd_runtime.hpp\"\n";}
-  ++index; ++result.functions; const auto name=symbol(start);
+  std::ostringstream out;
+  ++result.functions; const auto name=symbol(start);
   out<<"extern \"C\" void __imp__sub_"<<name<<"(X86Context& ctx, std::uint8_t* base) {\n";
   if(fn.instructions.contains(start)) out<<"  goto L"<<symbol(start)<<";\n";
   else { out<<"  x86_trap(ctx,"<<start<<"u,\"entrada sem instrução analisada\");\n"; ++result.unsupported; traps<<hex(start)<<" | "<<hex(start)<<" | entrada sem instrução analisada\n"; }
@@ -336,17 +346,33 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     out<<"  { const auto v = dfd_load32(base,ctx.esp); ctx.esp += 4u; ctx."<<reg(ops[0].reg.value)<<" = v; }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_RET && (ins.length==1 || (ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].size==16))) {
     out<<"  ctx.eip_atual = dfd_load32(base,ctx.esp); ctx.esp += "<<(ins.length==1?4u:4u+static_cast<u32>(ops[0].imm.value.u))<<"u; return;\n";done=true;
-   } else {const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic);out<<"  x86_trap(ctx,"<<ip<<"u,\""<<(mnemonic?mnemonic:"desconhecido")<<"\");\n";++result.unsupported;done=true;}
+   } else {const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic);out<<"T("<<ip<<","<<(mnemonic?mnemonic:"desconhecido")<<");\n";++result.unsupported;done=true;}
    if(!done) { const u64 next=u64(ip)+ins.length;
     if(next<=0xffffffffu && fn.instructions.contains(static_cast<u32>(next))) out<<"  goto L"<<symbol(static_cast<u32>(next))<<";\n";
     else {out<<"  x86_trap(ctx,"<<ip<<"u,\"continuação não analisada\");\n";++result.unsupported;}
    }
-   if(result.unsupported!=traps_before) { const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic); traps<<hex(start)<<" | "<<hex(ip)<<" | "<<(mnemonic?mnemonic:"desconhecido")<<" (instrução, alvo ou continuação não suportada)\n"; }
+   if(result.unsupported!=traps_before) { const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic); char assembly[384]{};
+    const bool formatted=ZYAN_SUCCESS(ZydisFormatterFormatInstruction(&formatter,&ins,ops,
+        ins.operand_count_visible,assembly,sizeof(assembly),ip,nullptr));
+    traps<<hex(start)<<" | "<<hex(ip)<<" | "<<(mnemonic?mnemonic:"desconhecido")
+         <<" (instrução, alvo ou continuação não suportada) | "<<(formatted?assembly:"")<<'\n'; }
   }
   out<<"}\n";
   out<<"#if (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)\nextern \"C\" void sub_"<<name<<"(X86Context&, std::uint8_t*) __attribute__((weak, alias(\"__imp__sub_"<<name<<"\")));\n#endif\n";
+  const auto body=std::move(out).str();
+  if(body.size()+prologue.size()>limit) throw std::runtime_error("Função "+hex(start)+" excede o limite da unidade C++");
+  if(!unit.is_open() || written+body.size()>limit) {
+     if(unit.is_open()) unit.close();
+     if(!unit) throw std::runtime_error("Falha ao gravar arquivo gerado");
+     unit.open(dir/("funcoes_"+std::to_string(index++)+".cpp"));
+     if(!unit) throw std::runtime_error("Falha ao criar arquivo gerado");
+     unit<<prologue;
+     written=prologue.size();
+  }
+  unit<<body;
+  written+=body.size();
  }
- if(out.is_open()){out.close();if(!out)throw std::runtime_error("Falha ao gravar arquivo gerado");}
+ if(unit.is_open()){unit.close();if(!unit)throw std::runtime_error("Falha ao gravar arquivo gerado");}
  if(!traps)throw std::runtime_error("Falha ao gravar relatório de instruções não suportadas");
  return result;
 }

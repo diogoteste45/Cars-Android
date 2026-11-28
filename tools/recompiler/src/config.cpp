@@ -17,8 +17,8 @@ Config read_config(const std::filesystem::path& path) {
         } else if(k=="scan_rdata" || k=="scan_relocations" || k=="pdata_rva12") {
             auto v=node.value_exact<bool>(); if(!v) throw std::runtime_error("Esperado booleano em "+std::string(k));
             if(k=="scan_rdata") c.scan_rdata=*v; else if(k=="scan_relocations") c.scan_relocations=*v; else c.pdata_rva12=*v;
-        } else if(k=="max_instructions") {
-            auto v=node.value_exact<std::int64_t>(); if(!v || *v<1 || *v>100000000) throw std::runtime_error("max_instructions inválido"); c.max_instructions=static_cast<u32>(*v);
+        } else if(k=="max_instructions" || k=="max_function_bytes") {
+            auto v=node.value_exact<std::int64_t>(); if(!v || *v<1 || *v>100000000) throw std::runtime_error("max_instructions inválido"); if(k=="max_instructions") c.max_instructions=static_cast<u32>(*v); else c.max_function_bytes=static_cast<u32>(*v);
         } else throw std::runtime_error("Chave discovery desconhecida: "+std::string(k));
     } return c;
 }
