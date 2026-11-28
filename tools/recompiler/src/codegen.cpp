@@ -173,6 +173,28 @@ inline std::uint32_t dfd_read_cmov(const volatile std::uint8_t* base, std::uint3
  return value;
 }
 inline void dfd_store_n(std::uint8_t* base,std::uint32_t a,std::uint32_t v,unsigned n) {for(unsigned i=0;i<n;++i)base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
+enum class StringOp { movs, stos, lods, cmps, scas };
+enum class RepMode { none, repeat, equal, unequal };
+inline void dfd_string(X86Context& c, std::uint8_t* base, StringOp op, unsigned bytes,
+                       RepMode rep, bool fs) {
+ const bool source=op==StringOp::movs || op==StringOp::lods || op==StringOp::cmps;
+ const bool dest=op!=StringOp::lods;
+ const bool compare=op==StringOp::cmps || op==StringOp::scas;
+ const auto delta=c.df?0u-bytes:bytes;
+ while(rep==RepMode::none || c.ecx) {
+  const auto src=source?dfd_load_n(base,c.esi+(fs?dfd_fs_base(c):0u),bytes):c.eax;
+  if(op==StringOp::movs || op==StringOp::stos) dfd_store_n(base,c.edi,src,bytes);
+  else if(op==StringOp::lods) {
+   const auto mask=std::uint32_t((std::uint64_t{1}<<(bytes*8))-1);
+   c.eax=(c.eax & ~mask) | src;
+  } else (void)dfd_arit_n(c,src,dfd_load_n(base,c.edi,bytes),bytes*8,true);
+  if(source) c.esi+=delta;
+  if(dest) c.edi+=delta;
+  if(rep==RepMode::none) break;
+  --c.ecx;
+  if(compare && ((rep==RepMode::equal && !c.zf) || (rep==RepMode::unequal && c.zf))) break;
+ }
+}
 inline void dfd_store32(std::uint8_t* base,std::uint32_t a,std::uint32_t v) {for(unsigned i=0;i<4;++i) base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
 inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {return std::uint32_t(base[a]) | (std::uint32_t(base[std::uint32_t(a+1)])<<8) | (std::uint32_t(base[std::uint32_t(a+2)])<<16) | (std::uint32_t(base[std::uint32_t(a+3)])<<24);}
 )DFD";
@@ -329,6 +351,36 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     out<<"  { const auto tmp = ctx."<<reg(ops[0].reg.value)<<"; ctx."<<reg(ops[0].reg.value)<<" = ctx."<<reg(ops[1].reg.value)<<"; ctx."<<reg(ops[1].reg.value)<<" = tmp; }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_CDQ) {
     out<<"  ctx.edx = (ctx.eax & 0x80000000u) ? 0xffffffffu : 0u;\n";
+   } else if(ins.meta.category==ZYDIS_CATEGORY_STRINGOP && ins.address_width==32 &&
+             !(ins.attributes & (ZYDIS_ATTRIB_HAS_SEGMENT_GS | ZYDIS_ATTRIB_HAS_SEGMENT_CS))) {
+    const char* op=nullptr;
+    unsigned bytes=0;
+    switch(ins.mnemonic) {
+#define DFD_STRING(b,w,d,operation) \
+     case ZYDIS_MNEMONIC_##b: op=#operation; bytes=1; break; \
+     case ZYDIS_MNEMONIC_##w: op=#operation; bytes=2; break; \
+     case ZYDIS_MNEMONIC_##d: op=#operation; bytes=4; break;
+     DFD_STRING(MOVSB,MOVSW,MOVSD,movs)
+     DFD_STRING(STOSB,STOSW,STOSD,stos)
+     DFD_STRING(LODSB,LODSW,LODSD,lods)
+     DFD_STRING(CMPSB,CMPSW,CMPSD,cmps)
+     DFD_STRING(SCASB,SCASW,SCASD,scas)
+#undef DFD_STRING
+     default: break;
+    }
+    if(op) {
+     const auto rep=ins.attributes & ZYDIS_ATTRIB_HAS_REPNE?"unequal":
+                    ins.attributes & ZYDIS_ATTRIB_HAS_REPE?"equal":
+                    ins.attributes & ZYDIS_ATTRIB_HAS_REP?
+                     (ins.mnemonic==ZYDIS_MNEMONIC_CMPSB || ins.mnemonic==ZYDIS_MNEMONIC_CMPSW ||
+                      ins.mnemonic==ZYDIS_MNEMONIC_CMPSD || ins.mnemonic==ZYDIS_MNEMONIC_SCASB ||
+                      ins.mnemonic==ZYDIS_MNEMONIC_SCASW || ins.mnemonic==ZYDIS_MNEMONIC_SCASD?"equal":"repeat"):"none";
+     out<<"  dfd_string(ctx,base,StringOp::"<<op<<","<<bytes<<"u,RepMode::"<<rep<<","
+        <<(ins.attributes & ZYDIS_ATTRIB_HAS_SEGMENT_FS?"true":"false")<<");\n";
+    } else {
+     out<<"  T("<<ip<<",instrucao_string_sem_suporte);\n";
+     ++result.unsupported;done=true;
+    }
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_NEG || ins.mnemonic==ZYDIS_MNEMONIC_NOT ||
               ins.mnemonic==ZYDIS_MNEMONIC_INC || ins.mnemonic==ZYDIS_MNEMONIC_DEC) &&
              ins.operand_count_visible==1 && !(ins.attributes & ZYDIS_ATTRIB_HAS_LOCK) &&
