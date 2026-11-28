@@ -231,7 +231,27 @@ static int testar_divisao_de_bloco() {
  }
  return 0;
 }
+extern "C" void __imp__sub_00401390(X86Context&, std::uint8_t*);
+static int testar_x87() {
+ std::array<std::uint8_t,256> mem{};
+ for(const auto [first,second,third,reference] : std::array<std::array<double,4>,3>{{
+     {{6.0,2.0,10.0,4.0}},{{3.0,2.0,0.0,0.0}},{{8.0,4.0,9.0,0.0}}}}) {
+  X86Context ctx{};
+  ctx.esp=32; ctx.ebx=96; ctx.eax=0xabcdef00;
+  const auto init=[&](unsigned off,double value) {
+   const auto bits=std::bit_cast<std::uint64_t>(value);
+   dfd_store32(mem.data(),96+off,std::uint32_t(bits));
+   dfd_store32(mem.data(),100+off,std::uint32_t(bits>>32));
+  };
+  init(0,first); init(8,second); init(16,third); init(32,reference);
+  __imp__sub_00401390(ctx,mem.data());
+  const auto bits=std::uint64_t(dfd_load32(mem.data(),120))|(std::uint64_t(dfd_load32(mem.data(),124))<<32);
+  std::cout<<ctx.eax<<' '<<bits<<' '<<unsigned(ctx.x87_used)<<' '<<ctx.esp<<'\n';
+ }
+ return 0;
+}
 int main(int argc,char** argv) {
+ if(argc==2 && std::string_view(argv[1])=="--x87") return testar_x87();
  if(argc==2 && std::string_view(argv[1])=="--blocos-separados") return testar_divisao_de_bloco();
  if(argc==2 && std::string_view(argv[1])=="--retorno-redirecionado") return testar_retorno_redirecionado();
  if(argc==2 && std::string_view(argv[1])=="--cpu") return testar_cpu();

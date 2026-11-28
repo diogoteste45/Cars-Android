@@ -83,8 +83,8 @@ const char* cmov_condition(ZydisMnemonic m) {
  default:return nullptr;
  }
 }
-std::optional<std::string> mem_address(const ZydisDecodedInstruction& ins,const ZydisDecodedOperand& op) {
- if(ins.address_width!=32 || op.type!=ZYDIS_OPERAND_TYPE_MEMORY || (op.size!=8 && op.size!=16 && op.size!=32)) return {};
+std::optional<std::string> mem_address(const ZydisDecodedInstruction& ins,const ZydisDecodedOperand& op,bool wide=false) {
+ if(ins.address_width!=32 || op.type!=ZYDIS_OPERAND_TYPE_MEMORY || (op.size!=8 && op.size!=16 && op.size!=32 && !(wide && (op.size==64 || op.size==80)))) return {};
  const auto& m=op.mem;
  const bool access=ins.mnemonic!=ZYDIS_MNEMONIC_LEA;
  if(access && m.segment!=ZYDIS_REGISTER_DS && m.segment!=ZYDIS_REGISTER_SS &&
@@ -103,7 +103,12 @@ GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesyste
  h << R"DFD(#pragma once
 #include <cstdint>
 #include <atomic>
+#include <array>
 #include <bit>
+#include <cfenv>
+#include <cmath>
+#include <cstring>
+#include <limits>
 #include <thread>
 #include <chrono>
 #include <stdexcept>
@@ -115,7 +120,10 @@ using X86Handler = void (*)(X86Context&, std::uint8_t*);
 struct X86Dispatch { std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
 struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){};
                     void (*observe_missing)(const X86Context&, const std::uint8_t*, std::uint32_t){};
-                    void (*observe_return)(const X86Context&, std::uint32_t, std::uint32_t){}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{},indirect_target{},eflags_extra{0x202u}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
+                    void (*observe_return)(const X86Context&, std::uint32_t, std::uint32_t){};
+                    std::array<long double,8> x87{};
+                    std::uint16_t x87_control{0x037f},x87_status{};
+                    std::uint8_t x87_top{},x87_used{}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{},indirect_target{},eflags_extra{0x202u}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
 [[noreturn]] inline void x86_trap(X86Context& ctx,std::uint32_t eip,const char* text) {ctx.eip_atual=eip;throw std::runtime_error(std::string("Instrução x86 não implementada: ")+text+" em "+std::to_string(eip));}
 inline void dfd_register(X86Dispatch& d,std::uint32_t address,X86Handler handler) {auto& p=d.pages[address>>12];if(!p)p=std::make_unique<X86Handler[]>(4096);p[address&4095]=handler;}
 inline X86Handler dfd_lookup(X86Context& c,std::uint32_t address) {if(!c.dispatch)return nullptr;auto& p=c.dispatch->pages[address>>12];return p?p[address&4095]:nullptr;}
@@ -284,6 +292,127 @@ inline void dfd_all_registers(X86Context& c, std::uint8_t* base, unsigned bytes,
    dfd_store_n(base,c.esp,i==4?esp:*regs[i],bytes);
   }
  }
+}
+inline void dfd_require_x87(X86Context& c) {
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+ if constexpr (std::numeric_limits<long double>::digits == 64 && sizeof(long double) >= 10) return;
+#endif
+ x86_trap(c,c.eip_atual,"x87 de 80 bits indisponível nesta plataforma");
+}
+inline void dfd_x87_raise(X86Context& c,unsigned flags) {
+ c.x87_status|=flags & 0x3f;
+ if(flags & ~c.x87_control & 0x3f) {
+  c.x87_status|=0x80;
+  x86_trap(c,c.eip_atual,"exceção x87 sem máscara");
+ }
+}
+struct DfdX87Host {
+ std::fenv_t saved{};
+ explicit DfdX87Host(X86Context& c) {
+  dfd_require_x87(c);
+  if(std::feholdexcept(&saved)!=0) x86_trap(c,c.eip_atual,"falha para salvar ambiente x87 do host");
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+  const auto control=std::uint16_t((c.x87_control & 0x0f00u)|0x007fu);
+  __asm__ volatile("fldcw %0" :: "m"(control));
+#endif
+ }
+ unsigned exceptions() const {
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+  std::uint16_t status;
+  __asm__ volatile("fnstsw %0" : "=am"(status));
+  return status;
+#else
+  return 0;
+#endif
+ }
+ ~DfdX87Host() { std::fesetenv(&saved); }
+};
+inline std::uint16_t dfd_x87_status(const X86Context& c) {
+ return std::uint16_t((c.x87_status & ~0x3800u) | (unsigned(c.x87_top)<<11));
+}
+inline long double dfd_x87_get(X86Context& c,unsigned i) {
+ dfd_require_x87(c);
+ const auto slot=(c.x87_top+i)&7;
+ if(!(c.x87_used & (1u<<slot))) x86_trap(c,c.eip_atual,"pilha x87 vazia");
+ return c.x87[slot];
+}
+inline void dfd_x87_set(X86Context& c,unsigned i,long double value) {
+ const auto slot=(c.x87_top+i)&7;
+ c.x87_used|=std::uint8_t(1u<<slot);
+ c.x87[slot]=value;
+}
+inline void dfd_x87_push(X86Context& c,long double value) {
+ const auto slot=(c.x87_top+7)&7;
+ if(c.x87_used & (1u<<slot)) x86_trap(c,c.eip_atual,"pilha x87 cheia");
+ c.x87_top=std::uint8_t(slot);
+ c.x87_status&=~0x0200u;
+ dfd_x87_set(c,0,value);
+}
+inline void dfd_x87_pop(X86Context& c) {
+ c.x87_used&=std::uint8_t(~(1u<<c.x87_top));
+ c.x87_top=std::uint8_t((c.x87_top+1)&7);
+}
+inline long double dfd_x87_load(X86Context& c,const std::uint8_t* b,std::uint32_t addr,unsigned bytes) {
+ DfdX87Host host(c);
+ volatile long double value=0;
+ if(bytes==4) value=std::bit_cast<float>(dfd_load_n(b,addr,4));
+ else if(bytes==8) {
+  const auto bits=std::uint64_t(dfd_load_n(b,addr,4))|(std::uint64_t(dfd_load_n(b,addr+4,4))<<32);
+  value=std::bit_cast<double>(bits);
+ } else {
+  long double raw{};
+  auto* data=reinterpret_cast<std::uint8_t*>(&raw);
+  for(unsigned i=0;i<10 && i<sizeof(raw);++i) data[i]=b[std::uint32_t(addr+i)];
+  value=raw;
+ }
+ dfd_x87_raise(c,host.exceptions());
+ return value;
+}
+inline void dfd_x87_store(X86Context& c,std::uint8_t* b,std::uint32_t addr,unsigned bytes) {
+ DfdX87Host host(c);
+ volatile long double value=dfd_x87_get(c,0);
+ if(bytes==4) {
+  const volatile float converted=static_cast<float>(value);
+  const auto bits=std::bit_cast<std::uint32_t>(static_cast<float>(converted));
+  dfd_x87_raise(c,host.exceptions());
+  dfd_store_n(b,addr,bits,4);
+ } else if(bytes==8) {
+  const volatile double converted=static_cast<double>(value);
+  const auto bits=std::bit_cast<std::uint64_t>(static_cast<double>(converted));
+  dfd_x87_raise(c,host.exceptions());
+  dfd_store_n(b,addr,std::uint32_t(bits),4); dfd_store_n(b,addr+4,std::uint32_t(bits>>32),4);
+ } else {
+  const long double raw=value;
+  const auto* data=reinterpret_cast<const std::uint8_t*>(&raw);
+  for(unsigned i=0;i<10 && i<sizeof(raw);++i) b[std::uint32_t(addr+i)]=data[i];
+ }
+ c.x87_status&=~0x0200u;
+}
+enum class DfdX87Op { add, mul, sub, subr, div, divr };
+inline void dfd_x87_binary(X86Context& c,unsigned dst,long double source,DfdX87Op kind) {
+ DfdX87Host host(c);
+ volatile long double a=dfd_x87_get(c,dst), b=source, value=0;
+ switch(kind) {
+  case DfdX87Op::add: value=a+b; break;
+  case DfdX87Op::mul: value=a*b; break;
+  case DfdX87Op::sub: value=a-b; break;
+  case DfdX87Op::subr: value=b-a; break;
+  case DfdX87Op::div: value=a/b; break;
+  case DfdX87Op::divr: value=b/a; break;
+ }
+ const auto flags=host.exceptions();
+ dfd_x87_raise(c,flags);
+ c.x87_status=std::uint16_t((c.x87_status & ~0x0200u)|(flags & 0x0200u));
+ dfd_x87_set(c,dst,value);
+}
+inline void dfd_x87_compare(X86Context& c,long double right) {
+ const auto left=dfd_x87_get(c,0);
+ c.x87_status&=~0x4700u;
+ if(std::isnan(left) || std::isnan(right)) {
+  dfd_x87_raise(c,1);
+  c.x87_status|=0x4500;
+ } else if(left<right) c.x87_status|=0x0100;
+ else if(left==right) c.x87_status|=0x4000;
 }
 enum class StringOp { movs, stos, lods, cmps, scas };
 enum class RepMode { none, repeat, equal, unequal };
@@ -693,6 +822,56 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
         <<part->shift<<"u) & "<<mask<<"u);";
     }
     out<<" }\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_FNINIT) {
+    out<<"  ctx.x87_top=ctx.x87_used=0; ctx.x87_status=0; ctx.x87_control=0x037f;\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_FNCLEX) {
+    out<<"  ctx.x87_status &= ~0x80ffu;\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_FWAIT) {
+    out<<"  if(ctx.x87_status & 0x80u) x86_trap(ctx,ctx.eip_atual,\"exceção x87 pendente\");\n";
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_FLD || ins.mnemonic==ZYDIS_MNEMONIC_FST ||
+              ins.mnemonic==ZYDIS_MNEMONIC_FSTP) && ins.operand_count_visible==1 &&
+             ((ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER &&
+               ops[0].reg.value>=ZYDIS_REGISTER_ST0 && ops[0].reg.value<=ZYDIS_REGISTER_ST7) ||
+              ((ops[0].size==32 || ops[0].size==64 || ops[0].size==80) && mem_address(ins,ops[0],true)))) {
+    if(const auto addr=mem_address(ins,ops[0],true)) {
+     if(ins.mnemonic==ZYDIS_MNEMONIC_FLD)
+      out<<"  dfd_x87_push(ctx,dfd_x87_load(ctx,base,"<<*addr<<","<<(ops[0].size/8)<<"u));\n";
+     else out<<"  dfd_x87_store(ctx,base,"<<*addr<<","<<(ops[0].size/8)<<"u);\n";
+    } else {
+     const auto slot=unsigned(ops[0].reg.value-ZYDIS_REGISTER_ST0);
+     if(ins.mnemonic==ZYDIS_MNEMONIC_FLD) out<<"  dfd_x87_push(ctx,dfd_x87_get(ctx,"<<slot<<"u));\n";
+     else out<<"  dfd_x87_set(ctx,"<<slot<<"u,dfd_x87_get(ctx,0));\n";
+    }
+    if(ins.mnemonic==ZYDIS_MNEMONIC_FSTP) out<<"  dfd_x87_pop(ctx);\n";
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_FLD1 || ins.mnemonic==ZYDIS_MNEMONIC_FLDZ) &&
+             ins.operand_count_visible==0) {
+    out<<"  dfd_require_x87(ctx); dfd_x87_push(ctx,"<<(ins.mnemonic==ZYDIS_MNEMONIC_FLD1?"1.0L":"0.0L")<<");\n";
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_FLDCW || ins.mnemonic==ZYDIS_MNEMONIC_FNSTCW) &&
+             ins.operand_count_visible==1 && ops[0].size==16 && mem_address(ins,ops[0])) {
+    const auto addr=*mem_address(ins,ops[0]);
+    if(ins.mnemonic==ZYDIS_MNEMONIC_FLDCW) out<<"  ctx.x87_control = dfd_load_n(base,"<<addr<<",2u);\n";
+    else out<<"  dfd_store_n(base,"<<addr<<",ctx.x87_control,2u);\n";
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_FNSTSW) &&
+             ins.operand_count_visible==1 && ops[0].size==16 &&
+             ((ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].reg.value==ZYDIS_REGISTER_AX) ||
+              mem_address(ins,ops[0]))) {
+    if(const auto addr=mem_address(ins,ops[0])) out<<"  dfd_store_n(base,"<<*addr<<",dfd_x87_status(ctx),2u);\n";
+    else out<<"  ctx.eax = (ctx.eax & 0xffff0000u) | dfd_x87_status(ctx);\n";
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_FADD || ins.mnemonic==ZYDIS_MNEMONIC_FMUL ||
+              ins.mnemonic==ZYDIS_MNEMONIC_FSUB || ins.mnemonic==ZYDIS_MNEMONIC_FSUBR ||
+              ins.mnemonic==ZYDIS_MNEMONIC_FDIV || ins.mnemonic==ZYDIS_MNEMONIC_FDIVR ||
+              ins.mnemonic==ZYDIS_MNEMONIC_FCOM || ins.mnemonic==ZYDIS_MNEMONIC_FCOMP) &&
+             ins.operand_count_visible==1 && (ops[0].size==32 || ops[0].size==64) &&
+             mem_address(ins,ops[0],true)) {
+    const auto addr=*mem_address(ins,ops[0],true);
+    const auto* mnemonic=ZydisMnemonicGetString(ins.mnemonic);
+    if(ins.mnemonic==ZYDIS_MNEMONIC_FCOM || ins.mnemonic==ZYDIS_MNEMONIC_FCOMP) {
+     out<<"  dfd_x87_compare(ctx,dfd_x87_load(ctx,base,"<<addr<<","<<(ops[0].size/8)<<"u));\n";
+     if(ins.mnemonic==ZYDIS_MNEMONIC_FCOMP) out<<"  dfd_x87_pop(ctx);\n";
+    } else {
+     out<<"  dfd_x87_binary(ctx,0,dfd_x87_load(ctx,base,"<<addr<<","
+        <<(ops[0].size/8)<<"u),DfdX87Op::"<<(mnemonic+1)<<");\n";
+    }
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_BSWAP && ins.operand_count_visible==1 &&
              ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)) {
     const auto dst=reg(ops[0].reg.value);

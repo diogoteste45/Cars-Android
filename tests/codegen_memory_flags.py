@@ -147,3 +147,25 @@ obtido = [list(map(int, line.split())) for line in subprocess.check_output(
 if obtido != esperado:
     raise SystemExit(f"Transferência entre blocos divergiu: esperado={esperado}; obtido={obtido}")
 print("Continuação entre blocos conferida contra Unicorn")
+
+# x87 no host x64: compara double armazenado, status após FCOMP e pilha.
+import struct
+from unicorn.x86_const import UC_X86_REG_FPCW, UC_X86_REG_FPSW, UC_X86_REG_FPTAG
+codigo_x87 = bytes.fromhex("dd03dc7308dc4b08dc6b10dd5b18dd4318dc5b20dfe0")
+uc.mem_write(0x401390, codigo_x87)
+esperado = []
+for samples in ((6., 2., 10., 4.), (3., 2., 0., 0.), (8., 4., 9., 0.)):
+    uc.reg_write(UC_X86_REG_FPCW, 0x037f)
+    uc.reg_write(UC_X86_REG_FPSW, 0)
+    uc.reg_write(UC_X86_REG_FPTAG, 0xffff)
+    uc.reg_write(UC_X86_REG_EAX, 0xabcdef00)
+    uc.reg_write(UC_X86_REG_EBX, 96)
+    uc.reg_write(UC_X86_REG_ESP, 32)
+    uc.mem_write(96, struct.pack("<5d", *samples[:3], 0., samples[3]))
+    uc.emu_start(0x401390, 0x401390 + len(codigo_x87))
+    esperado.append([uc.reg_read(UC_X86_REG_EAX), int.from_bytes(uc.mem_read(120, 8), "little"), 0, 36])
+obtido = [list(map(int, line.split())) for line in subprocess.check_output(
+    [sys.argv[1], "--x87"], text=True).splitlines()]
+if obtido != esperado:
+    raise SystemExit(f"x87 divergiu: esperado={esperado}; obtido={obtido}")
+print("FLD, FSTP, aritmética em memória, FCOMP e FNSTSW conferidos contra Unicorn")

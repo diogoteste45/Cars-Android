@@ -24,7 +24,7 @@ int main(int argc,char** argv){try {
  const unsigned char callee[]={0xb8,0x29,0,0,0,0xc3};
  std::copy(std::begin(caller),std::end(caller),b.begin()+0x480);
  std::copy(std::begin(callee),std::end(callee),b.begin()+0x4a0);
- const unsigned char missing[]={0xe8,0x2b,0x03,0,0};std::copy(std::begin(missing),std::end(missing),b.begin()+0x4c0);
+ const unsigned char missing[]={0xe8,0x0b,0,0,0};std::copy(std::begin(missing),std::end(missing),b.begin()+0x4c0);
  const unsigned char memory[]={0x89,0x44,0x8b,0xfc,0x8b,0x54,0x8b,0xfc,0xc3};
  const unsigned char indirect[]={0xff,0xd0,0xc3};
  std::copy(std::begin(memory),std::end(memory),b.begin()+0x500);
@@ -262,6 +262,8 @@ int main(int argc,char** argv){try {
  std::copy(std::begin(split_target),std::end(split_target),b.begin()+0x769);
  std::copy(std::begin(split_cond),std::end(split_cond),b.begin()+0x780);
  b[0x778]=0xeb; b[0x779]=0xef;
+ const unsigned char floating[]={0xdd,0x03,0xdc,0x73,0x08,0xdc,0x4b,0x08,0xdc,0x6b,0x10,0xdd,0x5b,0x18,0xdd,0x43,0x18,0xdc,0x5b,0x20,0xdf,0xe0,0xc3};
+ std::copy(std::begin(floating),std::end(floating),b.begin()+0x790);
  auto pe=dfd::Pe::parse(std::move(b));dfd::Analysis a;dfd::Function f;f.instructions={0x401000,0x401005,0x401007,0x40100a,0x40100b};a.functions.emplace(0x401000,std::move(f));
  dfd::Function unsupported;unsupported.instructions={0x401020};a.functions.emplace(0x401020,std::move(unsupported));
  dfd::Function stack_fn;stack_fn.instructions={0x401040,0x401041,0x401043,0x401044,0x401045,0x401046};a.functions.emplace(0x401040,std::move(stack_fn));
@@ -400,7 +402,8 @@ int main(int argc,char** argv){try {
  a.functions[0x401369].instructions={0x401369,0x40136e};
  a.functions[0x401378].instructions={0x401378};
  a.functions[0x401380].instructions={0x401380,0x401382,0x401387};
- auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=137 || s.unsupported!=2) {
+ a.functions[0x401390].instructions={0x401390,0x401392,0x401395,0x401398,0x40139b,0x40139e,0x4013a1,0x4013a4,0x4013a6};
+ auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=138 || s.unsupported!=2) {
   std::cerr<<"Funções: "<<s.functions<<"; traps: "<<s.unsupported<<'\n';
   std::cerr<<std::ifstream(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt").rdbuf();
   return 3;
