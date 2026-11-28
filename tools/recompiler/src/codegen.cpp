@@ -330,6 +330,10 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
  traps<<"Função | Endereço | Instrução ou motivo\n";
  for(const auto& [start,fn]:a.functions) {
   std::ostringstream out;
+  const auto emit_tail=[&](u32 target) {
+   out<<"{ auto f = dfd_lookup(ctx,"<<target<<"u); if(f) f(ctx,base); else __imp__sub_"
+      <<symbol(target)<<"(ctx,base); return; }\n";
+  };
   ++result.functions; const auto name=symbol(start);
   out<<"extern \"C\" void __imp__sub_"<<name<<"(X86Context& ctx, std::uint8_t* base) {\n";
   if(fn.instructions.contains(start)) out<<"  goto L"<<symbol(start)<<";\n";
@@ -727,7 +731,7 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     out<<"); return;\n";
     done=true;
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_JMP || branch_condition(ins.mnemonic)) && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].imm.is_relative) {
-    ZyanU64 target=0; const bool valid=ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],ip,&target)) && target<=0xffffffffu && fn.instructions.contains(static_cast<u32>(target));
+    ZyanU64 target=0; const bool valid=ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],ip,&target)) && target<=0xffffffffu;
     const bool loop=ins.mnemonic==ZYDIS_MNEMONIC_LOOP || ins.mnemonic==ZYDIS_MNEMONIC_LOOPE ||
                     ins.mnemonic==ZYDIS_MNEMONIC_LOOPNE;
     auto cond=branch_condition(ins.mnemonic);
@@ -738,7 +742,9 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
                                              "(ctx.ecx & 0xffffu)";
     } else if(loop) out<<"  --ctx.ecx;\n";
     if(cond) out<<"  if("<<cond<<") "; else out<<"  ";
-    if(valid)out<<"goto L"<<symbol(static_cast<u32>(target))<<";\n";
+    if(valid && fn.instructions.contains(static_cast<u32>(target)))
+     out<<"goto L"<<symbol(static_cast<u32>(target))<<";\n";
+    else if(valid && a.functions.contains(static_cast<u32>(target))) emit_tail(static_cast<u32>(target));
     else {out<<"x86_trap(ctx,"<<ip<<"u,\"salto fora da função analisada\");\n";++result.unsupported;}
     if(!cond)done=true;
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_CALL && ins.operand_width==32 && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].imm.is_relative) {
@@ -798,7 +804,9 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
    } else {const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic);out<<"T("<<ip<<","<<(mnemonic?mnemonic:"desconhecido")<<");\n";++result.unsupported;done=true;}
    if(!done) { const u64 next=u64(ip)+ins.length;
     if(next<=0xffffffffu && fn.instructions.contains(static_cast<u32>(next))) out<<"  goto L"<<symbol(static_cast<u32>(next))<<";\n";
-    else {out<<"  x86_trap(ctx,"<<ip<<"u,\"continuação não analisada\");\n";++result.unsupported;}
+    else if(next<=0xffffffffu && a.functions.contains(static_cast<u32>(next))) {
+     out<<"  "; emit_tail(static_cast<u32>(next));
+    } else {out<<"  x86_trap(ctx,"<<ip<<"u,\"continuação não analisada\");\n";++result.unsupported;}
    }
    if(result.unsupported!=traps_before) { const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic); char assembly[384]{};
     const bool formatted=ZYAN_SUCCESS(ZydisFormatterFormatInstruction(&formatter,&ins,ops,

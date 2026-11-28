@@ -129,3 +129,21 @@ obtido = list(map(int, subprocess.check_output([sys.argv[1], "--retorno-redireci
 if obtido != esperado:
     raise SystemExit(f"RET redirecionado divergiu: esperado={esperado}; obtido={obtido}")
 print("RET redirecionado conferido contra Unicorn")
+
+# Dividir blocos na descoberta deve preservar quedas, JMP e ambos os lados de Jcc.
+uc.mem_write(0x401368, bytes.fromhex("90b82b000000c3"))
+uc.mem_write(0x401378, bytes.fromhex("ebef"))
+uc.mem_write(0x401380, bytes.fromhex("74e7b82c000000c3"))
+esperado = []
+for entrada, zf in ((0x401368, 0), (0x401378, 0), (0x401380, 0), (0x401380, 1)):
+    uc.reg_write(UC_X86_REG_EFLAGS, 0x202 | (zf << 6))
+    uc.reg_write(UC_X86_REG_ESP, 32)
+    uc.mem_write(32, (0x400ff0).to_bytes(4, "little"))
+    uc.emu_start(entrada, 0x400ff0)
+    esperado.append([uc.reg_read(reg) for reg in (UC_X86_REG_EAX, UC_X86_REG_EIP, UC_X86_REG_ESP)] +
+                    [(uc.reg_read(UC_X86_REG_EFLAGS) >> 6) & 1])
+obtido = [list(map(int, line.split())) for line in subprocess.check_output(
+    [sys.argv[1], "--blocos-separados"], text=True).splitlines()]
+if obtido != esperado:
+    raise SystemExit(f"Transferência entre blocos divergiu: esperado={esperado}; obtido={obtido}")
+print("Continuação entre blocos conferida contra Unicorn")

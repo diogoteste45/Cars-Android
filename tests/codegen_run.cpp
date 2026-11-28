@@ -2,6 +2,7 @@
 #include <array>
 #include <iostream>
 #include <string_view>
+#include <utility>
 extern "C" void __imp__sub_00401000(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_00401020(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_00401040(X86Context&, std::uint8_t*);
@@ -212,7 +213,26 @@ static int testar_retorno_redirecionado() {
  std::cout<<ctx.eax<<' '<<ctx.eip_atual<<' '<<ctx.esp<<'\n';
  return 0;
 }
+extern "C" void __imp__sub_00401368(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401378(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401380(X86Context&, std::uint8_t*);
+static int testar_divisao_de_bloco() {
+ std::array<std::uint8_t,256> mem{};
+ X86Dispatch table;
+ dfd_registrar_funcoes(table);
+ for(const auto [fn,zf] : std::array<std::pair<X86Handler,unsigned>,4>{{
+      {__imp__sub_00401368,0}, {__imp__sub_00401378,0},
+      {__imp__sub_00401380,0}, {__imp__sub_00401380,1}}}) {
+  X86Context ctx{};
+  ctx.dispatch=&table; ctx.esp=32; ctx.zf=zf;
+  dfd_store32(mem.data(),ctx.esp,0x400ff0);
+  fn(ctx,mem.data());
+  std::cout<<ctx.eax<<' '<<ctx.eip_atual<<' '<<ctx.esp<<' '<<unsigned(ctx.zf)<<'\n';
+ }
+ return 0;
+}
 int main(int argc,char** argv) {
+ if(argc==2 && std::string_view(argv[1])=="--blocos-separados") return testar_divisao_de_bloco();
  if(argc==2 && std::string_view(argv[1])=="--retorno-redirecionado") return testar_retorno_redirecionado();
  if(argc==2 && std::string_view(argv[1])=="--cpu") return testar_cpu();
  if(argc==2 && std::string_view(argv[1])=="--salto-memoria") return testar_salto();
