@@ -63,7 +63,7 @@ jobs:
 
   cars-bringup:
     if: >-
-      (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/cars-marco-0' && github.repository == 'diogoteste45/DFDRecomp'
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/cars-marco-0' && github.repository == 'diogoteste45/DFDRecomp'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
