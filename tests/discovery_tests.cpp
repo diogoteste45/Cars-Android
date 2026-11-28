@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <sstream>
 void check(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
 int main(){try {
     auto p=dfd::Pe::parse(fixture::make());dfd::Config c;c.pdata_rva12=true;c.functions_rva={0x1070};auto a=dfd::discover(p,c);
@@ -16,5 +17,21 @@ int main(){try {
     check(std::any_of(weak.rdata_candidates.begin(),weak.rdata_candidates.end(),[](const auto& s){return s.address==0x401080;}),"ponteiro isolado reportado");
     c.max_instructions=1;check(!dfd::discover(p,c).complete,"limite de visitas");
     const auto config=std::filesystem::path("fixture-config.toml");{std::ofstream f(config);f<<"[discovery]\nfunctions_va=[0x401020]\nscan_rdata=false\nmax_instructions=100\n";}auto t=dfd::read_config(config);check(t.functions_va==std::vector<dfd::u32>{0x401020}&&!t.scan_rdata,"TOML");
-    dfd::write_report(p,a,"fixture-report.json");std::cout<<"Descoberta e relatório aprovados\n";return 0;
+    dfd::write_report(p,a,"fixture-report.json");
+    auto write_fixture = fixture::make();
+    // mov dword ptr [0x401020], 0; ret. Apenas para auditoria estática.
+    constexpr unsigned char write_code[]{0xc7, 0x05, 0x20, 0x10, 0x40, 0, 0, 0, 0, 0, 0xc3};
+    for (std::size_t i = 0; i < sizeof(write_code); ++i) write_fixture[0x480 + i] = write_code[i];
+    auto modified = dfd::Pe::parse(std::move(write_fixture));
+    dfd::Config audit_config;
+    audit_config.functions_rva = {0x1080};
+    dfd::write_report(modified, dfd::discover(modified, audit_config), "fixture-secoes.json");
+    std::ifstream evidence("fixture-secoes.json");
+    std::ostringstream buffer;
+    buffer << evidence.rdbuf();
+    const auto json = buffer.str();
+    check(json.find("\"absolute_writes_from_same_section\":1") != std::string::npos,
+        "escrita absoluta na seção executável");
+    check(json.find("\"site\":\"0x00401080\",\"target\":\"0x00401020\"") != std::string::npos,
+        "endereço de origem e alvo da escrita");std::cout<<"Descoberta e relatório aprovados\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
