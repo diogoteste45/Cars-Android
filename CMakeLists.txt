@@ -68,5 +68,13 @@ if(BUILD_TESTING)
       target_compile_options(codegen_run PRIVATE /EHs)
     endif()
     add_test(NAME executar_cpp_gerado COMMAND codegen_run)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND
+       CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT WIN32)
+      add_executable(x87_rounding tests/x87_rounding.cpp)
+      add_dependencies(x87_rounding codegen_run)
+      target_include_directories(x87_rounding PRIVATE "${DFD_GENERATED_DIR}")
+      add_test(NAME x87_arredondamento_nativo COMMAND x87_rounding)
+    endif()
   endif()
 endif()
+

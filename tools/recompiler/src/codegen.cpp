@@ -371,22 +371,25 @@ inline long double dfd_x87_load(X86Context& c,const std::uint8_t* b,std::uint32_
 inline void dfd_x87_store(X86Context& c,std::uint8_t* b,std::uint32_t addr,unsigned bytes) {
  DfdX87Host host(c);
  volatile long double value=dfd_x87_get(c,0);
+ unsigned flags=0;
  if(bytes==4) {
   const volatile float converted=static_cast<float>(value);
+  flags=host.exceptions();
   const auto bits=std::bit_cast<std::uint32_t>(static_cast<float>(converted));
-  dfd_x87_raise(c,host.exceptions());
+  dfd_x87_raise(c,flags);
   dfd_store_n(b,addr,bits,4);
  } else if(bytes==8) {
   const volatile double converted=static_cast<double>(value);
+  flags=host.exceptions();
   const auto bits=std::bit_cast<std::uint64_t>(static_cast<double>(converted));
-  dfd_x87_raise(c,host.exceptions());
+  dfd_x87_raise(c,flags);
   dfd_store_n(b,addr,std::uint32_t(bits),4); dfd_store_n(b,addr+4,std::uint32_t(bits>>32),4);
  } else {
   const long double raw=value;
   const auto* data=reinterpret_cast<const std::uint8_t*>(&raw);
   for(unsigned i=0;i<10 && i<sizeof(raw);++i) b[std::uint32_t(addr+i)]=data[i];
  }
- c.x87_status&=~0x0200u;
+ c.x87_status=std::uint16_t((c.x87_status & ~0x0200u)|(flags & 0x0200u));
 }
 enum class DfdX87Op { add, mul, sub, subr, div, divr };
 inline void dfd_x87_binary(X86Context& c,unsigned dst,long double source,DfdX87Op kind) {
@@ -1013,3 +1016,4 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
  return result;
 }
 }
+
