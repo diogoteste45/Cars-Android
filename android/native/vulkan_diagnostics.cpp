@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <sys/stat.h>
 #include <fstream>
 #include <set>
 #include <vector>
@@ -130,6 +131,7 @@ void VulkanDiagnostics::probe(PFN_vkGetInstanceProcAddr load) const {
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "DFDRecomp sonda";
     app.apiVersion = api;
+    record("API solicitada (sonda)", version(app.apiVersion));
     VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     info.pApplicationInfo = &app;
     VkInstance instance = VK_NULL_HANDLE;
@@ -175,7 +177,11 @@ void VulkanDiagnostics::probe(PFN_vkGetInstanceProcAddr load) const {
         record("Extensões do dispositivo", names(extensions));
     }
 
+}
+
+bool VulkanDiagnostics::checkDriverMaps(const std::string& driver) const {
     std::ifstream maps("/proc/self/maps");
+    if (!maps) return false;
     std::set<std::string> libraries;
     for (std::string line; std::getline(maps, line);) {
         const auto start = line.find('/');
@@ -184,6 +190,49 @@ void VulkanDiagnostics::probe(PFN_vkGetInstanceProcAddr load) const {
         if (path.find("vulkan") != std::string::npos || path.find("adrenotools") != std::string::npos)
             libraries.insert(std::move(path));
     }
-    for (const auto& path : libraries) record("Biblioteca mapeada", path);
+    const std::string expected = driver + "/libvulkan_freedreno.so";
+    struct stat expected_file{};
+    const bool expected_exists = !driver.empty() && stat(expected.c_str(), &expected_file) == 0;
+    bool found = driver.empty();
+    for (const auto& path : libraries) {
+        record("Biblioteca mapeada", path);
+        if (path.find("libvulkan_freedreno.so") == std::string::npos) continue;
+        struct stat mapped_file{};
+        const bool same_file = expected_exists && stat(path.c_str(), &mapped_file) == 0 &&
+            expected_file.st_dev == mapped_file.st_dev && expected_file.st_ino == mapped_file.st_ino;
+        if (!same_file) {
+            record("Isolamento", "Driver inesperado: " + path);
+            return false;
+        }
+        found = true;
+    }
+    record("Isolamento", found ? "Driver esperado confirmado nos mapas" : "Driver Turnip ausente dos mapas");
+    return found;
+}
+
+std::string VulkanDiagnostics::readDxvkLog(const std::string& file) const {
+    std::ifstream input(file);
+    if (!input) {
+        record("Log DXVK", "Arquivo indisponível");
+        return {};
+    }
+    std::string reason;
+    for (std::string line; std::getline(input, line);) {
+        constexpr std::string_view requirement = "does not support required feature";
+        const auto skip = line.find("Skipping: ");
+        if (skip != std::string::npos) {
+            reason = line.substr(skip + std::string_view("Skipping: ").size());
+            record("Dispositivo recusado", reason);
+        }
+        if (const auto feature = line.find(requirement); feature != std::string::npos)
+            record("Recurso requerido ausente", line.substr(feature));
+        if (const auto warning = line.find("[ATENÇÃO] requisito relaxado: "); warning != std::string::npos)
+            record("Requisito relaxado", line.substr(warning));
+        if (line.find("API solicitada pelo DXVK") != std::string::npos)
+            record("API solicitada (DXVK)", line);
+        if (line.find("VkResult=") != std::string::npos)
+            record("Falha Vulkan no DXVK", line);
+    }
+    return reason;
 }
 }

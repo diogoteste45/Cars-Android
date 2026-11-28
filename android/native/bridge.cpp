@@ -1,4 +1,5 @@
 #include "hle.hpp"
+#include "fps_meter.hpp"
 #include "vulkan_diagnostics.hpp"
 
 #include <android/log.h>
@@ -8,6 +9,8 @@
 #include <vulkan/vulkan.h>
 
 #include <cstdlib>
+#include <fstream>
+#include <unistd.h>
 #include <iostream>
 #include <mutex>
 #include <sstream>
@@ -19,10 +22,14 @@ std::mutex runtime_mutex;
 
 struct AndroidWindow final : dfd::hle::WindowBackend {
     ANativeWindow* window;
-    explicit AndroidWindow(ANativeWindow* value) : window(value) {}
+    dfd::android::FpsMeter& fps;
+    using PresentCount = std::uint64_t (*)();
+    PresentCount count = nullptr;
+    AndroidWindow(ANativeWindow* value, dfd::android::FpsMeter& meter) : window(value), fps(meter) {}
     ~AndroidWindow() override { ANativeWindow_release(window); }
     void* create(const char*, int, int, int, int) override { return window; }
     void pump() override {}
+    void presented() override { if (count) fps.sample(count()); }
     void destroy(void*) override {}
 };
 
@@ -40,19 +47,25 @@ struct ErrorLog {
     ~ErrorLog() { std::cerr.rdbuf(previous); }
 };
 
-std::string run(JNIEnv* env, jobject surface, const std::string& pe, const std::string& library, const std::string& hooks,
+std::string run(JNIEnv* env, jobject surface, jobject onFps, const std::string& pe, const std::string& library, const std::string& hooks,
                 const std::string& driver, const std::string& mode, const std::string& directory) {
     dfd::android::VulkanDiagnostics log(directory);
     if (!log.ready()) return "Não foi possível abrir o arquivo de diagnóstico.";
+    std::ifstream command("/proc/self/cmdline");
+    std::string process;
+    std::getline(command, process, '\0');
+    log.record("Processo", process + " PID=" + std::to_string(getpid()));
     log.record("Início", mode + " pacote=" + (driver.empty() ? "sistema" : driver));
     std::lock_guard lock(runtime_mutex);
     auto* native = ANativeWindow_fromSurface(env, surface);
     if (!native) return "Superfície indisponível.";
-    AndroidWindow window(native);
+    dfd::android::FpsMeter fps(env, onFps);
+    AndroidWindow window(native, fps);
 
     if (setenv("DXVK_WSI_DRIVER", "Android", 1) != 0 ||
         setenv("DXVK_LOG_PATH", directory.c_str(), 1) != 0 ||
-        setenv("DXVK_LOG_LEVEL", "debug", 1) != 0)
+        setenv("DXVK_LOG_LEVEL", "debug", 1) != 0 ||
+        setenv("DFD_DXVK_RELAX", mode == "Turnip Gen8 V36" ? "1" : "0", 1) != 0)
         return "Falha ao configurar o DXVK.";
 
     struct Library {
@@ -90,6 +103,7 @@ std::string run(JNIEnv* env, jobject surface, const std::string& pe, const std::
     auto proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(vulkan.module, "vkGetInstanceProcAddr"));
     if (!proc) return fail("vkGetInstanceProcAddr indisponível.");
     log.probe(proc);
+    if (!log.checkDriverMaps(driver)) return fail("Isolamento do driver não confirmado. Consulte o diagnóstico.");
     log.record("Inicialização", "Abrindo DXVK Native");
     void* module = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!module) {
@@ -97,6 +111,9 @@ std::string run(JNIEnv* env, jobject surface, const std::string& pe, const std::
         return fail(std::string("Falha ao carregar DXVK Native. ") + (reason ? reason : ""));
     }
     Library close_module{module};
+    window.count = reinterpret_cast<AndroidWindow::PresentCount>(dlsym(module, "dfd_dxvk_present_count"));
+    if (!window.count) return fail("DXVK Native sem o contador Vulkan de quadros.");
+    const auto firstPresent = window.count();
     using SetWindow = void (*)(ANativeWindow*);
     auto set_window = reinterpret_cast<SetWindow>(dlsym(module, "dxvk_android_set_window"));
     if (!set_window) return fail("DXVK Native sem suporte à janela Android.");
@@ -126,13 +143,20 @@ std::string run(JNIEnv* env, jobject surface, const std::string& pe, const std::
     ErrorLog capture;
     const int code = dfd::hle::run_guest(pe.c_str(), library.c_str(), window);
     const std::string detail = capture.buffer.str();
+    const std::string gpu_reason = log.readDxvkLog(directory + "/dfd_d3d9.log");
     log.record("Execução", "código=" + std::to_string(code) + "\n" + detail);
     __android_log_print(code == 0 ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
                         "DFDRecomp", "%s (código %d): %s", mode.c_str(), code, detail.c_str());
+    const auto presented = window.count() - firstPresent;
+    log.record("Apresentações Vulkan", std::to_string(presented));
+    if (code == 0 && presented != 90)
+        return fail("Vulkan apresentou " + std::to_string(presented) + " de 90 quadros.");
     if (code == 0) {
         log.record("Resultado", "OK driver=" + mode + " frames=90 verificados=90");
         return mode + " · triângulo verificado";
     }
+    if (!gpu_reason.empty() && detail.find("Direct3DCreate9 retornou nulo") != std::string::npos)
+        return fail(gpu_reason);
     const auto last_error = detail.rfind("[ERRO]");
     return fail(last_error == std::string::npos
         ? "Teste incompleto. Consulte o diagnóstico." : detail.substr(last_error));
@@ -142,7 +166,7 @@ std::string run(JNIEnv* env, jobject surface, const std::string& pe, const std::
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_contatg_dfdrecomp_MainActivity_runPoC(JNIEnv* env, jclass, jobject surface,
                                             jstring pe, jstring library, jstring hooks,
-                                            jstring driver, jstring mode, jstring directory) {
+                                            jstring driver, jstring mode, jstring directory, jobject onFps) {
     try {
         const auto pe_path = utf8(env, pe);
         const auto lib_path = utf8(env, library);
@@ -151,7 +175,7 @@ Java_org_contatg_dfdrecomp_MainActivity_runPoC(JNIEnv* env, jclass, jobject surf
         const auto mode_name = utf8(env, mode);
         const auto diag_path = utf8(env, directory);
         if (env->ExceptionCheck()) return nullptr;
-        return env->NewStringUTF(run(env, surface, pe_path, lib_path, hooks_path,
+        return env->NewStringUTF(run(env, surface, onFps, pe_path, lib_path, hooks_path,
                                     driver_path, mode_name, diag_path).c_str());
     } catch (const std::exception& e) {
         return env->NewStringUTF(e.what());

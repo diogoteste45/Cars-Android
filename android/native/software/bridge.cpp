@@ -1,4 +1,5 @@
 #include "hle.hpp"
+#include "../fps_meter.hpp"
 #include "software_d3d9.hpp"
 
 #include <android/log.h>
@@ -14,10 +15,13 @@ std::mutex run_mutex;
 
 struct Window final : dfd::hle::WindowBackend {
     ANativeWindow* native;
-    explicit Window(ANativeWindow* value) : native(value) {}
+    dfd::android::FpsMeter& fps;
+    std::uint64_t frames = 0;
+    Window(ANativeWindow* value, dfd::android::FpsMeter& meter) : native(value), fps(meter) {}
     ~Window() override { ANativeWindow_release(native); }
     void* create(const char*, int, int, int, int) override { return native; }
     void pump() override {}
+    void presented() override { fps.sample(++frames); }
     void destroy(void*) override {}
 };
 
@@ -43,8 +47,8 @@ bool post(const std::uint32_t* src, unsigned width, unsigned height, void* conte
     return ANativeWindow_unlockAndPost(window) == 0;
 }
 
-std::string run(ANativeWindow* native, const std::string& path) {
-    Window window(native);
+std::string run(ANativeWindow* native, const std::string& path, dfd::android::FpsMeter& fps) {
+    Window window(native, fps);
     if (ANativeWindow_setBuffersGeometry(native, 640, 480, WINDOW_FORMAT_RGBA_8888) != 0)
         return "CPU: falha ao configurar o buffer da tela.";
     dfd::software::set_present(post, native);
@@ -71,7 +75,7 @@ std::string run(ANativeWindow* native, const std::string& path) {
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_contatg_dfdrecomp_MainActivity_runSoftware(JNIEnv* env, jclass, jobject surface, jstring pe) {
+Java_org_contatg_dfdrecomp_MainActivity_runSoftware(JNIEnv* env, jclass, jobject surface, jstring pe, jobject onFps) {
     try {
         std::lock_guard lock(run_mutex);
         const char* path = env->GetStringUTFChars(pe, nullptr);
@@ -80,7 +84,8 @@ Java_org_contatg_dfdrecomp_MainActivity_runSoftware(JNIEnv* env, jclass, jobject
         env->ReleaseStringUTFChars(pe, path);
         auto* window = ANativeWindow_fromSurface(env, surface);
         if (!window) return env->NewStringUTF("CPU: superfície indisponível.");
-        return env->NewStringUTF(run(window, filename).c_str());
+        dfd::android::FpsMeter fps(env, onFps);
+        return env->NewStringUTF(run(window, filename, fps).c_str());
     } catch (const std::exception& error) {
         return env->NewStringUTF(error.what());
     }

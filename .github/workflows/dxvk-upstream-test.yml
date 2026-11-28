@@ -1,0 +1,56 @@
+name: Inventário do teste D3D9 upstream
+on:
+  push:
+    paths:
+      - '.github/workflows/dxvk-upstream-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pe32:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk-tests
+          ref: 257d9e47c1e6092df1f5da4ab36367769cb13f35
+          path: dxvk-tests-upstream
+          persist-credentials: false
+      - name: Compilar o teste D3D9 público para PE32
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-i686-posix
+          mkdir -p upstream-result
+          i686-w64-mingw32-g++-posix -std=c++17 -Os -DNOMINMAX -D_WIN32_WINNT=0xa00 \
+            -msse3 -mfpmath=sse -static -mwindows \
+            dxvk-tests-upstream/d3d9/d3d9_triangle.cpp \
+            -ld3d9 -ld3dcompiler_47 -ldxguid -luuid \
+            -o upstream-result/d3d9-triangle.exe
+          objdump -f upstream-result/d3d9-triangle.exe | tee upstream-result/formato.txt
+          grep -F 'file format pei-i386' upstream-result/formato.txt
+          objdump -p upstream-result/d3d9-triangle.exe > upstream-result/importacoes.txt
+          grep -F 'Direct3DCreate9Ex' upstream-result/importacoes.txt
+          cp dxvk-tests-upstream/LICENSE upstream-result/LICENSE-dxvk-tests.txt
+      - name: Levantar requisitos de recompilação
+        shell: bash
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target dfdrecomp --parallel 2
+          ./build/dfdrecomp --emit upstream-result/d3d9-triangle.exe configs/example.toml \
+            upstream-result/relatorio.json upstream-gen
+          cp upstream-gen/instrucoes_nao_suportadas.txt upstream-result/
+          wc -l upstream-result/instrucoes_nao_suportadas.txt
+          grep 'DLL Name:' upstream-result/importacoes.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DFDRecomp-D3D9-Upstream-PE32
+          path: upstream-result/
+          if-no-files-found: error
