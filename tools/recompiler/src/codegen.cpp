@@ -34,7 +34,11 @@ const char* branch_condition(ZydisMnemonic m) {
  case ZYDIS_MNEMONIC_JO:return "ctx.of";case ZYDIS_MNEMONIC_JNO:return "!ctx.of";
  case ZYDIS_MNEMONIC_JS:return "ctx.sf";case ZYDIS_MNEMONIC_JNS:return "!ctx.sf";
  case ZYDIS_MNEMONIC_JP:return "ctx.pf";case ZYDIS_MNEMONIC_JNP:return "!ctx.pf";
- case ZYDIS_MNEMONIC_JECXZ:return "ctx.ecx == 0";default:return nullptr;
+ case ZYDIS_MNEMONIC_JECXZ:return "ctx.ecx == 0";
+ case ZYDIS_MNEMONIC_LOOP:return "ctx.ecx != 0";
+ case ZYDIS_MNEMONIC_LOOPE:return "(ctx.ecx != 0 && ctx.zf)";
+ case ZYDIS_MNEMONIC_LOOPNE:return "(ctx.ecx != 0 && !ctx.zf)";
+ default:return nullptr;
  }
 }
 const char* set_condition(ZydisMnemonic m) {
@@ -99,6 +103,7 @@ GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesyste
  h << R"DFD(#pragma once
 #include <cstdint>
 #include <atomic>
+#include <thread>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -191,6 +196,25 @@ inline std::uint32_t dfd_atomic_update(X86Context& c, std::uint8_t* base, std::u
  if(bytes==2) return dfd_atomic_update_t<std::uint16_t>(c,base,address,update);
  return dfd_atomic_update_t<std::uint32_t>(c,base,address,update);
 }
+inline std::uint32_t dfd_rotate(X86Context& c, std::uint32_t value, unsigned width,
+                                unsigned count, bool right, bool through_carry) {
+ const auto mask=std::uint32_t((std::uint64_t{1}<<width)-1);
+ const auto sign=std::uint32_t{1}<<(width-1);
+ value&=mask;
+ count&=31;
+ const auto steps=through_carry?count%(width+1):count;
+ if(!steps) return value;
+ bool carry=c.cf;
+ for(unsigned i=0;i<steps;++i) {
+  const bool next=right?(value&1u):(value&sign);
+  const auto bit=through_carry?carry:next;
+  value=right?((value>>1)|(bit?sign:0u)):(((value<<1)|unsigned(bit))&mask);
+  carry=next;
+ }
+ c.cf=carry;
+ if(count==1) c.of=right?((value ^ (value<<1)) & sign)!=0:((value&sign)!=0)!=carry;
+ return value;
+}
 inline std::uint32_t dfd_flags(const X86Context& c) {
  return c.eflags_extra | c.cf | (c.pf<<2) | (c.af<<4) | (c.zf<<6) |
         (c.sf<<7) | (c.df<<10) | (c.of<<11);
@@ -272,6 +296,7 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
    if(bytes.empty() || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&ins,ops)))throw std::runtime_error("Falha ao decodificar instrução durante geração");
    out<<"  ctx.eip_atual = "<<ip<<"u;\n";
    if(ins.mnemonic==ZYDIS_MNEMONIC_NOP) {out<<"  // nop\n";}
+   else if(ins.mnemonic==ZYDIS_MNEMONIC_PAUSE) out<<"  std::this_thread::yield();\n";
    else if((ins.mnemonic==ZYDIS_MNEMONIC_MOVZX || ins.mnemonic==ZYDIS_MNEMONIC_MOVSX) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && (ops[1].size==8 || ops[1].size==16) && ((ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && subreg(ops[1].reg.value)) || mem_address(ins,ops[1]))) {
     out<<"  { std::uint32_t v = ";
     if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<subread(*subreg(ops[1].reg.value));else out<<"dfd_load_n(base,"<<*mem_address(ins,ops[1])<<","<<(ops[1].size/8)<<"u)";
@@ -365,6 +390,49 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     const char* dst=reg(ops[0].reg.value);out<<"  ctx."<<dst<<" = dfd_imul(ctx,ctx."<<dst<<",";
     if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<"ctx."<<reg(ops[1].reg.value);else out<<"dfd_load32(base,"<<*mem_address(ins,ops[1])<<")";
     out<<");\n";
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_ROL || ins.mnemonic==ZYDIS_MNEMONIC_ROR ||
+              ins.mnemonic==ZYDIS_MNEMONIC_RCL || ins.mnemonic==ZYDIS_MNEMONIC_RCR) &&
+             ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER &&
+             (reg(ops[0].reg.value) || subreg(ops[0].reg.value)) &&
+             (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE ||
+              (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].reg.value==ZYDIS_REGISTER_CL))) {
+    const auto full=reg(ops[0].reg.value);
+    const auto part=subreg(ops[0].reg.value);
+    const auto value=full?"ctx."+std::string(full):subread(*part);
+    const auto count=ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE?
+       std::to_string(ops[1].imm.value.u)+"u":"(ctx.ecx & 255u)";
+    const bool right=ins.mnemonic==ZYDIS_MNEMONIC_ROR || ins.mnemonic==ZYDIS_MNEMONIC_RCR;
+    const bool carry=ins.mnemonic==ZYDIS_MNEMONIC_RCR || ins.mnemonic==ZYDIS_MNEMONIC_RCL;
+    out<<"  { const auto r = dfd_rotate(ctx,"<<value<<","<<ops[0].size<<"u,"<<count
+       <<","<<(right?"true":"false")<<","<<(carry?"true":"false")<<"); ";
+    if(full) out<<value<<" = r;";
+    else {
+     const u32 mask=((1u<<part->width)-1u)<<part->shift;
+     out<<"ctx."<<part->base<<" = (ctx."<<part->base<<" & "<<~mask<<"u) | ((r << "
+        <<part->shift<<"u) & "<<mask<<"u);";
+    }
+    out<<" }\n";
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_BT || ins.mnemonic==ZYDIS_MNEMONIC_BTS ||
+              ins.mnemonic==ZYDIS_MNEMONIC_BTR || ins.mnemonic==ZYDIS_MNEMONIC_BTC) &&
+             ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER &&
+             (ops[0].size==16 || ops[0].size==32) &&
+             (reg(ops[0].reg.value) || subreg(ops[0].reg.value)) &&
+             (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE ||
+              (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==ops[0].size &&
+               (reg(ops[1].reg.value) || subreg(ops[1].reg.value))))) {
+    const auto full=reg(ops[0].reg.value);
+    const auto part=subreg(ops[0].reg.value);
+    const char* dest=full?full:part->base;
+    std::string index;
+    if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE) index=std::to_string(ops[1].imm.value.u)+"u";
+    else if(const auto index_reg=reg(ops[1].reg.value)) index="ctx."+std::string(index_reg);
+    else index=subread(*subreg(ops[1].reg.value));
+    out<<"  { const auto bit = 1u << ("<<index<<" & "<<(ops[0].size-1)<<"u);"
+       <<" ctx.cf = (ctx."<<dest<<" & bit) != 0;";
+    if(ins.mnemonic==ZYDIS_MNEMONIC_BTS) out<<" ctx."<<dest<<" |= bit;";
+    if(ins.mnemonic==ZYDIS_MNEMONIC_BTR) out<<" ctx."<<dest<<" &= ~bit;";
+    if(ins.mnemonic==ZYDIS_MNEMONIC_BTC) out<<" ctx."<<dest<<" ^= bit;";
+    out<<" }\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_SHL || ins.mnemonic==ZYDIS_MNEMONIC_SHR || ins.mnemonic==ZYDIS_MNEMONIC_SAR) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].reg.value==ZYDIS_REGISTER_CL))) {
     const char* dst=reg(ops[0].reg.value);out<<"  ctx."<<dst<<" = dfd_shift(ctx,ctx."<<dst<<",";
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)out<<static_cast<u32>(ops[1].imm.value.u)<<"u";else out<<"(ctx.ecx & 255u)";
@@ -520,7 +588,15 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     done=true;
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_JMP || branch_condition(ins.mnemonic)) && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].imm.is_relative) {
     ZyanU64 target=0; const bool valid=ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],ip,&target)) && target<=0xffffffffu && fn.instructions.contains(static_cast<u32>(target));
+    const bool loop=ins.mnemonic==ZYDIS_MNEMONIC_LOOP || ins.mnemonic==ZYDIS_MNEMONIC_LOOPE ||
+                    ins.mnemonic==ZYDIS_MNEMONIC_LOOPNE;
     auto cond=branch_condition(ins.mnemonic);
+    if(loop && ins.address_width==16) {
+     out<<"  ctx.ecx = (ctx.ecx & 0xffff0000u) | ((ctx.ecx - 1u) & 0xffffu);\n";
+     cond=ins.mnemonic==ZYDIS_MNEMONIC_LOOPE?"((ctx.ecx & 0xffffu) && ctx.zf)":
+          ins.mnemonic==ZYDIS_MNEMONIC_LOOPNE?"((ctx.ecx & 0xffffu) && !ctx.zf)":
+                                             "(ctx.ecx & 0xffffu)";
+    } else if(loop) out<<"  --ctx.ecx;\n";
     if(cond) out<<"  if("<<cond<<") "; else out<<"  ";
     if(valid)out<<"goto L"<<symbol(static_cast<u32>(target))<<";\n";
     else {out<<"x86_trap(ctx,"<<ip<<"u,\"salto fora da função analisada\");\n";++result.unsupported;}
