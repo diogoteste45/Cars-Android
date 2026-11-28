@@ -14,6 +14,9 @@ static const DWORD vertices[] = {
 };
 #undef V
 
+/* O argumento float de Clear exige este símbolo no MSVC sem CRT. */
+int _fltused = 0x9875;
+
 static D3DPRESENT_PARAMETERS params;
 static IDirect3DDevice9* device;
 static IDirect3DVertexBuffer9* buffer;
