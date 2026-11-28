@@ -1,6 +1,7 @@
 #include "hle.hpp"
 #include <chrono>
 #include <cstring>
+#include <iostream>
 #include <stdexcept>
 #include <thread>
 
@@ -30,10 +31,44 @@ void Sleep(X86Context& c, std::uint8_t* b) {
     if (rt().window) rt().window->pump();
     ret(c, b, 0, 1);
 }
+// Perfil de compatibilidade Win32 para jogos da época do Windows XP.
+void GetVersionExA(X86Context& c, std::uint8_t* b) {
+    const u32 buffer = arg(c, b, 0);
+    const u32 size = buffer ? dfd_load32(b, buffer) : 0;
+    if (size != 148 && size != 156) {
+        dfd_store32(b, dfd_fs_base(c) + 0x34, 87); // ERROR_INVALID_PARAMETER
+        ret(c, b, 0, 1);
+        return;
+    }
+    std::memset(b + buffer + 4, 0, size - 4);
+    dfd_store32(b, buffer + 4, 5);
+    dfd_store32(b, buffer + 8, 1);
+    dfd_store32(b, buffer + 12, 2600);
+    dfd_store32(b, buffer + 16, 2); // VER_PLATFORM_WIN32_NT
+    constexpr char service_pack[] = "Service Pack 3";
+    std::memcpy(b + buffer + 20, service_pack, sizeof(service_pack));
+    if (size == 156) {
+        dfd_store_n(b, buffer + 148, 3, 2);
+        dfd_store_n(b, buffer + 152, 0x0100, 2); // VER_SUITE_SINGLEUSERTS
+        b[buffer + 154] = 1; // VER_NT_WORKSTATION
+    }
+    if (rt().trace) std::cerr << "[DFD] GetVersionExA: Windows XP SP3, estrutura=" << size << '\n';
+    ret(c, b, 1, 1);
+}
+void GetLastError(X86Context& c, std::uint8_t* b) {
+    ret(c, b, dfd_load32(b, dfd_fs_base(c) + 0x34), 0);
+}
+void SetLastError(X86Context& c, std::uint8_t* b) {
+    dfd_store32(b, dfd_fs_base(c) + 0x34, arg(c, b, 0));
+    ret(c, b, 0, 1);
+}
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {
     t["user32.dll!createwindowexa"] = &CreateWindowExA;
+    t["kernel32.dll!getversionexa"] = &GetVersionExA;
+    t["kernel32.dll!getlasterror"] = &GetLastError;
+    t["kernel32.dll!setlasterror"] = &SetLastError;
     t["kernel32.dll!sleep"] = &Sleep;
     t["kernel32.dll!exitprocess"] = &ExitProcess;
 }
