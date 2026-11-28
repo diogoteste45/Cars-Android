@@ -7,6 +7,16 @@
 #include <cstring>
 #include <iostream>
 
+namespace {
+void missing_import(X86Context& ctx, std::uint8_t*) {
+    const auto& pending = dfd::hle::g_rt->unresolved_imports;
+    const auto it = pending.find(ctx.indirect_target);
+    if (it == pending.end()) throw std::runtime_error("Thunk de importação sem identificação");
+    throw std::runtime_error("Import sem HLE chamado: " + it->second +
+                             " (EIP convidado " + std::to_string(ctx.eip_atual) + ")");
+}
+}
+
 int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBackend& window) {
     using namespace dfd;
     try {
@@ -64,8 +74,13 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         hle::ImportTable imports; hle::init_win32(imports); hle::init_d3d9(rt, imports);
         for (const auto& imp : pe.imports) {                   // preenche a IAT com endereços de thunk registrados no dispatch
             auto it = imports.find(hle::lower(imp.dll) + "!" + hle::lower(imp.name));
-            if (it == imports.end()) throw std::runtime_error("import sem HLE: " + imp.dll + "!" + imp.name);
-            dfd_store32(rt.base, imp.iat_va, hle::alloc_thunk(rt, it->second));
+            if (it != imports.end()) {
+                dfd_store32(rt.base, imp.iat_va, hle::alloc_thunk(rt, it->second));
+                continue;
+            }
+            const auto thunk = hle::alloc_thunk(rt, &missing_import);
+            rt.unresolved_imports.emplace(thunk, imp.dll + "!" + imp.name);
+            dfd_store32(rt.base, imp.iat_va, thunk);
         }
 
         X86Context ctx; ctx.dispatch = table.get(); ctx.fs_base = teb;
@@ -75,6 +90,8 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         if (!entry) throw std::runtime_error("entry sem função gerada");
         int code = 0;
         try {
+            if (rt.trace) std::cerr << "[DFD] Entrada PE 0x" << std::hex << pe.image_base + pe.entry_rva
+                                    << std::dec << ", imports sem HLE=" << rt.unresolved_imports.size() << '\n';
             entry(ctx, rt.base);
             if (ctx.eip_atual != sentinel) throw std::runtime_error("retorno do entry divergente");
             code = static_cast<int>(ctx.eax);

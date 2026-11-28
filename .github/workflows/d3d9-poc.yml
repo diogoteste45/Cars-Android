@@ -94,6 +94,24 @@ jobs:
             exit 1
           fi
           grep -F 'pixel/cor divergem do esperado no frame 1' build-poc/controle.log
+      - name: Adiar falha de import até a chamada
+        run: |
+          lib=$(find "$PWD/dxvk-poc/usr/lib" -name 'libdxvk_d3d9.so*' -print -quit)
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          python3 - <<'PY'
+          from pathlib import Path
+          original = Path("build-poc/dfd_d3d9_poc.exe").read_bytes()
+          assert original.count(b"Direct3DCreate9\0") == 1
+          Path("build-poc/import-ausente.exe").write_bytes(
+              original.replace(b"Direct3DCreate9\0", b"AusenteD3DTeste\0"))
+          PY
+          rc=0
+          xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_TRACE=1 \
+            ./build-rt/dfd_poc_run build-poc/import-ausente.exe "$lib" > build-poc/import-ausente.log 2>&1 || rc=$?
+          cat build-poc/import-ausente.log
+          test "$rc" -eq 2
+          grep -F '[DFD] Entrada PE 0x401000, imports sem HLE=1' build-poc/import-ausente.log
+          grep -F 'Import sem HLE chamado: d3d9.dll!AusenteD3DTeste' build-poc/import-ausente.log
       - name: Recompilar e validar triângulo
         shell: bash
         run: |

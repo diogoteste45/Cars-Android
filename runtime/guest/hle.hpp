@@ -55,6 +55,7 @@ struct Runtime {
     WindowBackend* window = nullptr;
     std::function<void*(unsigned)> create_d3d9;       // devolve IDirect3D9* nativo (uma referência nova)
     u32 heap = 0x10000000, heap_end = 0x10100000;     // objetos e vtables do convidado
+    std::unordered_map<u32, std::string> unresolved_imports;
     u32 thunk = 0x7F000000;                           // endereços sem memória: só chaves do dispatch
     std::unordered_map<u32, void*> hwnds; u32 next_hwnd = 0x00010000;
     std::unordered_map<u32, ComObject> com;
