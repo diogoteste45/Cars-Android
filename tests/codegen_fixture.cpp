@@ -122,7 +122,11 @@ int main(int argc,char** argv){try {
  a.functions[0x4010b0].instructions={0x4010b0,0x4010b2};
  a.functions[0x4010b3].instructions={0x4010b3,0x4010b6};
  a.functions[0x4010b7].instructions={0x4010b7,0x4010b9};
- auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=45 || s.unsupported!=2)return 3;
+ auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=45 || s.unsupported!=2) {
+  std::cerr<<"Funções: "<<s.functions<<"; traps: "<<s.unsupported<<'\n';
+  std::cerr<<std::ifstream(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt").rdbuf();
+  return 3;
+ }
  std::ifstream log(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt");std::string text((std::istreambuf_iterator<char>(log)),{});if(text.find("0x00401020")==std::string::npos || text.find("ud2")==std::string::npos || text.find("0x004010C0")==std::string::npos) return 4;
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
