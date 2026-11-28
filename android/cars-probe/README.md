@@ -1,0 +1,36 @@
+# Cars: sonda Android ARM64
+
+APK de diagnóstico, ainda **não jogável**. Executa os fontes recompilados da
+versão medida do Cars e mostra o trap real. Não inclui o executável, assets ou
+um teste do triângulo. A seleção do PE usa o seletor de documentos do Android,
+com verificação de tamanho e SHA-256 antes da execução. O processo `:cars`
+separa a execução nativa da Activity que seleciona o arquivo.
+
+O backend desta sonda não desenha o jogo: alcançar uma janela interrompe a
+execução com uma mensagem explícita. O x87 atual exige host Linux x86-64 com
+`long double` de 80 bits; no Android ARM64 sua primeira operação produz um
+trap explícito. Não há substituição por resultados simulados.
+
+## Compilação privada no Linux
+
+Requer CMake, NDK r28c, Android SDK 35, Build Tools 35 e JDK. Compile primeiro
+o recompilador de PC com o CMake da raiz. Mantenha `--out` fora do repositório.
+
+```bash
+python3 android/cars-probe/build.py \
+  --exe /caminho/privado/Cars.exe \
+  --recompiler /caminho/DFDRecomp/build/dfdrecomp \
+  --ndk /caminho/android-ndk-r28c \
+  --build-tools /caminho/sdk/build-tools/35.0.0 \
+  --android-jar /caminho/sdk/platforms/android-35/android.jar \
+  --out /caminho/privado/cars-apk
+```
+
+Pode-se fornecer `--ecj /caminho/ecj.jar` como alternativa ao `javac`.
+O script mantém uma chave de desenvolvimento em `--out/debug.jks`; preserve-a
+para instalar novas builds sobre a anterior. Não publique essa chave nem os
+arquivos gerados pelo script.
+
+Validação efetuada: compilação NDK ARM64, manifesto/API/ABI, integridade ZIP,
+assinatura APK e alinhamento de 16 KiB. Instalação e execução em aparelho ainda
+dependem de validação no dispositivo.

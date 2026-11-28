@@ -30,3 +30,16 @@
 | Retorno com endereço trocado | Dispatcher retoma no EIP efetivo e preserva ESP | `280ae571c3d7` | Passou por `0x51AEB7`, `0x69758F` e `0x69757F`; `0x6975A1` confirmado na quarta rodada. [Log](https://github.com/diogoteste45/DFDRecomp/actions/runs/46183139139/artifacts/15278239416) |
 | `std::atomic_ref` ausente no NDK r28 | Intrínsecos com ordem sequencial em 8, 16 e 32 bits | `5b55e3d75260` | APK do PoC CPU ARM64 compila. [CI](https://github.com/diogoteste45/DFDRecomp/actions/runs/46183617047) |
 | Retornos intermediários no CRT | Novas seeds e teste de queda entre blocos | `cac0d83b3e3d` | Passou por 0x69B21D, 0x691008 e 0x68C3B8. Parou em FLD no EIP `0x6914D5`. [Log](https://github.com/diogoteste45/DFDRecomp/actions/runs/46183898336/artifacts/15279336113) |
+
+| x87 após FLD no CRT | Stores preservam C1 e 16 casos de arredondamento conferidos contra CPU nativa | `87e5c66` | Sondagem local Linux x64 passou do FLD e parou no alvo estático 0x68CCBA; bytes 0/16 divergentes do PE. |
+| Alvo 0x68CCBA | Seed confirmada adicionada ao TOML | — | Sondagem local executou esse destino e parou no alvo 0x693287, também com 0/16 bytes divergentes. WinMain ainda não atingido. |
+
+## Sonda Android de inicialização
+
+`android/cars-probe` compila o código gerado do Cars para ARM64 e empacota um
+APK privado de diagnóstico. Não inclui o PE e exige selecionar o mesmo
+executável, validado por SHA-256. A compilação NDK r28c, a assinatura, o manifesto,
+a ABI e o alinhamento foram conferidos localmente. Não foi testado em aparelho.
+O x87 continua indisponível no ARM64 e a sonda não renderiza o jogo; não representa
+um marco de jogabilidade. Os testes locais do recompilador passaram (4/4 CTest,
+24.816 estados Unicorn e 16 stores x87 contra CPU nativa).
