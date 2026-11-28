@@ -133,7 +133,7 @@ inline std::uint32_t dfd_arit(X86Context& c, std::uint32_t a, std::uint32_t b, b
  return dfd_arit_n(c, a, b, 32, sub, use_carry);
 }
 inline std::uint32_t dfd_logic_n(X86Context& c,std::uint32_t r,unsigned width) {
- r&=(1u<<width)-1u;c.cf=0;c.of=0;c.zf=(r==0);c.sf=(r>>(width-1u))&1u;
+ r&=std::uint32_t((std::uint64_t{1}<<width)-1u);c.cf=0;c.of=0;c.zf=(r==0);c.sf=(r>>(width-1u))&1u;
  auto v=std::uint8_t(r);v^=v>>4;v^=v>>2;v^=v>>1;c.pf=(~v)&1u;return r;
 }
 inline std::uint32_t dfd_logic(X86Context& c,std::uint32_t r) {
