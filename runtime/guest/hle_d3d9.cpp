@@ -3,6 +3,7 @@
 #include <array>
 #include <cctype>
 #include <cstring>
+#include <iostream>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -49,7 +50,8 @@ u32 make_object(ComObject::Kind kind, void* real) {   // 8 bytes no convidado: [
     if (r.heap + 8 > r.heap_end) throw std::runtime_error("heap do convidado esgotado");
     const u32 g = r.heap; r.heap += 8;
     dfd_store32(r.base, g, kind == ComObject::D3D9 ? r.vtbl_d3d9 :
-                      kind == ComObject::Device ? r.vtbl_dev : r.vtbl_vb);
+                      kind == ComObject::Device ? r.vtbl_dev :
+                      kind == ComObject::VertexBuffer ? r.vtbl_vb : r.vtbl_ib);
     dfd_store32(r.base, g + 4, 0);
     r.com[g] = {kind, real};
     return g;
@@ -120,7 +122,7 @@ void d3d9_create_device(X86Context& c, std::uint8_t* b) {
 }
 
 // ---- leitura do pixel (0,0) do back buffer antes do Present: confere o que o DXVK realmente desenhou
-bool read_pixels(IDirect3DDevice9* dev, u32& background, u32* triangle) {
+bool read_pixels(IDirect3DDevice9* dev, u32& background, u32* triangle, bool indexed_quad) {
     IDirect3DSurface9 *bb = nullptr, *sys = nullptr; bool ok = false;
     if (FAILED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)) || !bb) return false;
     D3DSURFACE_DESC d{};
@@ -133,6 +135,31 @@ bool read_pixels(IDirect3DDevice9* dev, u32& background, u32* triangle) {
             ok = !triangle || (d.Width > 100 && d.Height > 100 && lr.Pitch >= 404);
             if (triangle && ok)
                 std::memcpy(triangle, bits + 100 * lr.Pitch + 100 * sizeof(u32), sizeof(u32));
+            if (ok && indexed_quad) {
+                struct Pixel { unsigned x, y; u32 expected; };
+                const Pixel points[] = {
+                    {96, 96, 0x00FF00}, {256, 96, 0x00FFFF},
+                    {60, 96, background}, {132, 96, background}, {96, 60, background}, {96, 132, background},
+                    {220, 96, background}, {292, 96, background}, {256, 60, background}, {256, 132, background},
+                    {400, 200, background}
+                };
+                for (const auto& point : points) {
+                    u32 pixel = 0;
+                    if (point.x >= d.Width || point.y >= d.Height || lr.Pitch < 0 ||
+                        static_cast<unsigned>(lr.Pitch) < (point.x + 1u) * sizeof(u32)) {
+                        ok = false;
+                        break;
+                    }
+                    std::memcpy(&pixel, bits + point.y * static_cast<unsigned>(lr.Pitch) +
+                        point.x * sizeof(u32), sizeof(pixel));
+                    if ((pixel & 0x00FFFFFF) != (point.expected & 0x00FFFFFF)) {
+                        std::fprintf(stderr, "[ERRO] Quad indexado: pixel(%u,%u)=0x%06X esperado=0x%06X\n",
+                            point.x, point.y, pixel & 0x00FFFFFF, point.expected & 0x00FFFFFF);
+                        ok = false;
+                        break;
+                    }
+                }
+            }
             sys->UnlockRect();
         }
         sys->Release();
@@ -176,7 +203,7 @@ void dev_present(X86Context& c, std::uint8_t* b) {
     if (r.verify) {                                   // antes do Present: com SwapEffect DISCARD o conteúdo pós-Present é indefinido
         u32 px = 0;
         u32 triangle = 0;
-        if (!read_pixels(dev, px, r.verify_triangle ? &triangle : nullptr)) throw std::runtime_error("verificação: leitura do back buffer falhou");
+        if (!read_pixels(dev, px, r.verify_triangle ? &triangle : nullptr, r.verify_indexed_quad)) throw std::runtime_error("verificação: leitura do back buffer falhou");
         const u32 want = r.expect_mul ? (0xFF000000u | ((r.presents * r.expect_mul) << 16) | (255u - r.presents * r.expect_mul)) : r.last_color;
         if (r.trace || r.presents % 30 == 0) std::fprintf(stderr, "[DFD] frame %u: pixel(0,0)=0x%06X esperado=0x%06X cor-do-Clear=0x%06X\n", r.presents, px & 0xFFFFFF, want & 0xFFFFFF, r.last_color & 0xFFFFFF);
         if ((px & 0xFFFFFF) != (want & 0xFFFFFF) || (r.last_color & 0xFFFFFF) != (want & 0xFFFFFF))
@@ -229,13 +256,34 @@ void dev_draw_primitive_up(X86Context& c, std::uint8_t* b) {
 
 constexpr u32 invalid_call = static_cast<u32>(D3DERR_INVALIDCALL);
 
+bool can_allocate_buffer(Runtime& r, u32 length) {
+    return length && r.heap_end - r.heap >= 8 &&
+        ((std::uint64_t{length} + 3u) & ~std::uint64_t{3}) <= r.heap_end - r.heap - 8;
+}
+
+void register_buffer(ComObject::Kind kind, IUnknown* native, u32 length, u32 usage, u32 out) {
+    auto& r = rt();
+    u32 guest;
+    try {
+        guest = make_object(kind, native);
+    } catch (...) {
+        native->Release();
+        throw;
+    }
+    auto& obj = object(guest, kind);
+    obj.size = length;
+    obj.usage = usage;
+    obj.shadow = r.heap;
+    r.heap += (length + 3u) & ~3u;
+    dfd_store32(r.base, out, guest);
+}
+
 void dev_create_vertex_buffer(X86Context& c, std::uint8_t* b) {
     enter(c, "IDirect3DDevice9::CreateVertexBuffer");
     auto* dev = static_cast<IDirect3DDevice9*>(object(arg(c, b, 0), ComObject::Device).real);
     const u32 length = arg(c, b, 1), usage = arg(c, b, 2), out = arg(c, b, 5);
     auto& r = rt();
-    if (!out || !length || arg(c, b, 6) || r.heap_end - r.heap < 8 ||
-        ((std::uint64_t{length} + 3u) & ~std::uint64_t{3}) > r.heap_end - r.heap - 8) {
+    if (!out || arg(c, b, 6) || !can_allocate_buffer(r, length)) {
         ret(c, b, invalid_call, 7);
         return;
     }
@@ -243,28 +291,15 @@ void dev_create_vertex_buffer(X86Context& c, std::uint8_t* b) {
     IDirect3DVertexBuffer9* vb = nullptr;
     const HRESULT hr = dev->CreateVertexBuffer(length, usage, arg(c, b, 3),
         static_cast<D3DPOOL>(arg(c, b, 4)), &vb, nullptr);
-    if (SUCCEEDED(hr) && vb) {
-        u32 guest;
-        try {
-            guest = make_object(ComObject::VertexBuffer, vb);
-        } catch (...) {
-            vb->Release();
-            throw;
-        }
-        auto& obj = object(guest, ComObject::VertexBuffer);
-        obj.size = length;
-        obj.usage = usage;
-        obj.shadow = r.heap;
-        // Preserva o alinhamento das vtables e dos objetos COM seguintes.
-        r.heap += (length + 3u) & ~3u;
-        dfd_store32(b, out, guest);
-    }
+    if (SUCCEEDED(hr) && vb)
+        register_buffer(ComObject::VertexBuffer, vb, length, usage, out);
     ret(c, b, static_cast<u32>(hr), 7);
 }
 
-void vb_lock(X86Context& c, std::uint8_t* b) {
-    enter(c, "IDirect3DVertexBuffer9::Lock");
-    auto& vb = object(arg(c, b, 0), ComObject::VertexBuffer);
+template<ComObject::Kind Kind>
+void buffer_lock(X86Context& c, std::uint8_t* b) {
+    enter(c, Kind == ComObject::IndexBuffer ? "IDirect3DIndexBuffer9::Lock" : "IDirect3DVertexBuffer9::Lock");
+    auto& vb = object(arg(c, b, 0), Kind);
     const u32 offset = arg(c, b, 1), requested = arg(c, b, 2);
     const u32 out = arg(c, b, 3), flags = arg(c, b, 4);
     constexpr u32 modes = D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE;
@@ -282,11 +317,12 @@ void vb_lock(X86Context& c, std::uint8_t* b) {
     ret(c, b, D3D_OK, 5);
 }
 
-void vb_unlock(X86Context& c, std::uint8_t* b) {
-    enter(c, "IDirect3DVertexBuffer9::Unlock");
-    auto& vb = object(arg(c, b, 0), ComObject::VertexBuffer);
+template<ComObject::Kind Kind, class Native>
+void buffer_unlock(X86Context& c, std::uint8_t* b) {
+    enter(c, Kind == ComObject::IndexBuffer ? "IDirect3DIndexBuffer9::Unlock" : "IDirect3DVertexBuffer9::Unlock");
+    auto& vb = object(arg(c, b, 0), Kind);
     if (!vb.lock_size) { ret(c, b, invalid_call, 1); return; }
-    auto* real = static_cast<IDirect3DVertexBuffer9*>(vb.real);
+    auto* real = static_cast<Native*>(vb.real);
     void* destination = nullptr;
     HRESULT hr = real->Lock(vb.lock_offset, vb.lock_size, &destination, vb.lock_flags);
     if (SUCCEEDED(hr)) {
@@ -297,6 +333,59 @@ void vb_unlock(X86Context& c, std::uint8_t* b) {
     }
     vb.lock_size = 0;
     ret(c, b, static_cast<u32>(hr), 1);
+}
+
+void dev_create_index_buffer(X86Context& c, std::uint8_t* b) {
+    enter(c, "IDirect3DDevice9::CreateIndexBuffer");
+    auto* dev = static_cast<IDirect3DDevice9*>(object(arg(c, b, 0), ComObject::Device).real);
+    const u32 length = arg(c, b, 1), usage = arg(c, b, 2), out = arg(c, b, 5);
+    if (!out || arg(c, b, 6) || arg(c, b, 3) != D3DFMT_INDEX16 ||
+        (length & 1u) || !can_allocate_buffer(rt(), length)) {
+        ret(c, b, invalid_call, 7);
+        return;
+    }
+    dfd_store32(b, out, 0);
+    IDirect3DIndexBuffer9* buffer = nullptr;
+    const HRESULT hr = dev->CreateIndexBuffer(length, usage, D3DFMT_INDEX16,
+        static_cast<D3DPOOL>(arg(c, b, 4)), &buffer, nullptr);
+    if (SUCCEEDED(hr) && buffer)
+        register_buffer(ComObject::IndexBuffer, buffer, length, usage, out);
+    ret(c, b, static_cast<u32>(hr), 7);
+}
+
+void dev_set_indices(X86Context& c, std::uint8_t* b) {
+    enter(c, "IDirect3DDevice9::SetIndices");
+    auto& device = object(arg(c, b, 0), ComObject::Device);
+    auto* dev = static_cast<IDirect3DDevice9*>(device.real);
+    const u32 handle = arg(c, b, 1);
+    auto* buffer = handle ? static_cast<IDirect3DIndexBuffer9*>(object(handle, ComObject::IndexBuffer).real) : nullptr;
+    const HRESULT hr = dev->SetIndices(buffer);
+    if (SUCCEEDED(hr)) device.index_buffer = handle;
+    ret(c, b, static_cast<u32>(hr), 2);
+}
+
+void dev_draw_indexed(X86Context& c, std::uint8_t* b) {
+    enter(c, "IDirect3DDevice9::DrawIndexedPrimitive");
+    auto& device = object(arg(c, b, 0), ComObject::Device);
+    auto* dev = static_cast<IDirect3DDevice9*>(device.real);
+    const auto type = static_cast<D3DPRIMITIVETYPE>(arg(c, b, 1));
+    const u32 start = arg(c, b, 5), primitives = arg(c, b, 6);
+    const auto it = rt().com.find(device.index_buffer);
+    if (type != D3DPT_TRIANGLELIST || it == rt().com.end() || it->second.lock_size) {
+        ret(c, b, invalid_call, 7);
+        return;
+    }
+    const auto offset = std::uint64_t{start} * 2;
+    const auto count = std::uint64_t{primitives} * 3;
+    if (offset + count * 2 > it->second.size) {
+        ret(c, b, invalid_call, 7);
+        return;
+    }
+    if (rt().trace || (rt().verify_indexed_quad && rt().presents == 0))
+        std::cerr << "[DFD] Índices: buffer=0x" << hx(device.index_buffer) << " offset=" << offset
+                  << " tipo=UINT16 count=" << count << " tamanho=" << it->second.size << '\n';
+    ret(c, b, static_cast<u32>(dev->DrawIndexedPrimitive(type,
+        static_cast<std::int32_t>(arg(c, b, 2)), arg(c, b, 3), arg(c, b, 4), start, primitives)), 7);
 }
 
 void dev_set_stream_source(X86Context& c, std::uint8_t* b) {
@@ -323,7 +412,7 @@ void dev_set_render_state(X86Context& c, std::uint8_t* b) {
 
 // ---- slots sem implementação: trap explícito, nunca sucesso silencioso
 template <unsigned Iface, unsigned Slot> void unimplemented(X86Context& c, std::uint8_t*) {
-    throw std::runtime_error(std::string(Iface == 2 ? "IDirect3DVertexBuffer9" : Iface == 1 ? "IDirect3DDevice9" : "IDirect3D9") + " slot " + std::to_string(Slot) + " não implementado (eip=0x" + hx(c.eip_atual) + ")");
+    throw std::runtime_error(std::string(Iface == 3 ? "IDirect3DIndexBuffer9" : Iface == 2 ? "IDirect3DVertexBuffer9" : Iface == 1 ? "IDirect3DDevice9" : "IDirect3D9") + " slot " + std::to_string(Slot) + " não implementado (eip=0x" + hx(c.eip_atual) + ")");
 }
 template <unsigned Iface, unsigned... I> std::array<X86Handler, sizeof...(I)> traps(std::integer_sequence<unsigned, I...>) {
     return {&unimplemented<Iface, I>...};
@@ -354,7 +443,12 @@ void check_layout() {
         {vslot(&IDirect3DDevice9::DrawPrimitive), 81, "DrawPrimitive"},
         {vslot(&IDirect3DDevice9::SetStreamSource), 100, "SetStreamSource"},
         {vslot(&IDirect3DVertexBuffer9::Lock), 11, "VertexBuffer::Lock"},
-        {vslot(&IDirect3DVertexBuffer9::Unlock), 12, "VertexBuffer::Unlock"}};
+        {vslot(&IDirect3DVertexBuffer9::Unlock), 12, "VertexBuffer::Unlock"},
+        {vslot(&IDirect3DDevice9::CreateIndexBuffer), 27, "CreateIndexBuffer"},
+        {vslot(&IDirect3DDevice9::DrawIndexedPrimitive), 82, "DrawIndexedPrimitive"},
+        {vslot(&IDirect3DDevice9::SetIndices), 104, "SetIndices"},
+        {vslot(&IDirect3DIndexBuffer9::Lock), 11, "IndexBuffer::Lock"},
+        {vslot(&IDirect3DIndexBuffer9::Unlock), 12, "IndexBuffer::Unlock"}};
     for (const auto& e : k)
         if (e.got != e.want) throw std::runtime_error(std::string("índice de vtable diverge dos headers: ") + e.name + " = " + std::to_string(e.got));
 }
@@ -380,12 +474,19 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     dev[26] = &dev_create_vertex_buffer; dev[57] = &dev_set_render_state;
     dev[81] = &dev_draw_primitive; dev[100] = &dev_set_stream_source;
     auto vb = traps<2>(std::make_integer_sequence<unsigned, 14>{});
-    vb[1] = &com_addref; vb[2] = &com_release; vb[11] = &vb_lock; vb[12] = &vb_unlock;
+    vb[1] = &com_addref; vb[2] = &com_release; vb[11] = &buffer_lock<ComObject::VertexBuffer>;
+    vb[12] = &buffer_unlock<ComObject::VertexBuffer, IDirect3DVertexBuffer9>;
+    auto ib = traps<3>(std::make_integer_sequence<unsigned, 14>{});
+    ib[1] = &com_addref; ib[2] = &com_release;
+    ib[11] = &buffer_lock<ComObject::IndexBuffer>;
+    ib[12] = &buffer_unlock<ComObject::IndexBuffer, IDirect3DIndexBuffer9>;
+    dev[27] = &dev_create_index_buffer; dev[82] = &dev_draw_indexed; dev[104] = &dev_set_indices;
+    r.vtbl_ib = alloc_vtable(r, ib);
     r.vtbl_d3d9 = alloc_vtable(r, d3d); r.vtbl_dev = alloc_vtable(r, dev); r.vtbl_vb = alloc_vtable(r, vb);
     imports["d3d9.dll!direct3dcreate9"] = &hle_Direct3DCreate9;
 }
 void release_all(Runtime& r) {
-    for (auto kind : {ComObject::VertexBuffer, ComObject::Device, ComObject::D3D9})
+    for (auto kind : {ComObject::IndexBuffer, ComObject::VertexBuffer, ComObject::Device, ComObject::D3D9})
         for (auto it = r.com.begin(); it != r.com.end();) {
             if (it->second.kind != kind) { ++it; continue; }
             for (unsigned ref = 0; ref < it->second.guest_refs; ++ref)
