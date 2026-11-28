@@ -51,21 +51,26 @@ extern "C" void __imp__sub_004010CA(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_004010D5(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_004010D9(X86Context&, std::uint8_t*);
 
+extern "C" void __imp__sub_0040104A(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401052(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_0040105A(X86Context&, std::uint8_t*);
+
 static int testar_flags_memoria() {
- const auto funcoes=std::array{__imp__sub_00401060,__imp__sub_00401065,__imp__sub_0040106A,__imp__sub_0040106E,__imp__sub_00401071,__imp__sub_00401075,__imp__sub_00401078,__imp__sub_00401090,__imp__sub_004010A8,__imp__sub_004010B0,__imp__sub_004010B3,__imp__sub_004010B7,__imp__sub_0040107C,__imp__sub_00401096,__imp__sub_004010C5,__imp__sub_004010CA,__imp__sub_004010D5,__imp__sub_004010D9};
+ const auto funcoes=std::array{__imp__sub_00401060,__imp__sub_00401065,__imp__sub_0040106A,__imp__sub_0040106E,__imp__sub_00401071,__imp__sub_00401075,__imp__sub_00401078,__imp__sub_00401090,__imp__sub_004010A8,__imp__sub_004010B0,__imp__sub_004010B3,__imp__sub_004010B7,__imp__sub_0040107C,__imp__sub_00401096,__imp__sub_004010C5,__imp__sub_004010CA,__imp__sub_004010D5,__imp__sub_004010D9,__imp__sub_0040104A,__imp__sub_00401052,__imp__sub_0040105A};
  unsigned forma, flags;
  std::uint32_t eax, dado;
  while(std::cin>>forma>>eax>>dado>>flags) {
   if(forma>=funcoes.size()) return 1;
   X86Context ctx{};
   std::array<std::uint8_t,256> mem{};
-  ctx.eax=eax; ctx.ebx=101; ctx.esp=32;
+  ctx.eax=eax; ctx.ebx=101; ctx.esp=32; ctx.fs_base=64;
+  const unsigned endereco=forma>=18 ? ctx.fs_base : ctx.ebx;
   ctx.cf=flags&1; ctx.pf=(flags>>2)&1; ctx.af=(flags>>4)&1;
   ctx.zf=(flags>>6)&1; ctx.sf=(flags>>7)&1; ctx.of=(flags>>11)&1;
-  for(unsigned i=0;i<4;++i) mem[101+i]=static_cast<std::uint8_t>(dado>>(8*i));
+  for(unsigned i=0;i<4;++i) mem[endereco+i]=static_cast<std::uint8_t>(dado>>(8*i));
   funcoes[forma](ctx,mem.data());
   const unsigned resultado=ctx.cf|(ctx.pf<<2)|(ctx.af<<4)|(ctx.zf<<6)|(ctx.sf<<7)|(ctx.of<<11);
-  std::cout<<ctx.eax<<' '<<dfd_load_n(mem.data(),101,4)<<' '<<resultado<<' '<<ctx.ebx<<' '<<ctx.esp<<'\n';
+  std::cout<<ctx.eax<<' '<<dfd_load_n(mem.data(),endereco,4)<<' '<<resultado<<' '<<ctx.ebx<<' '<<ctx.esp<<'\n';
  }
  return 0;
 }

@@ -82,10 +82,13 @@ const char* cmov_condition(ZydisMnemonic m) {
 std::optional<std::string> mem_address(const ZydisDecodedInstruction& ins,const ZydisDecodedOperand& op) {
  if(ins.address_width!=32 || op.type!=ZYDIS_OPERAND_TYPE_MEMORY || (op.size!=8 && op.size!=16 && op.size!=32)) return {};
  const auto& m=op.mem;
- if(m.segment!=ZYDIS_REGISTER_DS && m.segment!=ZYDIS_REGISTER_SS && m.segment!=ZYDIS_REGISTER_NONE) return {};
+ const bool access=ins.mnemonic!=ZYDIS_MNEMONIC_LEA;
+ if(access && m.segment!=ZYDIS_REGISTER_DS && m.segment!=ZYDIS_REGISTER_SS &&
+    m.segment!=ZYDIS_REGISTER_NONE && m.segment!=ZYDIS_REGISTER_FS) return {};
  std::string result="std::uint32_t("+std::to_string(static_cast<u32>(m.disp.value))+"u";
  if(m.base!=ZYDIS_REGISTER_NONE){auto r=reg(m.base);if(!r)return {};result+=" + ctx."+std::string(r);}
  if(m.index!=ZYDIS_REGISTER_NONE){auto r=reg(m.index);if(!r)return {};result+=" + ctx."+std::string(r)+" * "+std::to_string(m.scale)+"u";}
+ if(access && m.segment==ZYDIS_REGISTER_FS) result+=" + dfd_fs_base(ctx)";
  return result+")";
 }
 }
@@ -102,10 +105,14 @@ GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesyste
 struct X86Context;
 using X86Handler = void (*)(X86Context&, std::uint8_t*);
 struct X86Dispatch { std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
-struct X86Context { X86Dispatch* dispatch{}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
+struct X86Context { X86Dispatch* dispatch{}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
 [[noreturn]] inline void x86_trap(X86Context& ctx,std::uint32_t eip,const char* text) {ctx.eip_atual=eip;throw std::runtime_error(std::string("Instrução x86 não implementada: ")+text+" em "+std::to_string(eip));}
 inline void dfd_register(X86Dispatch& d,std::uint32_t address,X86Handler handler) {auto& p=d.pages[address>>12];if(!p)p=std::make_unique<X86Handler[]>(4096);p[address&4095]=handler;}
 inline X86Handler dfd_lookup(X86Context& c,std::uint32_t address) {if(!c.dispatch)return nullptr;auto& p=c.dispatch->pages[address>>12];return p?p[address&4095]:nullptr;}
+inline std::uint32_t dfd_fs_base(X86Context& ctx) {
+ if(!ctx.fs_base) x86_trap(ctx,ctx.eip_atual,"TEB da thread convidada sem inicialização");
+ return ctx.fs_base;
+}
 inline void x86_icall(X86Context& c,std::uint8_t* base,std::uint32_t address) {auto f=dfd_lookup(c,address);if(!f)x86_trap(c,address,"alvo indireto sem implementação");f(c,base);}
 inline std::uint32_t dfd_arit_n(X86Context& c, std::uint32_t a, std::uint32_t b,
                                 unsigned width, bool sub, bool use_carry = false) {

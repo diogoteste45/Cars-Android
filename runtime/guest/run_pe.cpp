@@ -24,7 +24,20 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
                 rt.text_begin = rt.text_begin ? std::min(rt.text_begin, b) : b; rt.text_end = std::max(rt.text_end, e);
             }
         }
-        gs.map_rw(0x00200000, 0x00100000);                     // pilha do convidado
+        constexpr u32 stack_limit = 0x00200000;
+        constexpr u32 stack_base = 0x00300000;
+        constexpr u32 teb = 0x001FE000;
+        constexpr u32 peb = 0x001FF000;
+        if (pe.image_base < stack_base && u64(pe.image_base) + pe.image_size > teb)
+            throw std::runtime_error("Imagem PE sobrepõe o TEB, PEB ou a pilha do convidado");
+        gs.map_rw(teb, stack_limit - teb);
+        gs.map_rw(stack_limit, stack_base - stack_limit);
+        dfd_store32(rt.base, teb + 0x00, 0xffffffffu);          // fim da cadeia de registros SEH
+        dfd_store32(rt.base, teb + 0x04, stack_base);
+        dfd_store32(rt.base, teb + 0x08, stack_limit);
+        dfd_store32(rt.base, teb + 0x18, teb);
+        dfd_store32(rt.base, teb + 0x30, peb);
+        dfd_store32(rt.base, peb + 0x08, pe.image_base);
         gs.map_rw(rt.heap, rt.heap_end - rt.heap);             // objetos COM e vtables
         auto table = std::make_unique<X86Dispatch>();          // 8 MiB: fora da pilha do host
         dfd_registrar_funcoes(*table);                         // funções geradas, por endereço x86
@@ -55,9 +68,9 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
             dfd_store32(rt.base, imp.iat_va, hle::alloc_thunk(rt, it->second));
         }
 
-        X86Context ctx; ctx.dispatch = table.get();
+        X86Context ctx; ctx.dispatch = table.get(); ctx.fs_base = teb;
         constexpr u32 sentinel = 0x7EFF0000;
-        ctx.esp = 0x002FFFF0 - 4; dfd_store32(rt.base, ctx.esp, sentinel);
+        ctx.esp = stack_base - 0x10 - 4; dfd_store32(rt.base, ctx.esp, sentinel);
         auto entry = dfd_lookup(ctx, pe.image_base + pe.entry_rva);
         if (!entry) throw std::runtime_error("entry sem função gerada");
         int code = 0;
