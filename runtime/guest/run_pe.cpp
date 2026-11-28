@@ -26,8 +26,8 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         }
         constexpr u32 stack_limit = 0x00200000;
         constexpr u32 stack_base = 0x00300000;
-        constexpr u32 teb = 0x001FE000;
-        constexpr u32 peb = 0x001FF000;
+        constexpr u32 teb = 0x001FC000;
+        constexpr u32 peb = 0x001FD000;
         if (pe.image_base < stack_base && u64(pe.image_base) + pe.image_size > teb)
             throw std::runtime_error("Imagem PE sobrepõe o TEB, PEB ou a pilha do convidado");
         gs.map_rw(teb, stack_limit - teb);
