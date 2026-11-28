@@ -5,6 +5,19 @@
 #include <stdexcept>
 namespace dfd {
 namespace {
+bool padding(std::span<const u8> bytes) {
+    return bytes.size() >= 16 && (bytes[0] == 0 || bytes[0] == 0xcc) &&
+        std::all_of(bytes.begin(), bytes.begin()+16, [&](u8 value){ return value == bytes[0]; });
+}
+bool suspect(ZydisMnemonic m) {
+    switch(m) {
+        case ZYDIS_MNEMONIC_IN: case ZYDIS_MNEMONIC_OUT:
+        case ZYDIS_MNEMONIC_INTO: case ZYDIS_MNEMONIC_CLI:
+        case ZYDIS_MNEMONIC_ARPL: case ZYDIS_MNEMONIC_BOUND:
+        case ZYDIS_MNEMONIC_AAM: case ZYDIS_MNEMONIC_LES: return true;
+        default: return false;
+    }
+}
 struct Decoded { ZydisDecodedInstruction ins{}; ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{}; };
 std::optional<u32> direct_target(const Decoded& d,u32 a) {
     if(!d.ins.operand_count_visible || d.ops[0].type!=ZYDIS_OPERAND_TYPE_IMMEDIATE || !d.ops[0].imm.is_relative) return {};
@@ -58,12 +71,19 @@ Analysis discover(const Pe& pe,const Config& c) {
     while((!pending.empty() || !vtables.empty()) && result.complete) {
         if(pending.empty()) { auto va=vtables.front(); vtables.pop_front(); seed(va,"rdata_pointer"); if(pending.empty()) continue; }
         u32 start=pending.front(); pending.pop_front(); auto& fn=result.functions.at(start); std::deque<u32> blocks{start};
-        while(!blocks.empty() && result.complete) {
+        const bool weak = fn.sources.size()==1 && fn.sources.contains("rdata_pointer");
+        bool cut_function=false;
+        while(!blocks.empty() && result.complete && !cut_function) {
             u32 a=blocks.front(); blocks.pop_front();
             while(result.complete) {
                 if(a!=start && result.functions.contains(a)) { fn.direct_branches.insert(a); break; }
                 if(fn.instructions.contains(a) || failed.contains(a)) break;
                 auto bytes=pe.code_view(a); if(bytes.empty()) {site(result.external_branches,a,"fora_codigo","Fluxo saiu de seção executável com dados"); break;}
+                if(padding(bytes)) {
+                    site(result.discovery_cuts,a,bytes[0]?"padding_cc":"padding_zero",
+                         "Corte em "+hex(start)+": sequência de pelo menos 16 bytes");
+                    break;
+                }
                 if(result.instruction_count>=c.max_instructions) {result.complete=false; result.warnings.push_back("Limite de visitas a instruções atingido; análise parcial"); break;}
                 Decoded d;
                 if(!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&d.ins,d.ops))) {
@@ -71,6 +91,19 @@ Analysis discover(const Pe& pe,const Config& c) {
                     site(result.decode_errors,a,"decode_error","Zydis não conseguiu decodificar");
                     break;
                 }
+                if(weak && suspect(d.ins.mnemonic)) {
+                    site(result.discovery_cuts,a,"provavel_dado",
+                         std::string(ZydisMnemonicGetString(d.ins.mnemonic))+" em semente "+hex(start)+" da .rdata");
+                    break;
+                }
+                if(fn.decoded_bytes+d.ins.length>c.max_function_bytes) {
+                    result.warnings.push_back("Limite de bytes da função "+hex(start)+" atingido em "+hex(a));
+                    site(result.discovery_cuts,a,"limite_funcao",hex(start));
+                    cut_function=true;
+                    break;
+                }
+                fn.decoded_bytes += d.ins.length;
+                fn.zero_bytes += std::count(bytes.begin(),bytes.begin()+d.ins.length,0);
                 if(decoded_lengths.try_emplace(a,d.ins.length).second) {
                     const char* m=ZydisMnemonicGetString(d.ins.mnemonic);
                     result.mnemonics[m?m:"desconhecido"]++;

@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,7 @@ def arguments():
     parser.add_argument("--out", type=Path, default=Path("cars-bringup.zip"))
     parser.add_argument("--timeout", type=int, default=300, help="Segundos por comando")
     parser.add_argument("--emit-only", action="store_true", help="Gera e mede o C++ sem compilar")
+    parser.add_argument("--jobs", type=int, default=1, help="Unidades compiladas em paralelo")
     parser.add_argument("--compile-budget", type=int, help="Limite total da compilação em segundos")
     parser.add_argument("--run", action="store_true", help="Executa o PE localmente se não houver traps")
     parser.add_argument("--dxvk-library", type=Path)
@@ -37,6 +39,8 @@ def arguments():
         parser.error("--run exige --dxvk-library e --dxvk-includes")
     if args.out.exists() or args.out.is_symlink():
         parser.error("arquivo de saída já existe; escolha outro caminho com --out")
+    if args.jobs < 1:
+        parser.error("--jobs deve ser positivo")
     if args.timeout < 1:
         parser.error("--timeout deve ser positivo")
     return args
@@ -62,27 +66,45 @@ def command(argv, log, timeout, *, cwd=ROOT, env=None):
             return 127
 
 
-def trap_report(source, output):
+def trap_report(source, output, report):
     counts = Counter()
     examples = defaultdict(list)
+    per_function = Counter()
+    samples = []
     if not source.is_file():
         output.write_text("Lista de traps indisponível.\n", encoding="utf-8")
         return None
     with source.open(encoding="utf-8") as lines:
         next(lines, None)
         for line in lines:
-            fields = line.split("|", maxsplit=2)
-            if len(fields) != 3:
+            fields = line.split("|", maxsplit=3)
+            if len(fields) < 3:
                 continue
-            function, address, reason = (field.strip() for field in fields)
+            function, address, reason = (field.strip() for field in fields[:3])
             mnemonic = reason.split(" (", 1)[0]
             counts[mnemonic] += 1
+            per_function[function] += 1
+            if mnemonic != "add" and len(fields) == 4 and len(samples) < 400:
+                samples.append(line)
             if len(examples[mnemonic]) < 5:
                 examples[mnemonic].append(f"{address} (função {function})")
     with output.open("w", encoding="utf-8") as stream:
         stream.write("Mnemônico\tOcorrências\tExemplos\n")
         for mnemonic, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
             stream.write(f"{mnemonic}\t{count}\t{', '.join(examples[mnemonic])}\n")
+    (output.parent / "traps-amostras.txt").write_text(
+        "Função | Endereço | Motivo | Instrução Intel\n" + "".join(samples), encoding="utf-8")
+    rows = ["Função\tSeção\tTraps\tBytes decodificados\t% bytes 0x00"]
+    metadata = {fn["va"]: fn for fn in report.get("functions", [])}
+    for address, count in per_function.most_common(30):
+        fn = metadata.get(address, {})
+        rva = int(fn.get("rva", "0"), 0)
+        section = next((x["name"] for x in report.get("section_evidence", [])
+                        if 0 <= rva - int(x["rva"], 0) < max(x["raw_size"], x["virtual_size"])), "?")
+        size = fn.get("decoded_bytes", 0)
+        percent = 100 * fn.get("zero_bytes", 0) / size if size else 0
+        rows.append(f"{address}\t{section}\t{count}\t{size}\t{percent:.2f}")
+    (output.parent / "funcoes-maiores.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
     return sum(counts.values())
 
 
@@ -94,7 +116,7 @@ def describe_sections(report, output):
                      "Acessos indiretos, código não descoberto e escrita em execução podem escapar.\n"
                      "Uma escrita absoluta indica código que pode alterar uma seção executável. "
                      "A análise não confirma autodecriptação.\n\n")
-        stream.write("Seção\tRVA\tVirtual\tDisco\tPermissões\tEntry\tInstruções\t"
+        stream.write("Seção\tRVA\tVirtual\tDisco\tZeros no arquivo\tCauda virtual\tPermissões\tEntry\tInstruções\t"
                      "CALLs recebidos (origem: sites)\tEscritas absolutas recebidas\t"
                      "Mesma seção\tSites de escrita dinâmica na origem\tExemplos (instrução: alvo)\tClassificação\n")
         for section in sections:
@@ -103,7 +125,13 @@ def describe_sections(report, output):
                                   (("R", 0x40000000), ("W", 0x80000000), ("X", 0x20000000)))
             call_sites = ", ".join(f"{labels[item['section']]}: {item['sites']}" for item in section["callers"])
             examples = ", ".join(f"{item['site']}: {item['target']}" for item in section["write_examples"])
-            if section["absolute_writes_to_executable"]:
+            raw_size = section["raw_size"]
+            zeros = section.get("raw_zero_bytes", 0)
+            if raw_size and zeros == raw_size:
+                classification = "zeros no arquivo"
+            elif raw_size and zeros / raw_size >= 0.95:
+                classification = "predomínio de zeros no arquivo"
+            elif section["absolute_writes_to_executable"]:
                 classification = "seção executável com destino de escrita absoluta"
             elif section["decoded_sites"]:
                 classification = "código descoberto"
@@ -111,7 +139,7 @@ def describe_sections(report, output):
                 classification = "executável sem código descoberto"
             else:
                 classification = "seção sem permissão de execução"
-            fields = (section["name"], section["rva"], section["virtual_size"], section["raw_size"],
+            fields = (section["name"], section["rva"], section["virtual_size"], section["raw_size"], zeros, section.get("virtual_tail_bytes", 0),
                       permissions, "sim" if section["entry"] else "não", section["decoded_sites"],
                       call_sites, section["absolute_writes_to_executable"],
                       section["absolute_writes_from_same_section"], section["dynamic_write_sites"],
@@ -128,6 +156,7 @@ def analyse(args, work, output):
     timer = shutil.which("time")
     summary = ["Marco 0 — inventário local PE32", f"Entrada: {args.exe.name}"]
     status = 0
+    report = {}
     try:
         if not timer:
             raise OSError("GNU time ausente no PATH. No Termux: pkg install time")
@@ -149,7 +178,7 @@ def analyse(args, work, output):
         trap_file = generated / "instrucoes_nao_suportadas.txt"
         if trap_file.is_file():
             shutil.copyfile(trap_file, output / trap_file.name)
-        traps = trap_report(trap_file, output / "traps-por-mnemonico.tsv")
+        traps = trap_report(trap_file, output / "traps-por-mnemonico.tsv", report)
         summary.append(f"Ocorrências com trap: {traps if traps is not None else 'indisponível'}")
 
         sources = sorted(generated.glob("funcoes_*.cpp"))
@@ -160,15 +189,24 @@ def analyse(args, work, output):
         summary.append("Particionamento: " + ("múltiplas unidades" if len(sources) > 1 else
                                               "unidade única observada" if sources else "indisponível"))
         print(f'--emit: código {emit}, {len(sources)} unidade(s), {cpp_total} bytes', flush=True)
-        units = []
         deadline = time.monotonic() + args.compile_budget if args.compile_budget else None
-        for index, source in enumerate(sources):
+        def compile_unit(item):
+            index, source = item
+            unit_log = work / f"compilacao-{index}.log"
             remaining = max(0, int(deadline - time.monotonic())) if deadline is not None else args.timeout
             if not args.emit_only and emit == 0 and remaining:
                 print(f"Compilando {source.name} ({index + 1}/{len(sources)})", flush=True)
             result = command([os.environ.get("CXX", "c++"), "-std=c++20", "-O0", "-c", source,
-                              "-o", work / f"unidade-{index}.o"], compiler_log, min(remaining, args.timeout)) if emit == 0 and not args.emit_only and remaining else None
-            units.append((source.name, source.stat().st_size, result))
+                              "-o", work / f"unidade-{index}.o"], unit_log, min(remaining, args.timeout)) if emit == 0 and not args.emit_only and remaining else None
+            return source.name, source.stat().st_size, result
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            units = list(pool.map(compile_unit, enumerate(sources)))
+        with compiler_log.open("wb") as combined:
+            for index in range(len(sources)):
+                log = work / f"compilacao-{index}.log"
+                if log.is_file():
+                    with log.open("rb") as stream:
+                        shutil.copyfileobj(stream, combined)
         (output / "unidades.tsv").write_text("Arquivo\tBytes\tCódigo do compilador\n" +
             "".join(f"{name}\t{size}\t{code}\n" for name, size, code in units), encoding="utf-8")
         successful = sum(code == 0 for _, _, code in units)

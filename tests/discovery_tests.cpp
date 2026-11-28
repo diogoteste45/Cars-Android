@@ -15,6 +15,17 @@ int main(){try {
     auto weak=dfd::discover(dfd::Pe::parse(isolated),c);
     check(!weak.functions.contains(0x401080),"ponteiro isolado não deve iniciar análise");
     check(std::any_of(weak.rdata_candidates.begin(),weak.rdata_candidates.end(),[](const auto& s){return s.address==0x401080;}),"ponteiro isolado reportado");
+    auto padding_fixture = fixture::make();
+    std::fill_n(padding_fixture.begin()+0x480, 16, 0);
+    std::fill_n(padding_fixture.begin()+0x490, 16, 0xcc);
+    dfd::Config padding_config;
+    padding_config.functions_rva = {0x1080, 0x1090};
+    auto padding = dfd::discover(dfd::Pe::parse(std::move(padding_fixture)), padding_config);
+    for(auto [address, kind]:std::initializer_list<std::pair<dfd::u32,const char*>>{{0x401080,"padding_zero"},{0x401090,"padding_cc"}}) {
+        check(padding.functions.at(address).instructions.empty(),"padding não é instrução");
+        check(std::any_of(padding.discovery_cuts.begin(),padding.discovery_cuts.end(),
+            [&](const auto& item){return item.address==address && item.type==kind;}),"corte registrado");
+    }
     c.max_instructions=1;check(!dfd::discover(p,c).complete,"limite de visitas");
     const auto config=std::filesystem::path("fixture-config.toml");{std::ofstream f(config);f<<"[discovery]\nfunctions_va=[0x401020]\nscan_rdata=false\nmax_instructions=100\n";}auto t=dfd::read_config(config);check(t.functions_va==std::vector<dfd::u32>{0x401020}&&!t.scan_rdata,"TOML");
     dfd::write_report(p,a,"fixture-report.json");

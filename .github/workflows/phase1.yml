@@ -63,7 +63,7 @@ jobs:
 
   cars-bringup:
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/cars-marco-0' && github.repository == 'diogoteste45/DFDRecomp'
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '773e596c14e6886a956f21f123fa365ef8269658')) && github.ref == 'refs/heads/cars-marco-0' && github.repository == 'diogoteste45/DFDRecomp'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -104,12 +104,12 @@ jobs:
             --dfdrecomp "$PWD/build/dfdrecomp" \
             --config "$RUNNER_TEMP/cars-ci.toml" \
             --timeout 90 --emit-only \
-            --out "$RUNNER_TEMP/cars-bringup.zip"
+            --out "$RUNNER_TEMP/cars-mini-inventario.zip"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cars-bringup
-          path: ${{ runner.temp }}/cars-bringup.zip
+          name: cars-mini-inventario
+          path: ${{ runner.temp }}/cars-mini-inventario.zip
           retention-days: 3
           if-no-files-found: ignore
       - name: Compilar unidades do Cars em Linux x64 com orçamento limitado
@@ -117,12 +117,12 @@ jobs:
           CXX=clang++ bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
             --dfdrecomp "$PWD/build/dfdrecomp" \
             --config "$RUNNER_TEMP/cars-ci.toml" \
-            --timeout 90 --compile-budget 125 \
-            --out "$RUNNER_TEMP/cars-compilacao.zip"
+            --timeout 65 --compile-budget 155 --jobs 2 \
+            --out "$RUNNER_TEMP/cars-mini.zip"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cars-compilacao
-          path: ${{ runner.temp }}/cars-compilacao.zip
+          name: cars-mini
+          path: ${{ runner.temp }}/cars-mini.zip
           retention-days: 3
           if-no-files-found: ignore
