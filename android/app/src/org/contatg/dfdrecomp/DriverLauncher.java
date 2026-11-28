@@ -29,11 +29,13 @@ import java.util.zip.ZipOutputStream;
 public final class DriverLauncher extends Activity {
     static final String EXTRA_DRIVER = "driver";
     static final String EXTRA_MESSAGE = "message";
+    static final String EXTRA_GPU_ERROR = "gpu_error";
     static final int RESULT_FAILED = RESULT_FIRST_USER + 1;
     private static final int REQUEST_TURNIP = 10;
     private static final int REQUEST_SYSTEM = 11;
     private static final int REQUEST_CPU = 12;
     private static final int SAVE_LOG = 13;
+    private static final int REQUEST_R5 = 14;
     private TextView status;
     private Spinner drivers;
     private Button test;
@@ -53,7 +55,7 @@ public final class DriverLauncher extends Activity {
         drivers.setId(101);
         drivers.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
                                              MainActivity.DRIVERS));
-        drivers.setSelection(2);
+        drivers.setSelection(0);
         layout.addView(drivers);
         test = new Button(this);
         test.setText("Testar driver");
@@ -96,9 +98,12 @@ public final class DriverLauncher extends Activity {
         boolean system = selection == 2;
         boolean cpu = selection == 3;
         Intent request = new Intent(this, cpu ? SoftwareRenderer.class :
-                                    system ? SystemRenderer.class : MainActivity.class);
+                                    system ? SystemRenderer.class :
+                                    selection == 1 ? R5Renderer.class : MainActivity.class);
         request.putExtra(EXTRA_DRIVER, selection);
-        startActivityForResult(request, cpu ? REQUEST_CPU : system ? REQUEST_SYSTEM : REQUEST_TURNIP);
+        if (cpu && fallbackMessage != null) request.putExtra(EXTRA_GPU_ERROR, fallbackMessage);
+        startActivityForResult(request, cpu ? REQUEST_CPU :
+            system ? REQUEST_SYSTEM : selection == 1 ? REQUEST_R5 : REQUEST_TURNIP);
     }
 
     private String diagnostic(String suffix) {
@@ -124,29 +129,27 @@ public final class DriverLauncher extends Activity {
             saveLog(data.getData());
             return;
         }
-        if (request != REQUEST_TURNIP && request != REQUEST_SYSTEM && request != REQUEST_CPU) return;
+        if (request != REQUEST_TURNIP && request != REQUEST_R5 &&
+            request != REQUEST_SYSTEM && request != REQUEST_CPU) return;
         test.setEnabled(true);
         if (result == RESULT_FIRST_USER) {
             status.setText("Teste encerrado.");
         } else if (result == RESULT_OK && data != null) {
             String message = data.getStringExtra(EXTRA_MESSAGE);
             status.setText(fallbackMessage == null ? message : fallbackMessage + "\n" + message);
-        } else if (request == REQUEST_TURNIP) {
-            fallbackMessage = result == RESULT_FAILED && data != null
-                    ? data.getStringExtra(EXTRA_MESSAGE)
-                    : "O processo do Turnip encerrou durante o teste." + diagnostic(":turnip");
-            drivers.setSelection(2);
-            status.setText(fallbackMessage + "\nTentando Vulkan do sistema.");
-            test.post(() -> openTest(2));
-        } else {
-            String message = result == RESULT_FAILED && data != null
-                    ? data.getStringExtra(EXTRA_MESSAGE)
-                    : request == REQUEST_SYSTEM
-                        ? "O processo Vulkan encerrou durante o teste." + diagnostic(":vulkan")
-                        : "O processo CPU encerrou durante o teste." + diagnostic(":cpu");
-            fallbackMessage = fallbackMessage == null ? message : fallbackMessage + "\n" + message;
-            status.setText(fallbackMessage);
 
+        } else {
+            String suffix = request == REQUEST_SYSTEM ? ":vulkan" :
+                request == REQUEST_R5 ? ":turnip_r5" : request == REQUEST_TURNIP ? ":turnip_gen8" : ":cpu";
+            String message = data == null ? null : data.getStringExtra(EXTRA_MESSAGE);
+            if (message == null) message = "O processo gráfico encerrou durante o teste." + diagnostic(suffix);
+            if (request != REQUEST_CPU) {
+                fallbackMessage = "GPU indisponível: " + message;
+                status.setText(fallbackMessage);
+                openTest(MainActivity.SOFTWARE_RENDERER);
+            } else {
+                status.setText(fallbackMessage == null ? message : fallbackMessage + "\n" + message);
+            }
         }
     }
 

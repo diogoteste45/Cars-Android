@@ -8,6 +8,8 @@
 #include <vulkan/vulkan.h>
 
 #include <cstdlib>
+#include <fstream>
+#include <unistd.h>
 #include <iostream>
 #include <mutex>
 #include <sstream>
@@ -44,6 +46,10 @@ std::string run(JNIEnv* env, jobject surface, const std::string& pe, const std::
                 const std::string& driver, const std::string& mode, const std::string& directory) {
     dfd::android::VulkanDiagnostics log(directory);
     if (!log.ready()) return "Não foi possível abrir o arquivo de diagnóstico.";
+    std::ifstream command("/proc/self/cmdline");
+    std::string process;
+    std::getline(command, process, '\0');
+    log.record("Processo", process + " PID=" + std::to_string(getpid()));
     log.record("Início", mode + " pacote=" + (driver.empty() ? "sistema" : driver));
     std::lock_guard lock(runtime_mutex);
     auto* native = ANativeWindow_fromSurface(env, surface);
@@ -52,7 +58,8 @@ std::string run(JNIEnv* env, jobject surface, const std::string& pe, const std::
 
     if (setenv("DXVK_WSI_DRIVER", "Android", 1) != 0 ||
         setenv("DXVK_LOG_PATH", directory.c_str(), 1) != 0 ||
-        setenv("DXVK_LOG_LEVEL", "debug", 1) != 0)
+        setenv("DXVK_LOG_LEVEL", "debug", 1) != 0 ||
+        setenv("DFD_DXVK_RELAX", mode == "Turnip Gen8 V36" ? "1" : "0", 1) != 0)
         return "Falha ao configurar o DXVK.";
 
     struct Library {
@@ -90,6 +97,7 @@ std::string run(JNIEnv* env, jobject surface, const std::string& pe, const std::
     auto proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(vulkan.module, "vkGetInstanceProcAddr"));
     if (!proc) return fail("vkGetInstanceProcAddr indisponível.");
     log.probe(proc);
+    if (!log.checkDriverMaps(driver)) return fail("Isolamento do driver não confirmado. Consulte o diagnóstico.");
     log.record("Inicialização", "Abrindo DXVK Native");
     void* module = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!module) {
@@ -126,6 +134,7 @@ std::string run(JNIEnv* env, jobject surface, const std::string& pe, const std::
     ErrorLog capture;
     const int code = dfd::hle::run_guest(pe.c_str(), library.c_str(), window);
     const std::string detail = capture.buffer.str();
+    const std::string gpu_reason = log.readDxvkLog(directory + "/dfd_d3d9.log");
     log.record("Execução", "código=" + std::to_string(code) + "\n" + detail);
     __android_log_print(code == 0 ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
                         "DFDRecomp", "%s (código %d): %s", mode.c_str(), code, detail.c_str());
@@ -133,6 +142,8 @@ std::string run(JNIEnv* env, jobject surface, const std::string& pe, const std::
         log.record("Resultado", "OK driver=" + mode + " frames=90 verificados=90");
         return mode + " · triângulo verificado";
     }
+    if (!gpu_reason.empty() && detail.find("Direct3DCreate9 retornou nulo") != std::string::npos)
+        return fail(gpu_reason);
     const auto last_error = detail.rfind("[ERRO]");
     return fail(last_error == std::string::npos
         ? "Teste incompleto. Consulte o diagnóstico." : detail.substr(last_error));

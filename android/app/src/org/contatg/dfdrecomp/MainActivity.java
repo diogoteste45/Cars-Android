@@ -33,7 +33,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                                         String hooks, String driver, String mode, String diagnostics);
 
     protected int selectedRenderer() {
-        return getIntent().getIntExtra(DriverLauncher.EXTRA_DRIVER, 2);
+        return 0;
     }
 
     @Override
@@ -73,12 +73,14 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         started = true;
         final int selection = selectedRenderer();
         final String mode = DRIVERS[selection];
-        status.setText("Testando " + mode);
+        String gpuError = getIntent().getStringExtra(DriverLauncher.EXTRA_GPU_ERROR);
+        String prefix = gpuError == null ? "" : gpuError + "\n";
+        status.setText(prefix + "Testando " + mode);
         WORKER.execute(() -> {
             String message;
             try {
                 System.loadLibrary(selection == SOFTWARE_RENDERER ? "dfd_software" : "dfd_android");
-                File fixture = new File(getCacheDir(), "triangulo.exe");
+                File fixture = new File(getCacheDir(), "triangulo-" + selection + ".exe");
                 copyAsset("triangulo.exe", fixture);
                 String driver = "";
                 if (selection < DRIVER_ASSETS.length) {
@@ -86,8 +88,16 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     File directory = new File(getFilesDir(), asset);
                     if (!directory.isDirectory() && !directory.mkdirs())
                         throw new IllegalStateException("Pasta do driver indisponível");
-                    copyAsset("drivers/" + asset + "/libvulkan_freedreno.so",
-                              new File(directory, "libvulkan_freedreno.so"));
+                    File driverFile = new File(directory, "libvulkan_freedreno.so");
+                    if (!driverFile.isFile()) {
+                        File incoming = File.createTempFile("driver-", ".so", directory);
+                        try {
+                            copyAsset("drivers/" + asset + "/libvulkan_freedreno.so", incoming);
+                            Files.move(incoming.toPath(), driverFile.toPath());
+                        } finally {
+                            incoming.delete();
+                        }
+                    }
                     driver = directory.getPath();
                 }
                 String hooks = getApplicationInfo().nativeLibraryDir;
@@ -99,7 +109,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     if (!diagnostics.isDirectory() && !diagnostics.mkdirs() && !diagnostics.isDirectory())
                         throw new IllegalStateException("Pasta de diagnóstico indisponível");
                     File attempt = Files.createTempDirectory(diagnostics.toPath(),
-                            System.currentTimeMillis() + "-" + (selection == 2 ? "vulkan" : "turnip") + "-").toFile();
+                            System.currentTimeMillis() + "-" + (selection == 2 ? "vulkan" : DRIVER_ASSETS[selection]) + "-").toFile();
                     message = runPoC(currentSurface, fixture.getPath(), dxvk.getPath(), hooks, driver,
                                          mode, attempt.getPath());
                 }
@@ -109,7 +119,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             final String result = message;
             runOnUiThread(() -> {
                 if (token == generation && !isDestroyed()) {
-                    status.setText(result);
+                    status.setText(prefix + result);
                     completed = true;
                     boolean success = result.endsWith("triângulo verificado");
                     setResult(success ? RESULT_OK : DriverLauncher.RESULT_FAILED,

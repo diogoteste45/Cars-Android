@@ -56,6 +56,8 @@ jobs:
           git -C apk-work/dxvk apply --check "$PWD/android/third_party/dxvk-3.1.1-android.patch"
           git -C apk-work/dxvk apply "$PWD/android/third_party/dxvk-3.1.1-android.patch"
           python3 android/third_party/enable_custom_vulkan.py apk-work/dxvk
+          python3 android/third_party/relax_dxvk_d3d9.py apk-work/dxvk
+          git -C apk-work/dxvk diff --check
           cat > apk-work/arm64.ini <<CROSS
           [binaries]
           c = ['$bin/clang', '--target=aarch64-linux-android29', '-fno-emulated-tls']
@@ -141,12 +143,12 @@ jobs:
           keytool -genkeypair -keystore apk-work/debug.jks -storepass android -keypass android \
             -alias androiddebugkey -dname 'CN=Android Debug' -keyalg RSA -keysize 2048 -validity 10000
           "$bt/apksigner" sign --ks apk-work/debug.jks --ks-pass pass:android --key-pass pass:android \
-            --out apk-work/DFDRecomp-Vulkan-Diagnostico-ARM64.apk apk-work/aligned.apk
-          "$bt/apksigner" verify --verbose apk-work/DFDRecomp-Vulkan-Diagnostico-ARM64.apk
-          "$bt/aapt2" dump badging apk-work/DFDRecomp-Vulkan-Diagnostico-ARM64.apk
-          unzip -t apk-work/DFDRecomp-Vulkan-Diagnostico-ARM64.apk
+            --out apk-work/DFDRecomp-Vulkan-Experimental-ARM64.apk apk-work/aligned.apk
+          "$bt/apksigner" verify --verbose apk-work/DFDRecomp-Vulkan-Experimental-ARM64.apk
+          "$bt/aapt2" dump badging apk-work/DFDRecomp-Vulkan-Experimental-ARM64.apk
+          unzip -t apk-work/DFDRecomp-Vulkan-Experimental-ARM64.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: DFDRecomp-Vulkan-Diagnostico-ARM64
-          path: apk-work/DFDRecomp-Vulkan-Diagnostico-ARM64.apk
+          name: DFDRecomp-Vulkan-Experimental-ARM64
+          path: apk-work/DFDRecomp-Vulkan-Experimental-ARM64.apk
           if-no-files-found: error
