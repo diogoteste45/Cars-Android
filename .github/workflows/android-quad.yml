@@ -1,0 +1,94 @@
+name: APK do quad MSVC ARM64
+on:
+  push:
+    paths:
+      - '.github/workflows/android-quad.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - uses: actions/download-artifact@v4
+        with:
+          name: d3d9-quad-msvc-x86
+          run-id: 46101836492
+          github-token: ${{ github.token }}
+          path: quad-msvc
+      - uses: actions/download-artifact@v4
+        with:
+          name: DFDRecomp-Vulkan-FPS-ARM64
+          run-id: 46100566162
+          github-token: ${{ github.token }}
+          path: quad-base
+      - name: Recompilar o PE32 para a ponte Android ARM64
+        shell: bash
+        run: |
+          base=quad-base/DFDRecomp-Vulkan-FPS-ARM64.apk
+          echo "9c3e3f9905f5886354ba47037981561dab18952a4a2668bd022c3ea0762c93cc  $base" | sha256sum -c
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          mkdir -p quad-work/payload
+          unzip -oq "$base" 'lib/*' 'assets/*' -d quad-work/payload
+          cp quad-msvc/quad.exe quad-work/payload/assets/quad.exe
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target dfdrecomp --parallel 2
+          ./build/dfdrecomp --emit quad-msvc/quad.exe configs/example.toml quad-work/quad.json quad-work/gen
+          cat quad-work/gen/instrucoes_nao_suportadas.txt
+          test "$(wc -l < quad-work/gen/instrucoes_nao_suportadas.txt)" -eq 1
+          git clone --branch v3.1.1 --depth 1 https://github.com/doitsujin/dxvk.git quad-work/dxvk
+          test "$(git -C quad-work/dxvk rev-parse HEAD)" = b1a1c99ab52b687cf950d62c88bc2fa316b41663
+          git -C quad-work/dxvk submodule update --init --depth 1 include/native/directx
+          ndk="$ANDROID_HOME/ndk/28.2.13676358"
+          cmake -S android/native -B quad-work/native -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
+            -DDFD_GENERATED_DIR="$PWD/quad-work/gen" -DDFD_DXVK_SOURCE="$PWD/quad-work/dxvk"
+          cmake --build quad-work/native --target dfd_android --parallel 2
+          cp quad-work/native/libdfd_android.so quad-work/payload/lib/arm64-v8a/
+      - name: Empacotar APK do quad e verificar assinatura
+        shell: bash
+        run: |
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          jar_path="$ANDROID_HOME/platforms/android-35/android.jar"
+          mkdir -p quad-work/classes
+          cp -r android/app/src quad-work/src
+          activity=quad-work/src/org/contatg/dfdrecomp/MainActivity.java
+          sed -i 's/copyAsset("triangulo.exe", fixture);/copyAsset(selection == SOFTWARE_RENDERER ? "triangulo.exe" : "quad.exe", fixture);/' "$activity"
+          grep -F '"quad.exe", fixture' "$activity"
+          sed 's/org.contatg.dfdrecomp.vulkanfps/org.contatg.dfdrecomp.vulkanquad/; s/DFDRecomp Vulkan FPS/DFDRecomp Quad/' android/app/AndroidManifest.xml > quad-work/AndroidManifest.xml
+          javac --release 8 -classpath "$jar_path" -d quad-work/classes $(find quad-work/src -name '*.java')
+          jar cf quad-work/classes.jar -C quad-work/classes .
+          "$bt/d8" --min-api 29 --lib "$jar_path" --output quad-work/payload quad-work/classes.jar
+          "$bt/aapt2" link -I "$jar_path" --manifest quad-work/AndroidManifest.xml -A quad-work/payload/assets -o quad-work/unsigned.apk
+          (cd quad-work/payload && zip -q -r ../unsigned.apk classes.dex lib)
+          "$bt/zipalign" -P 16 -f 4 quad-work/unsigned.apk quad-work/aligned.apk
+          keytool -genkeypair -keystore quad-work/debug.jks -storepass android -keypass android \
+            -alias androiddebugkey -dname 'CN=Android Debug' -keyalg RSA -keysize 2048 -validity 10000
+          apk=quad-work/DFDRecomp-Quad-ARM64.apk
+          "$bt/apksigner" sign --ks quad-work/debug.jks --ks-pass pass:android --key-pass pass:android --out "$apk" quad-work/aligned.apk
+          "$bt/apksigner" verify --verbose "$apk"
+          unzip -t "$apk"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DFDRecomp-Quad-ARM64
+          path: |
+            quad-work/DFDRecomp-Quad-ARM64.apk
+            quad-work/quad.json
+            quad-work/gen/instrucoes_nao_suportadas.txt
+          if-no-files-found: error
