@@ -5,6 +5,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <sys/stat.h>
 
 namespace dfd::hle {
 namespace {
@@ -423,6 +424,34 @@ void TlsSetValue(X86Context& c, std::uint8_t* b) {
     dfd_store32(b, teb + teb_tls_slots + index * 4, arg(c, b, 1));
     ret(c, b, 1, 2);
 }
+void GetStdHandle(X86Context& c, std::uint8_t* b) {
+    const auto index = 0xfffffff6u - arg(c, b, 0);
+    if (index >= rt().std_handles.size()) {
+        dfd_store32(b, dfd_fs_base(c) + 0x34, 87);
+        return ret(c, b, 0xffffffffu, 1);
+    }
+    ret(c, b, rt().std_handles[index], 1);
+}
+void SetStdHandle(X86Context& c, std::uint8_t* b) {
+    const auto index = 0xfffffff6u - arg(c, b, 0);
+    if (index >= rt().std_handles.size()) return fail(c, b, 87, 2);
+    rt().std_handles[index] = arg(c, b, 1);
+    ret(c, b, 1, 2);
+}
+void GetFileType(X86Context& c, std::uint8_t* b) {
+    const auto fd = arg(c, b, 0) - Runtime::std_handle_base;
+    if (fd >= rt().std_handles.size())
+        throw std::runtime_error("GetFileType: handles de arquivo além dos descritores padrão ainda não implementados");
+    struct stat info {};
+    if (fstat(static_cast<int>(fd), &info) != 0) return fail(c, b, 6, 1);
+    const auto mode = info.st_mode;
+    const u32 type = S_ISREG(mode) || S_ISBLK(mode) ? 1 :
+                     S_ISCHR(mode) ? 2 : S_ISFIFO(mode) || S_ISSOCK(mode) ? 3 : 0;
+    dfd_store32(b, dfd_fs_base(c) + 0x34, 0);
+    ret(c, b, type, 1);
+}
+// A contagem fixa de handles só existia no DOS; no Win32 o valor solicitado é retornado.
+void SetHandleCount(X86Context& c, std::uint8_t* b) { ret(c, b, arg(c, b, 0), 1); }
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {

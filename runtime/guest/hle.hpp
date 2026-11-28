@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <bitset>
+#include <array>
 #include <unordered_set>
 #include <stdexcept>
 #include <string>
@@ -74,6 +75,8 @@ struct Runtime {
     std::mutex tls_mutex;
     std::bitset<64> tls_slots;
     std::unordered_set<u32> tls_tebs;
+    static constexpr u32 std_handle_base = 0x7B000000;
+    std::array<u32, 3> std_handles{std_handle_base, std_handle_base + 1, std_handle_base + 2};
     u32 image_base = 0, command_line = 0;
     std::string image_name;
     std::map<std::string, X86Handler> exports;
