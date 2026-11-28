@@ -1,7 +1,8 @@
-diff -ruN a/meson.build b/meson.build
---- a/meson.build	2026-11-03 08:06:03.692455800 +0300
-+++ b/meson.build	2026-11-03 19:43:10.062889000 +0300
-@@ -161,7 +161,9 @@
+diff --git a/meson.build b/meson.build
+index 4964301..8d2f6cf 100644
+--- a/meson.build
++++ b/meson.build
+@@ -161,7 +161,9 @@ else
    if lib_glfw.found()
      compiler_args += ['-DDXVK_WSI_GLFW']
    endif
@@ -12,9 +13,10 @@ diff -ruN a/meson.build b/meson.build
      error('SDL3, SDL2, or GLFW are required to build dxvk-native')
    endif
    
-diff -ruN a/src/d3d9/d3d9.sym b/src/d3d9/d3d9.sym
---- a/src/d3d9/d3d9.sym	2026-11-03 08:06:03.744357000 +0300
-+++ b/src/d3d9/d3d9.sym	2026-11-03 19:44:24.398065000 +0300
+diff --git a/src/d3d9/d3d9.sym b/src/d3d9/d3d9.sym
+index bbfaee0..9c187e9 100644
+--- a/src/d3d9/d3d9.sym
++++ b/src/d3d9/d3d9.sym
 @@ -20,6 +20,9 @@
      Direct3D9ForceHybridEnumeration;
      Direct3DCreate9On12;
@@ -25,10 +27,235 @@ diff -ruN a/src/d3d9/d3d9.sym b/src/d3d9/d3d9.sym
  
    local:
      *;
-diff -ruN a/src/wsi/android/wsi_platform_android.cpp b/src/wsi/android/wsi_platform_android.cpp
---- a/src/wsi/android/wsi_platform_android.cpp	1970-01-01 03:00:00.000000000 +0300
-+++ b/src/wsi/android/wsi_platform_android.cpp	2026-11-03 19:42:49.470810900 +0300
-@@ -0,0 +1,137 @@
+diff --git a/src/d3d9/d3d9_main.cpp b/src/d3d9/d3d9_main.cpp
+index 3fe778a..038ed15 100644
+--- a/src/d3d9/d3d9_main.cpp
++++ b/src/d3d9/d3d9_main.cpp
+@@ -5,6 +5,13 @@
+ 
+ #include "d3d9_annotation.h"
+ 
++#ifdef __ANDROID__
++#include <cstdlib>
++#include <exception>
++#include <fcntl.h>
++#include <unistd.h>
++#endif
++
+ class D3DFE_PROCESSVERTICES;
+ using PSGPERRORID = UINT;
+ 
+@@ -12,6 +19,53 @@ namespace dxvk {
+   Logger Logger::s_instance("d3d9.log");
+   D3D9GlobalAnnotationList D3D9GlobalAnnotationList::s_instance;
+ 
++#ifdef __ANDROID__
++  static thread_local std::string dfdInitError;
++  static std::terminate_handler dfdPreviousTerminate = nullptr;
++  static int dfdTerminateFd = -1;
++
++  static void dfdTerminate() noexcept {
++    const char* message = "Excecao desconhecida no DXVK";
++    try {
++      if (auto pending = std::current_exception())
++        std::rethrow_exception(pending);
++    } catch (const DxvkError& error) {
++      message = error.message().c_str();
++      if (dfdTerminateFd >= 0) {
++        (void)write(dfdTerminateFd, message, error.message().size());
++        (void)fsync(dfdTerminateFd);
++      }
++      std::abort();
++    }
++    catch (...) { }
++    if (dfdTerminateFd >= 0) {
++      (void)write(dfdTerminateFd, message, std::char_traits<char>::length(message));
++      (void)fsync(dfdTerminateFd);
++    }
++    std::abort();
++  }
++
++  extern "C" DLLEXPORT const char* dfd_dxvk_last_error() {
++    return dfdInitError.c_str();
++  }
++
++  extern "C" DLLEXPORT void dfd_dxvk_set_terminate_log(const char* path) {
++    if (dfdPreviousTerminate) {
++      std::set_terminate(dfdPreviousTerminate);
++      dfdPreviousTerminate = nullptr;
++    }
++    if (dfdTerminateFd >= 0) {
++      close(dfdTerminateFd);
++      dfdTerminateFd = -1;
++    }
++    if (path) {
++      dfdTerminateFd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
++      if (dfdTerminateFd >= 0)
++        dfdPreviousTerminate = std::set_terminate(dfdTerminate);
++    }
++  }
++#endif
++
+   HRESULT CreateD3D9(
+           bool           Extended,
+           IDirect3D9Ex** ppDirect3D9Ex,
+@@ -20,8 +74,24 @@ namespace dxvk {
+     if (!ppDirect3D9Ex)
+       return D3DERR_INVALIDCALL;
+ 
+-    *ppDirect3D9Ex = ref(new D3D9InterfaceEx(Extended, pOverrideList, OverrideCount));
+-    return D3D_OK;
++#ifdef __ANDROID__
++    *ppDirect3D9Ex = nullptr;
++    dfdInitError.clear();
++    try {
++#endif
++      *ppDirect3D9Ex = ref(new D3D9InterfaceEx(Extended, pOverrideList, OverrideCount));
++      return D3D_OK;
++#ifdef __ANDROID__
++    } catch (const DxvkError& error) {
++      dfdInitError = error.message();
++    } catch (const std::exception& error) {
++      dfdInitError = error.what();
++    } catch (...) {
++      dfdInitError = "Exceção desconhecida em Direct3DCreate9";
++    }
++    Logger::err(dfdInitError);
++    return D3DERR_NOTAVAILABLE;
++#endif
+   }
+ }
+ 
+diff --git a/src/dxvk/dxvk_device_info.cpp b/src/dxvk/dxvk_device_info.cpp
+index 63d89d9..13abdc6 100644
+--- a/src/dxvk/dxvk_device_info.cpp
++++ b/src/dxvk/dxvk_device_info.cpp
+@@ -753,6 +753,9 @@ namespace dxvk {
+     if (m_queueMapping.graphics.family == VK_QUEUE_FAMILY_IGNORED)
+       return std::string("Device does not have a graphics queue");
+ 
++#ifdef __ANDROID__
++    std::optional<std::string> firstMissing;
++#endif
+     for (const auto& f : getFeatureList()) {
+       if (f.featureRequired && !(*f.featureEnabled)) {
+         std::string message = str::format("Device does not support required feature '", f.readableName, "'");
+@@ -760,10 +763,21 @@ namespace dxvk {
+         if (f.extensionEnabled)
+           message += str::format(" (extension: ", f.extensionEnabled->extensionName, ")");
+ 
++#ifdef __ANDROID__
++        Logger::warn(str::format(m_properties.core.properties.deviceName, ": ", message));
++        if (!firstMissing)
++          firstMissing = std::move(message);
++#else
+         return message;
++#endif
+       }
+     }
+ 
++#ifdef __ANDROID__
++    if (firstMissing)
++      return firstMissing;
++#endif
++
+     if (!m_featuresEnabled.extDescriptorHeap.descriptorHeap && m_properties.core.properties.limits.maxPushConstantsSize < MaxTotalPushDataSize)
+       return str::format("Device does not support ", MaxTotalPushDataSize, " of push data");
+ 
+diff --git a/src/dxvk/dxvk_instance.cpp b/src/dxvk/dxvk_instance.cpp
+index a120a21..5cc9dcb 100644
+--- a/src/dxvk/dxvk_instance.cpp
++++ b/src/dxvk/dxvk_instance.cpp
+@@ -28,6 +28,10 @@ namespace dxvk {
+     Logger::info(str::format("Build: ", DXVK_TARGET, " ", DXVK_COMPILER, " ", DXVK_COMPILER_VERSION));
+ 
+     wsi::init();
++    struct WsiGuard {
++      bool initialized = false;
++      ~WsiGuard() { if (!initialized) wsi::quit(); }
++    } wsiGuard;
+ 
+     m_config = Config::getUserConfig();
+     m_config.merge(Config::getAppConfig(env::getExePath()));
+@@ -58,6 +62,8 @@ namespace dxvk {
+ 
+     if (!initAdapters())
+       throw DxvkError("Failed to initialize DXVK.");
++
++    wsiGuard.initialized = true;
+   }
+   
+   
+@@ -258,7 +264,9 @@ namespace dxvk {
+       VkResult status = m_vkl->vkCreateInstance(&info, nullptr, &instance);
+ 
+       if (status != VK_SUCCESS) {
+-        Logger::err("DxvkInstance::createInstance: Failed to create Vulkan instance");
++        Logger::err(str::format("vkCreateInstance VkResult=", int32_t(status),
++          ", API solicitada=", VK_API_VERSION_MAJOR(appInfo.apiVersion), ".",
++          VK_API_VERSION_MINOR(appInfo.apiVersion)));
+         return false;
+       }
+     }
+@@ -286,12 +294,12 @@ namespace dxvk {
+ 
+   bool DxvkInstance::initAdapters() {
+     uint32_t numAdapters = 0;
+-    if (m_vki->vkEnumeratePhysicalDevices(m_vki->instance(), &numAdapters, nullptr) != VK_SUCCESS)
+-      throw DxvkError("DxvkInstance::enumAdapters: Failed to enumerate adapters");
++    if (VkResult result = m_vki->vkEnumeratePhysicalDevices(m_vki->instance(), &numAdapters, nullptr); result != VK_SUCCESS)
++      throw DxvkError(str::format("vkEnumeratePhysicalDevices VkResult=", int32_t(result)));
+     
+     std::vector<VkPhysicalDevice> adapters(numAdapters);
+-    if (m_vki->vkEnumeratePhysicalDevices(m_vki->instance(), &numAdapters, adapters.data()) != VK_SUCCESS)
+-      throw DxvkError("DxvkInstance::enumAdapters: Failed to enumerate adapters");
++    if (VkResult result = m_vki->vkEnumeratePhysicalDevices(m_vki->instance(), &numAdapters, adapters.data()); result != VK_SUCCESS)
++      throw DxvkError(str::format("vkEnumeratePhysicalDevices VkResult=", int32_t(result)));
+ 
+     std::vector<VkPhysicalDeviceProperties> deviceProperties(numAdapters);
+     DxvkDeviceFilterFlags filterFlags = 0;
+diff --git a/src/dxvk/dxvk_memory.cpp b/src/dxvk/dxvk_memory.cpp
+index fc18044..ba73ffd 100644
+--- a/src/dxvk/dxvk_memory.cpp
++++ b/src/dxvk/dxvk_memory.cpp
+@@ -1306,6 +1306,7 @@ namespace dxvk {
+     const VkBufferCreateInfo&         createInfo,
+     const DxvkAllocationInfo&         allocationInfo,
+     const DxvkBufferImportInfo&       importInfo) {
++    std::lock_guard lock(m_mutex);
+     Rc<DxvkResourceAllocation> allocation = m_allocationPool.create(this, nullptr);
+     allocation->m_flags.set(DxvkAllocationFlag::Imported);
+     allocation->m_resourceCookie = allocationInfo.resourceCookie;
+@@ -1325,6 +1326,7 @@ namespace dxvk {
+     const VkImageCreateInfo&          createInfo,
+     const DxvkAllocationInfo&         allocationInfo,
+           VkImage                     imageHandle) {
++    std::lock_guard lock(m_mutex);
+     Rc<DxvkResourceAllocation> allocation = m_allocationPool.create(this, nullptr);
+     allocation->m_flags.set(DxvkAllocationFlag::Imported);
+     allocation->m_resourceCookie = allocationInfo.resourceCookie;
+diff --git a/src/util/util_singleton.h b/src/util/util_singleton.h
+index ee5fe56..351cd2d 100644
+--- a/src/util/util_singleton.h
++++ b/src/util/util_singleton.h
+@@ -20,9 +20,10 @@ public:
+   Rc<T> acquire(Args... constantArgs) {
+     std::lock_guard lock(m_mutex);
+ 
+-    if (!(m_useCount++))
++    if (!m_useCount)
+       m_object = new T(constantArgs...);
+ 
++    ++m_useCount;
+     return m_object;
+   }
+ 
+diff --git a/src/wsi/android/wsi_platform_android.cpp b/src/wsi/android/wsi_platform_android.cpp
+new file mode 100644
+index 0000000..dc9774c
+--- /dev/null
++++ b/src/wsi/android/wsi_platform_android.cpp
+@@ -0,0 +1,140 @@
 +#if defined(DXVK_WSI_ANDROID)
 +
 +// Android WSI for DXVK Native (RunnerRecompiled). One display: the app's view. Windows are opaque
@@ -149,7 +376,10 @@ diff -ruN a/src/wsi/android/wsi_platform_android.cpp b/src/wsi/android/wsi_platf
 +        return VK_ERROR_EXTENSION_NOT_PRESENT;
 +      VkAndroidSurfaceCreateInfoKHR info = { VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR };
 +      info.window = window;
-+      return create(instance, &info, nullptr, pSurface);
++      const VkResult result = create(instance, &info, nullptr, pSurface);
++      if (result != VK_SUCCESS)
++        Logger::err(str::format("vkCreateAndroidSurfaceKHR VkResult=", int32_t(result)));
++      return result;
 +    }
 +  };
 +
@@ -166,10 +396,11 @@ diff -ruN a/src/wsi/android/wsi_platform_android.cpp b/src/wsi/android/wsi_platf
 +}
 +
 +#endif
-diff -ruN a/src/wsi/meson.build b/src/wsi/meson.build
---- a/src/wsi/meson.build	2026-11-03 08:06:03.878095300 +0300
-+++ b/src/wsi/meson.build	2026-11-03 19:43:10.062889000 +0300
-@@ -13,6 +13,7 @@
+diff --git a/src/wsi/meson.build b/src/wsi/meson.build
+index 1d88e2c..9f8d98f 100644
+--- a/src/wsi/meson.build
++++ b/src/wsi/meson.build
+@@ -13,6 +13,7 @@ wsi_src = [
    'glfw/wsi_monitor_glfw.cpp',
    'glfw/wsi_platform_glfw.cpp',
    'glfw/wsi_window_glfw.cpp',
@@ -177,7 +408,7 @@ diff -ruN a/src/wsi/meson.build b/src/wsi/meson.build
  ]
  
  wsi_deps = [ dep_displayinfo ]
-@@ -20,6 +21,8 @@
+@@ -20,6 +21,8 @@ wsi_deps = [ dep_displayinfo ]
  if platform == 'windows'
    lib_setupapi = cpp.find_library('setupapi')
    wsi_deps += [ lib_setupapi ]
@@ -186,23 +417,43 @@ diff -ruN a/src/wsi/meson.build b/src/wsi/meson.build
  else
    wsi_deps += [
      lib_sdl3.partial_dependency(compile_args: true, includes: true),
-diff -ruN a/src/wsi/wsi_platform.cpp b/src/wsi/wsi_platform.cpp
---- a/src/wsi/wsi_platform.cpp	2026-11-03 08:06:03.884114400 +0300
-+++ b/src/wsi/wsi_platform.cpp	2026-11-03 19:43:10.053844100 +0300
-@@ -21,6 +21,9 @@
+diff --git a/src/wsi/wsi_platform.cpp b/src/wsi/wsi_platform.cpp
+index 08f456e..eaa194b 100644
+--- a/src/wsi/wsi_platform.cpp
++++ b/src/wsi/wsi_platform.cpp
+@@ -20,12 +20,17 @@ namespace dxvk::wsi {
+ #endif
  #if defined(DXVK_WSI_GLFW)
      &GlfwWSI,
- #endif
++#endif
 +#if defined(DXVK_WSI_ANDROID)
 +    &AndroidWSI,
-+#endif
+ #endif
    };
  
    void init() {
-diff -ruN a/src/wsi/wsi_platform.h b/src/wsi/wsi_platform.h
---- a/src/wsi/wsi_platform.h	2026-11-03 08:06:03.884114400 +0300
-+++ b/src/wsi/wsi_platform.h	2026-11-03 19:43:10.053844100 +0300
-@@ -123,6 +123,9 @@
+-    if (s_refcount++ > 0)
++    if (s_refcount > 0) {
++      ++s_refcount;
+       return;
++    }
+ 
+     std::string hint = dxvk::env::getEnvVar("DXVK_WSI_DRIVER");
+     if (hint == "") {
+@@ -48,6 +53,8 @@ namespace dxvk::wsi {
+ 
+     if (!success)
+       throw DxvkError("Failed to initialize WSI.");
++
++    ++s_refcount;
+   }
+ 
+   void quit() {
+diff --git a/src/wsi/wsi_platform.h b/src/wsi/wsi_platform.h
+index f1fae3f..97433d7 100644
+--- a/src/wsi/wsi_platform.h
++++ b/src/wsi/wsi_platform.h
+@@ -123,6 +123,9 @@ namespace dxvk::wsi {
  #if defined(DXVK_WSI_GLFW)
    extern WsiBootstrap GlfwWSI;
  #endif
@@ -212,147 +463,3 @@ diff -ruN a/src/wsi/wsi_platform.h b/src/wsi/wsi_platform.h
  
    void init();
    void quit();
---- a/src/dxvk/dxvk_memory.cpp
-+++ b/src/dxvk/dxvk_memory.cpp
-@@ -1306,6 +1306,7 @@
-     const VkBufferCreateInfo&         createInfo,
-     const DxvkAllocationInfo&         allocationInfo,
-     const DxvkBufferImportInfo&       importInfo) {
-+    std::lock_guard lock(m_mutex);
-     Rc<DxvkResourceAllocation> allocation = m_allocationPool.create(this, nullptr);
-     allocation->m_flags.set(DxvkAllocationFlag::Imported);
-     allocation->m_resourceCookie = allocationInfo.resourceCookie;
-@@ -1325,6 +1326,7 @@
-     const VkImageCreateInfo&          createInfo,
-     const DxvkAllocationInfo&         allocationInfo,
-           VkImage                     imageHandle) {
-+    std::lock_guard lock(m_mutex);
-     Rc<DxvkResourceAllocation> allocation = m_allocationPool.create(this, nullptr);
-     allocation->m_flags.set(DxvkAllocationFlag::Imported);
-     allocation->m_resourceCookie = allocationInfo.resourceCookie;
---- a/src/d3d9/d3d9_main.cpp
-+++ b/src/d3d9/d3d9_main.cpp
-@@ -5,12 +5,66 @@
- 
- #include "d3d9_annotation.h"
- 
-+#ifdef __ANDROID__
-+#include <cstdlib>
-+#include <exception>
-+#include <fcntl.h>
-+#include <unistd.h>
-+#endif
-+
- class D3DFE_PROCESSVERTICES;
- using PSGPERRORID = UINT;
- 
- namespace dxvk {
-   Logger Logger::s_instance("d3d9.log");
-   D3D9GlobalAnnotationList D3D9GlobalAnnotationList::s_instance;
-+
-+#ifdef __ANDROID__
-+  static thread_local std::string dfdInitError;
-+  static std::terminate_handler dfdPreviousTerminate = nullptr;
-+  static int dfdTerminateFd = -1;
-+
-+  static void dfdTerminate() noexcept {
-+    const char* message = "Excecao desconhecida no DXVK";
-+    try {
-+      if (auto pending = std::current_exception())
-+        std::rethrow_exception(pending);
-+    } catch (const DxvkError& error) {
-+      message = error.message().c_str();
-+      if (dfdTerminateFd >= 0) {
-+        (void)write(dfdTerminateFd, message, error.message().size());
-+        (void)fsync(dfdTerminateFd);
-+      }
-+      std::abort();
-+    }
-+    catch (...) { }
-+    if (dfdTerminateFd >= 0) {
-+      (void)write(dfdTerminateFd, message, std::char_traits<char>::length(message));
-+      (void)fsync(dfdTerminateFd);
-+    }
-+    std::abort();
-+  }
-+
-+  extern "C" DLLEXPORT const char* dfd_dxvk_last_error() {
-+    return dfdInitError.c_str();
-+  }
-+
-+  extern "C" DLLEXPORT void dfd_dxvk_set_terminate_log(const char* path) {
-+    if (dfdPreviousTerminate) {
-+      std::set_terminate(dfdPreviousTerminate);
-+      dfdPreviousTerminate = nullptr;
-+    }
-+    if (dfdTerminateFd >= 0) {
-+      close(dfdTerminateFd);
-+      dfdTerminateFd = -1;
-+    }
-+    if (path) {
-+      dfdTerminateFd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
-+      if (dfdTerminateFd >= 0)
-+        dfdPreviousTerminate = std::set_terminate(dfdTerminate);
-+    }
-+  }
-+#endif
- 
-   HRESULT CreateD3D9(
-           bool           Extended,
-@@ -20,8 +74,24 @@
-     if (!ppDirect3D9Ex)
-       return D3DERR_INVALIDCALL;
- 
--    *ppDirect3D9Ex = ref(new D3D9InterfaceEx(Extended, pOverrideList, OverrideCount));
--    return D3D_OK;
-+#ifdef __ANDROID__
-+    *ppDirect3D9Ex = nullptr;
-+    dfdInitError.clear();
-+    try {
-+#endif
-+      *ppDirect3D9Ex = ref(new D3D9InterfaceEx(Extended, pOverrideList, OverrideCount));
-+      return D3D_OK;
-+#ifdef __ANDROID__
-+    } catch (const DxvkError& error) {
-+      dfdInitError = error.message();
-+    } catch (const std::exception& error) {
-+      dfdInitError = error.what();
-+    } catch (...) {
-+      dfdInitError = "Exceção desconhecida em Direct3DCreate9";
-+    }
-+    Logger::err(dfdInitError);
-+    return D3DERR_NOTAVAILABLE;
-+#endif
-   }
- }
- 
---- a/src/dxvk/dxvk_instance.cpp
-+++ b/src/dxvk/dxvk_instance.cpp
-@@ -258,7 +258,9 @@
-       VkResult status = m_vkl->vkCreateInstance(&info, nullptr, &instance);
- 
-       if (status != VK_SUCCESS) {
--        Logger::err("DxvkInstance::createInstance: Failed to create Vulkan instance");
-+        Logger::err(str::format("vkCreateInstance VkResult=", int32_t(status),
-+          ", API solicitada=", VK_API_VERSION_MAJOR(appInfo.apiVersion), ".",
-+          VK_API_VERSION_MINOR(appInfo.apiVersion)));
-         return false;
-       }
-     }
-@@ -286,12 +288,12 @@
- 
-   bool DxvkInstance::initAdapters() {
-     uint32_t numAdapters = 0;
--    if (m_vki->vkEnumeratePhysicalDevices(m_vki->instance(), &numAdapters, nullptr) != VK_SUCCESS)
--      throw DxvkError("DxvkInstance::enumAdapters: Failed to enumerate adapters");
-+    if (VkResult result = m_vki->vkEnumeratePhysicalDevices(m_vki->instance(), &numAdapters, nullptr); result != VK_SUCCESS)
-+      throw DxvkError(str::format("vkEnumeratePhysicalDevices VkResult=", int32_t(result)));
-     
-     std::vector<VkPhysicalDevice> adapters(numAdapters);
--    if (m_vki->vkEnumeratePhysicalDevices(m_vki->instance(), &numAdapters, adapters.data()) != VK_SUCCESS)
--      throw DxvkError("DxvkInstance::enumAdapters: Failed to enumerate adapters");
-+    if (VkResult result = m_vki->vkEnumeratePhysicalDevices(m_vki->instance(), &numAdapters, adapters.data()); result != VK_SUCCESS)
-+      throw DxvkError(str::format("vkEnumeratePhysicalDevices VkResult=", int32_t(result)));
- 
-     std::vector<VkPhysicalDeviceProperties> deviceProperties(numAdapters);
-     DxvkDeviceFilterFlags filterFlags = 0;

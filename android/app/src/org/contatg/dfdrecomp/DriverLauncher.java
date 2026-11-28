@@ -157,15 +157,21 @@ public final class DriverLauncher extends Activity {
         return dirs.length <= 12 ? dirs : Arrays.copyOf(dirs, 12);
     }
 
+    private File[] logs(File directory) {
+        File[] files = directory.listFiles(file -> file.isFile() &&
+            (file.getName().endsWith("_d3d9.log") || file.getName().equals("vulkan.jsonl") ||
+             file.getName().equals("terminate.log")));
+        return files == null ? new File[0] : files;
+    }
+
     private void showLog() {
         new Thread(() -> {
             StringBuilder report = new StringBuilder();
             for (File dir : attempts()) {
                 if (report.length() >= 90000) break;
                 report.append(dir.getName()).append('\n');
-                for (String name : new String[] {"vulkan.jsonl", "d3d9.log", "terminate.log"}) {
-                    File path = new File(dir, name);
-                    if (!path.isFile()) continue;
+                for (File path : logs(dir)) {
+                    String name = path.getName();
                     try (RandomAccessFile log = new RandomAccessFile(path, "r")) {
                         long size = log.length();
                         byte[] bytes = new byte[(int) Math.min(size, 24000)];
@@ -195,9 +201,8 @@ public final class DriverLauncher extends Activity {
     private void exportAttempts(ZipOutputStream zip) throws IOException {
         byte[] buffer = new byte[16384];
         for (File dir : attempts()) {
-            for (String name : new String[] {"vulkan.jsonl", "d3d9.log", "terminate.log"}) {
-                File file = new File(dir, name);
-                if (!file.isFile()) continue;
+            for (File file : logs(dir)) {
+                String name = file.getName();
                 try (InputStream input = new FileInputStream(file)) {
                     zip.putNextEntry(new ZipEntry("diag/" + dir.getName() + "/" + name));
                     for (int count; (count = input.read(buffer)) != -1;) zip.write(buffer, 0, count);
