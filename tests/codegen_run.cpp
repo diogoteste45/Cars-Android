@@ -120,8 +120,17 @@ extern "C" void __imp__sub_00401288(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_00401290(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_00401298(X86Context&, std::uint8_t*);
 
+extern "C" void __imp__sub_004012A0(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004012A8(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004012B0(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004012B8(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004012C0(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004012C8(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004012D0(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004012D8(X86Context&, std::uint8_t*);
+
 static int testar_flags_memoria() {
- const auto funcoes=std::array{__imp__sub_00401060,__imp__sub_00401065,__imp__sub_0040106A,__imp__sub_0040106E,__imp__sub_00401071,__imp__sub_00401075,__imp__sub_00401078,__imp__sub_00401090,__imp__sub_004010A8,__imp__sub_004010B0,__imp__sub_004010B3,__imp__sub_004010B7,__imp__sub_0040107C,__imp__sub_00401096,__imp__sub_004010C5,__imp__sub_004010CA,__imp__sub_004010D5,__imp__sub_004010D9,__imp__sub_0040104A,__imp__sub_00401052,__imp__sub_0040105A,__imp__sub_0040110A,__imp__sub_00401112,__imp__sub_004010E8,__imp__sub_004010EC,__imp__sub_004010F0,__imp__sub_004010F4,__imp__sub_004010F7,__imp__sub_004010FC,__imp__sub_00401116,__imp__sub_00401124,__imp__sub_00401128,__imp__sub_0040112C,__imp__sub_00401130,__imp__sub_00401134,__imp__sub_00401138,__imp__sub_0040113C,__imp__sub_00401170,__imp__sub_00401174,__imp__sub_00401178,__imp__sub_0040117C,__imp__sub_00401187,__imp__sub_0040118B,__imp__sub_00401192,__imp__sub_00401196,__imp__sub_0040119A,__imp__sub_0040111A,__imp__sub_0040111D,__imp__sub_004011A2,__imp__sub_004011A5,__imp__sub_004011A8,__imp__sub_004011AB,__imp__sub_004011BB,__imp__sub_004011C3,__imp__sub_004011C7,__imp__sub_004011CC,__imp__sub_004011D4,__imp__sub_004011D8,__imp__sub_004011DC,__imp__sub_00401200,__imp__sub_00401208,__imp__sub_00401210,__imp__sub_00401218,__imp__sub_00401220,__imp__sub_00401228,__imp__sub_00401230,__imp__sub_00401240,__imp__sub_00401248,__imp__sub_00401250,__imp__sub_00401258,__imp__sub_00401260,__imp__sub_00401268,__imp__sub_00401270,__imp__sub_00401278,__imp__sub_00401280,__imp__sub_00401288,__imp__sub_00401290,__imp__sub_00401298};
+ const auto funcoes=std::array{__imp__sub_00401060,__imp__sub_00401065,__imp__sub_0040106A,__imp__sub_0040106E,__imp__sub_00401071,__imp__sub_00401075,__imp__sub_00401078,__imp__sub_00401090,__imp__sub_004010A8,__imp__sub_004010B0,__imp__sub_004010B3,__imp__sub_004010B7,__imp__sub_0040107C,__imp__sub_00401096,__imp__sub_004010C5,__imp__sub_004010CA,__imp__sub_004010D5,__imp__sub_004010D9,__imp__sub_0040104A,__imp__sub_00401052,__imp__sub_0040105A,__imp__sub_0040110A,__imp__sub_00401112,__imp__sub_004010E8,__imp__sub_004010EC,__imp__sub_004010F0,__imp__sub_004010F4,__imp__sub_004010F7,__imp__sub_004010FC,__imp__sub_00401116,__imp__sub_00401124,__imp__sub_00401128,__imp__sub_0040112C,__imp__sub_00401130,__imp__sub_00401134,__imp__sub_00401138,__imp__sub_0040113C,__imp__sub_00401170,__imp__sub_00401174,__imp__sub_00401178,__imp__sub_0040117C,__imp__sub_00401187,__imp__sub_0040118B,__imp__sub_00401192,__imp__sub_00401196,__imp__sub_0040119A,__imp__sub_0040111A,__imp__sub_0040111D,__imp__sub_004011A2,__imp__sub_004011A5,__imp__sub_004011A8,__imp__sub_004011AB,__imp__sub_004011BB,__imp__sub_004011C3,__imp__sub_004011C7,__imp__sub_004011CC,__imp__sub_004011D4,__imp__sub_004011D8,__imp__sub_004011DC,__imp__sub_00401200,__imp__sub_00401208,__imp__sub_00401210,__imp__sub_00401218,__imp__sub_00401220,__imp__sub_00401228,__imp__sub_00401230,__imp__sub_00401240,__imp__sub_00401248,__imp__sub_00401250,__imp__sub_00401258,__imp__sub_00401260,__imp__sub_00401268,__imp__sub_00401270,__imp__sub_00401278,__imp__sub_00401280,__imp__sub_00401288,__imp__sub_00401290,__imp__sub_00401298,__imp__sub_004012A0,__imp__sub_004012A8,__imp__sub_004012B0,__imp__sub_004012B8,__imp__sub_004012C0,__imp__sub_004012C8,__imp__sub_004012D0,__imp__sub_004012D8};
  unsigned forma, flags;
  std::uint32_t eax, dado;
  while(std::cin>>forma>>eax>>dado>>flags) {
@@ -131,7 +140,7 @@ static int testar_flags_memoria() {
   if(forma==56) eax=(eax & 0x240cd5u)|0x202u;
   ctx.eax=eax; ctx.ebx=forma>=59?104:101; ctx.esp=32; ctx.fs_base=64;
   const unsigned endereco=forma==22 ? ctx.esp+4 : (forma>=18 && forma<=21) ? ctx.fs_base : ctx.ebx;
-  ctx.esi=101; ctx.edi=125; ctx.ecx=(eax>>8)&((forma>=66 && forma<=73)?63:3); ctx.df=(eax>>10)&1;
+  ctx.esi=101; ctx.edi=125; ctx.ecx=(eax>>8)&(((forma>=66 && forma<=73)||forma>=78)?63:3); ctx.df=(eax>>10)&1;
   ctx.cf=flags&1; ctx.pf=(flags>>2)&1; ctx.af=(flags>>4)&1;
   ctx.zf=(flags>>6)&1; ctx.sf=(flags>>7)&1; ctx.of=(flags>>11)&1;
   for(unsigned i=0;i<4;++i) mem[endereco+i]=static_cast<std::uint8_t>(dado>>(8*i));

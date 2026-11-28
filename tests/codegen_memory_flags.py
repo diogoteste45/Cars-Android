@@ -6,7 +6,7 @@ from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
 from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_EFLAGS, UC_X86_REG_ESP, UC_X86_REG_FS, UC_X86_REG_GDTR
 from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EIP, UC_X86_REG_EDX, UC_X86_REG_EBP
 
-FORMAS = ["803bff","66833bff","833bff","3823","663903","3903","f60380","66f7030080","f70300000080","8423","668503","8503","800b80","66830b80","830b80","0823","660903","0903","64a100000000","64a300000000","648d439b","648f0500000000","8f0424","80237f","662103","832300","3023","668333ff","3103","8003ff","662903","8313ff","831bff","8323ff","fe03","66ff03","ff03","fe0b","66ff0b","ff0b","f61b","66f71b","f71b","f613","66f713","f713","fec4","f6d4","f3a5","f3aa","f3a6","f2ae","66ad","6061","66606661","9c58","509d","9f","9e","f0ff0b","f0668303ff","f08313ff","f08023ff","8623","668703","8703","d3c8","d2c0","66d3d8","d3d0","0fa3c8","0fbae8a1","660fb3c8","0fbaf8ff","f390","e200","e100","e000"]
+FORMAS = ["803bff","66833bff","833bff","3823","663903","3903","f60380","66f7030080","f70300000080","8423","668503","8503","800b80","66830b80","830b80","0823","660903","0903","64a100000000","64a300000000","648d439b","648f0500000000","8f0424","80237f","662103","832300","3023","668333ff","3103","8003ff","662903","8313ff","831bff","8323ff","fe03","66ff03","ff03","fe0b","66ff0b","ff0b","f61b","66f71b","f71b","f613","66f713","f713","fec4","f6d4","f3a5","f3aa","f3a6","f2ae","66ad","6061","66606661","9c58","509d","9f","9e","f0ff0b","f0668303ff","f08313ff","f08023ff","8623","668703","8703","d3c8","d2c0","66d3d8","d3d0","0fa3c8","0fbae8a1","660fb3c8","0fbaf8ff","f390","e200","e100","e000","c0e003","66c1e81f","d3f8","c02b03","66d33b","d30b","0fbcc0","660fbd03"]
 rng = random.Random(86)
 uc = Uc(UC_ARCH_X86, UC_MODE_32)
 uc.mem_map(0, 4096)
@@ -41,7 +41,7 @@ for forma, hexcode in enumerate(FORMAS):
         uc.mem_write(0, bytes(32))
         uc.reg_write(UC_X86_REG_ESI, 101)
         uc.reg_write(UC_X86_REG_EDI, 125)
-        uc.reg_write(UC_X86_REG_ECX, (eax >> 8) & (63 if 66 <= forma <= 73 else 3))
+        uc.reg_write(UC_X86_REG_ECX, (eax >> 8) & (63 if 66 <= forma <= 73 or forma >= 78 else 3))
         uc.reg_write(UC_X86_REG_EFLAGS, flags | 0x202 | (((eax >> 10) & 1) << 10))
         uc.mem_write(117, bytes(20))
         uc.mem_write(93, bytes(16))
@@ -55,6 +55,18 @@ for forma, hexcode in enumerate(FORMAS):
             mascara &= ~0x800
         if 70 <= forma <= 73:
             mascara = 0x41
+        if 78 <= forma <= 82:
+            contagem = {78: 3, 79: 31, 81: 3}.get(forma, (eax >> 8) & 31)
+            if contagem:
+                mascara &= ~0x10
+                if contagem > 1:
+                    mascara &= ~0x800
+                if forma == 79:
+                    mascara &= ~1
+        if forma == 83 and ((eax >> 8) & 31) > 1:
+            mascara &= ~0x800
+        if forma >= 84:
+            mascara = 0x40
         esperados.append((mascara, (uc.reg_read(UC_X86_REG_EAX),
                           int.from_bytes(uc.mem_read(endereco_dado, 4), "little"),
                           uc.reg_read(UC_X86_REG_EFLAGS) & mascara,
@@ -69,6 +81,9 @@ if len(saida) != len(esperados):
     raise SystemExit(f"Resultados incompletos: {len(saida)}/{len(esperados)}")
 for entrada, linha, (mascara, esperado) in zip(entradas, saida, esperados):
     eax, dado, flags, ebx, esp, *estado_extra = map(int, linha.split())
+    forma, entrada_eax, entrada_dado, _ = map(int, entrada.split())
+    if (forma == 84 and entrada_eax == 0) or (forma == 85 and not entrada_dado & 0xffff):
+        eax = esperado[0]  # O destino de BSF/BSR indefinido para zero não entra na comparação.
     obtido = (eax, dado, flags & mascara, ebx, esp, *estado_extra)
     if obtido != esperado:
         raise SystemExit(f"Divergência: {entrada}; esperado={esperado}; obtido={obtido}")
