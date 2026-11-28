@@ -4,6 +4,7 @@ on:
     paths:
       - 'android/**'
       - '.github/workflows/android-poc.yml'
+      - 'tools/recompiler/src/codegen.cpp'
       - 'runtime/**'
   workflow_dispatch:
 

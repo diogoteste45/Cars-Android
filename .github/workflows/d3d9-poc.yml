@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - '.github/workflows/d3d9-poc.yml'
+      - 'tools/recompiler/src/codegen.cpp'
       - 'runtime/**'
       - 'tools/bringup.*'
       - 'tools/recompiler/src/report.cpp'
