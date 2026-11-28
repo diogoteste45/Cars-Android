@@ -44,7 +44,7 @@ template<typename T, typename Enumerate>
 std::vector<T> enumerate(const VulkanDiagnostics& log, const char* name, Enumerate call) {
     for (int retry = 0; retry < 3; ++retry) {
         uint32_t count = 0;
-        VkResult result = call(&count, nullptr);
+        VkResult result = call(&count, static_cast<T*>(nullptr));
         if (result == VK_SUCCESS && count == 0) return {};
         if (result == VK_SUCCESS) {
             std::vector<T> items(count);
