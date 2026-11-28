@@ -28,9 +28,13 @@ def arguments():
     parser.add_argument("--jobs", type=int, default=1, help="Unidades compiladas em paralelo")
     parser.add_argument("--compile-budget", type=int, help="Limite total da compilação em segundos")
     parser.add_argument("--run", action="store_true", help="Executa o PE localmente se não houver traps")
+    parser.add_argument("--probe-startup", action="store_true",
+                        help="Com --run, permite a sondagem mesmo com traps no inventário")
     parser.add_argument("--dxvk-library", type=Path)
     parser.add_argument("--dxvk-includes", help="Diretórios de headers do DXVK separados por ;")
     args = parser.parse_args()
+    if args.probe_startup and not args.run:
+        parser.error('--probe-startup exige --run')
     if args.emit_only and args.run:
         parser.error('--emit-only é incompatível com --run')
     if args.compile_budget is not None and args.compile_budget < 1:
@@ -218,7 +222,7 @@ def analyse(args, work, output):
         if emit or traps is None or not units or (not args.emit_only and successful != len(units)):
             status = 1
 
-        if args.run and status == 0 and traps == 0:
+        if args.run and status == 0 and (traps == 0 or args.probe_startup):
             build = work / "runtime"
             config = command(["cmake", "-S", ROOT / "runtime", "-B", build,
                               "-DDFD_BUILD_POC_RUN=ON", f"-DDFD_GENERATED_DIR={generated}",
