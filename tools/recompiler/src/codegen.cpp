@@ -675,6 +675,12 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
         <<part->shift<<"u) & "<<mask<<"u);";
     }
     out<<" }\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_BSWAP && ins.operand_count_visible==1 &&
+             ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)) {
+    const auto dst=reg(ops[0].reg.value);
+    out<<"  { const auto value = ctx."<<dst<<"; ctx."<<dst
+       <<" = (value << 24) | ((value << 8) & 0x00ff0000u) | "
+         "((value >> 8) & 0x0000ff00u) | (value >> 24); }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_LEA && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && mem_address(ins,ops[1])) {
     out<<"  ctx."<<reg(ops[0].reg.value)<<" = "<<*mem_address(ins,ops[1])<<";\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_LEAVE && ins.operand_width==32) {
