@@ -110,7 +110,7 @@ static int testar_flags_memoria() {
   funcoes[forma](ctx,mem.data());
   const unsigned resultado=ctx.cf|(ctx.pf<<2)|(ctx.af<<4)|(ctx.zf<<6)|(ctx.sf<<7)|(ctx.of<<11);
   std::cout<<ctx.eax<<' '<<dfd_load_n(mem.data(),endereco,4)<<' '<<resultado<<' '<<ctx.ebx<<' '<<ctx.esp
-           <<' '<<ctx.esi<<' '<<ctx.edi<<' '<<ctx.ecx<<' '<<ctx.df
+           <<' '<<ctx.esi<<' '<<ctx.edi<<' '<<ctx.ecx<<' '<<unsigned(ctx.df)
            <<' '<<dfd_load32(mem.data(),125)<<' '<<dfd_load32(mem.data(),121)
            <<' '<<dfd_load32(mem.data(),129)<<' '<<dfd_load32(mem.data(),117)<<'\n';
  }
