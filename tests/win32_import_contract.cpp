@@ -149,6 +149,15 @@ int main() {
             set(0, 0x11000);
             set(1, 0x11010);
             expected = 1;
+        } else if(key.ends_with("!tlsalloc")) {
+            expected = 0;
+        } else if(key.ends_with("!tlssetvalue")) {
+            set(1, 0x01234567);
+            expected = 1;
+        } else if(key.ends_with("!tlsgetvalue")) {
+            expected = 0x01234567;
+        } else if(key.ends_with("!tlsfree")) {
+            expected = 1;
         } else if(!key.ends_with("!sleep") && !key.ends_with("!exitprocess")) {
             throw std::runtime_error("Falta cenário de teste para " + key);
         }
@@ -172,6 +181,7 @@ int main() {
         if (key.ends_with("!getenvironmentstringsw"))
             assert(dfd_load_n(b, 0x2000, 2) == 'S' && dfd_load_n(b, 0x2002, 2) == 'Y');
         if (key.ends_with("!setenvironmentvariablea")) assert(runtime.environment.at("TESTVAR") == "Teste");
+        if (key.ends_with("!tlsfree")) assert(dfd_load32(b, ctx.fs_base + 0xe10) == 0);
         assert(ctx.esp == 68 + 4 * argc && ctx.eip_atual == 0x12345678 && ctx.eax == expected);
         if(key.ends_with("!getmodulefilenamea"))
             assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), runtime.image_name.c_str()) == 0);

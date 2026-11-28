@@ -384,6 +384,45 @@ void SetEnvironmentVariableA(X86Context& c, std::uint8_t* b) {
     else if (!rt().environment.erase(name)) return fail(c, b, 203, 2);
     ret(c, b, 1, 2);
 }
+constexpr u32 teb_tls_slots = 0xe10;
+void TlsAlloc(X86Context& c, std::uint8_t* b) {
+    std::lock_guard guard(rt().tls_mutex);
+    rt().tls_tebs.insert(dfd_fs_base(c));
+    for (u32 i = 0; i < rt().tls_slots.size(); ++i) {
+        if (rt().tls_slots.test(i)) continue;
+        rt().tls_slots.set(i);
+        for (const auto teb : rt().tls_tebs) dfd_store32(b, teb + teb_tls_slots + i * 4, 0);
+        return ret(c, b, i, 0);
+    }
+    dfd_store32(b, dfd_fs_base(c) + 0x34, 8);
+    ret(c, b, 0xffffffffu, 0);
+}
+void TlsFree(X86Context& c, std::uint8_t* b) {
+    std::lock_guard guard(rt().tls_mutex);
+    const auto index = arg(c, b, 0);
+    if (index >= rt().tls_slots.size() || !rt().tls_slots.test(index)) return fail(c, b, 87, 1);
+    rt().tls_slots.reset(index);
+    for (const auto teb : rt().tls_tebs) dfd_store32(b, teb + teb_tls_slots + index * 4, 0);
+    ret(c, b, 1, 1);
+}
+void TlsGetValue(X86Context& c, std::uint8_t* b) {
+    std::lock_guard guard(rt().tls_mutex);
+    const auto index = arg(c, b, 0);
+    if (index >= rt().tls_slots.size() || !rt().tls_slots.test(index)) return fail(c, b, 87, 1);
+    const auto teb = dfd_fs_base(c);
+    rt().tls_tebs.insert(teb);
+    dfd_store32(b, teb + 0x34, 0);
+    ret(c, b, dfd_load32(b, teb + teb_tls_slots + index * 4), 1);
+}
+void TlsSetValue(X86Context& c, std::uint8_t* b) {
+    std::lock_guard guard(rt().tls_mutex);
+    const auto index = arg(c, b, 0);
+    if (index >= rt().tls_slots.size() || !rt().tls_slots.test(index)) return fail(c, b, 87, 2);
+    const auto teb = dfd_fs_base(c);
+    rt().tls_tebs.insert(teb);
+    dfd_store32(b, teb + teb_tls_slots + index * 4, arg(c, b, 1));
+    ret(c, b, 1, 2);
+}
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {
