@@ -82,7 +82,7 @@ jobs:
 
   cars-bringup:
     if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '8615e1285b6ba67a5d41fbd98161d545845a2c18')) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == 'bfba19f1d46e8019ba9d4eae2a90d35ee9d9ee17')) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -152,13 +152,11 @@ jobs:
           test -n "$lib" && test -n "$icd"
           modo=()
           if [[ "$LENIENT_IMPORTS" == true ]]; then modo+=(--lenient-imports); fi
-          trap 'if [[ -f "$RUNNER_TEMP/cars-startup.zip" ]]; then unzip -p "$RUNNER_TEMP/cars-startup.zip" execucao.log | tail -30 || true; fi' EXIT
-          xvfb-run -a env VK_DRIVER_FILES="$icd" CXX=clang++ DFD_WINMAIN_VA=0x59D7D0 DFD_WINMAIN_CALLSITE=0x691068 bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
-            --dfdrecomp "$PWD/build/dfdrecomp" \
-            --config "$RUNNER_TEMP/cars-ci.toml" \
-            --timeout 240 --jobs 2 --run --probe-startup \
-            --dxvk-library "$lib" --dxvk-includes "$dxvk/include/dxvk" \
-            --out "$RUNNER_TEMP/cars-startup.zip" "${modo[@]}"
+          xvfb-run -a env VK_DRIVER_FILES="$icd" CXX=clang++ DFD_WINMAIN_VA=0x59D7D0 DFD_WINMAIN_CALLSITE=0x691068 \
+            python3 tools/follow_startup.py --config "$RUNNER_TEMP/cars-ci.toml" --out "$RUNNER_TEMP/cars-startup.zip" -- \
+            bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
+              --dfdrecomp "$PWD/build/dfdrecomp" --timeout 240 --jobs 2 --run --probe-startup \
+              --dxvk-library "$lib" --dxvk-includes "$dxvk/include/dxvk" "${modo[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
