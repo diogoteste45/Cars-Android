@@ -63,7 +63,7 @@ jobs:
 
   cars-bringup:
     if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == 'b641331572089b3f91bfa12e67c12269e346a116')) && github.ref == 'refs/heads/cars-marco-0' && github.repository == 'diogoteste45/DFDRecomp' && github.event.repository.private
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/cars-marco-0' && github.repository == 'diogoteste45/DFDRecomp'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -83,6 +83,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
           asset=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq \
             '.[] | select(.tag_name == "cars-bringup-input") | .assets[] | select(.name == "Cars.exe") | .id')
           if [[ ! $asset =~ ^[0-9]+$ ]]; then
