@@ -24,7 +24,7 @@ int main(int argc,char** argv){try {
  const unsigned char callee[]={0xb8,0x29,0,0,0,0xc3};
  std::copy(std::begin(caller),std::end(caller),b.begin()+0x480);
  std::copy(std::begin(callee),std::end(callee),b.begin()+0x4a0);
- const unsigned char missing[]={0xe8,0x0b,0,0,0};std::copy(std::begin(missing),std::end(missing),b.begin()+0x4c0);
+ const unsigned char missing[]={0xe8,0x2b,0x03,0,0};std::copy(std::begin(missing),std::end(missing),b.begin()+0x4c0);
  const unsigned char memory[]={0x89,0x44,0x8b,0xfc,0x8b,0x54,0x8b,0xfc,0xc3};
  const unsigned char indirect[]={0xff,0xd0,0xc3};
  std::copy(std::begin(memory),std::end(memory),b.begin()+0x500);
