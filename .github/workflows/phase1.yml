@@ -82,7 +82,7 @@ jobs:
 
   cars-bringup:
     if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '6bc537b948175252774aefaa54639bfa1e32acca')) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '9fe66aa8d1d95d9a2cbd77dd434004cc9d05a161')) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -152,7 +152,7 @@ jobs:
           test -n "$lib" && test -n "$icd"
           modo=()
           if [[ "$LENIENT_IMPORTS" == true ]]; then modo+=(--lenient-imports); fi
-          xvfb-run -a env VK_DRIVER_FILES="$icd" CXX=clang++ bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
+          xvfb-run -a env VK_DRIVER_FILES="$icd" CXX=clang++ DFD_WINMAIN_VA=0x59D7D0 DFD_WINMAIN_CALLSITE=0x691068 bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
             --dfdrecomp "$PWD/build/dfdrecomp" \
             --config "$RUNNER_TEMP/cars-ci.toml" \
             --timeout 240 --jobs 2 --run --probe-startup \

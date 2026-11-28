@@ -16,6 +16,24 @@ void log_registers(const X86Context& ctx) {
               << " ESI=0x" << ctx.esi << " EDI=0x" << ctx.edi << " EBP=0x" << ctx.ebp
               << " ESP=0x" << ctx.esp << std::dec << '\n';
 }
+std::uint32_t address_from_env(const char* key) {
+    const char* raw = std::getenv(key);
+    if (!raw || !*raw) return 0;
+    char* end = nullptr;
+    const auto value = std::strtoull(raw, &end, 0);
+    if (*end || !value || value > 0xffffffffu)
+        throw std::runtime_error(std::string("Endereço de sondagem inválido em ") + key);
+    return static_cast<std::uint32_t>(value);
+}
+void trace_winmain(X86Context& ctx, std::uint8_t* base) {
+    const auto& rt = *dfd::hle::g_rt;
+    if (ctx.eip_atual == rt.winmain_callsite) {
+        std::cerr << "[MARCO A] WinMain 0x" << std::hex << rt.winmain_address
+                  << " chamado de 0x" << rt.winmain_callsite << std::dec << '\n';
+        log_registers(ctx);
+    }
+    rt.winmain(ctx, base);
+}
 void trace_api(const X86Context& ctx, std::uint32_t target) {
     const auto& labels = dfd::hle::g_rt->api_labels;
     const auto it = labels.find(target);
@@ -160,6 +178,15 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         if (rt.trace) ctx.observe_icall = &trace_api;
         constexpr u32 sentinel = 0x7EFF0000;
         ctx.esp = stack_base - 0x10 - 4; dfd_store32(rt.base, ctx.esp, sentinel);
+        rt.winmain_address = address_from_env("DFD_WINMAIN_VA");
+        rt.winmain_callsite = address_from_env("DFD_WINMAIN_CALLSITE");
+        if (rt.winmain_address || rt.winmain_callsite) {
+            if (!rt.winmain_address || !rt.winmain_callsite)
+                throw std::runtime_error("Sondagem do WinMain exige endereço e origem da chamada");
+            rt.winmain = dfd_lookup(ctx, rt.winmain_address);
+            if (!rt.winmain) throw std::runtime_error("WinMain da sondagem sem função gerada");
+            dfd_register(*table, rt.winmain_address, &trace_winmain);
+        }
         auto entry = dfd_lookup(ctx, pe.image_base + pe.entry_rva);
         if (!entry) throw std::runtime_error("entry sem função gerada");
         int code = 0;

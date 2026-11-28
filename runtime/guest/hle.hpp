@@ -91,6 +91,8 @@ struct Runtime {
     std::unordered_map<u32, void*> hwnds; u32 next_hwnd = 0x00010000;
     std::unordered_map<u32, ComObject> com;
     u32 vtbl_d3d9 = 0, vtbl_dev = 0, vtbl_vb = 0, vtbl_ib = 0;
+    u32 winmain_address = 0, winmain_callsite = 0;
+    X86Handler winmain = nullptr;
     bool lenient_imports = false;
     bool trace = false, verify = false;               // DFD_TRACE, DFD_VERIFY
     u32 text_begin = 0, text_end = 0;                 // faixa do .text recompilado (prova de origem)
