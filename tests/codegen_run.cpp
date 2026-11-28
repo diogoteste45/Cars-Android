@@ -58,8 +58,20 @@ extern "C" void __imp__sub_0040105A(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_0040110A(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_00401112(X86Context&, std::uint8_t*);
 
+extern "C" void __imp__sub_004010E8(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004010EC(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004010F0(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004010F4(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004010F7(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004010FC(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401116(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401124(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401128(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_0040112C(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401130(X86Context&, std::uint8_t*);
+
 static int testar_flags_memoria() {
- const auto funcoes=std::array{__imp__sub_00401060,__imp__sub_00401065,__imp__sub_0040106A,__imp__sub_0040106E,__imp__sub_00401071,__imp__sub_00401075,__imp__sub_00401078,__imp__sub_00401090,__imp__sub_004010A8,__imp__sub_004010B0,__imp__sub_004010B3,__imp__sub_004010B7,__imp__sub_0040107C,__imp__sub_00401096,__imp__sub_004010C5,__imp__sub_004010CA,__imp__sub_004010D5,__imp__sub_004010D9,__imp__sub_0040104A,__imp__sub_00401052,__imp__sub_0040105A,__imp__sub_0040110A,__imp__sub_00401112};
+ const auto funcoes=std::array{__imp__sub_00401060,__imp__sub_00401065,__imp__sub_0040106A,__imp__sub_0040106E,__imp__sub_00401071,__imp__sub_00401075,__imp__sub_00401078,__imp__sub_00401090,__imp__sub_004010A8,__imp__sub_004010B0,__imp__sub_004010B3,__imp__sub_004010B7,__imp__sub_0040107C,__imp__sub_00401096,__imp__sub_004010C5,__imp__sub_004010CA,__imp__sub_004010D5,__imp__sub_004010D9,__imp__sub_0040104A,__imp__sub_00401052,__imp__sub_0040105A,__imp__sub_0040110A,__imp__sub_00401112,__imp__sub_004010E8,__imp__sub_004010EC,__imp__sub_004010F0,__imp__sub_004010F4,__imp__sub_004010F7,__imp__sub_004010FC,__imp__sub_00401116,__imp__sub_00401124,__imp__sub_00401128,__imp__sub_0040112C,__imp__sub_00401130};
  unsigned forma, flags;
  std::uint32_t eax, dado;
  while(std::cin>>forma>>eax>>dado>>flags) {
@@ -67,11 +79,11 @@ static int testar_flags_memoria() {
   X86Context ctx{};
   std::array<std::uint8_t,256> mem{};
   ctx.eax=eax; ctx.ebx=101; ctx.esp=32; ctx.fs_base=64;
-  const unsigned endereco=forma==22 ? ctx.esp+4 : forma>=18 ? ctx.fs_base : ctx.ebx;
+  const unsigned endereco=forma==22 ? ctx.esp+4 : (forma>=18 && forma<=21) ? ctx.fs_base : ctx.ebx;
   ctx.cf=flags&1; ctx.pf=(flags>>2)&1; ctx.af=(flags>>4)&1;
   ctx.zf=(flags>>6)&1; ctx.sf=(flags>>7)&1; ctx.of=(flags>>11)&1;
   for(unsigned i=0;i<4;++i) mem[endereco+i]=static_cast<std::uint8_t>(dado>>(8*i));
-  if(forma>=21) dfd_store32(mem.data(),ctx.esp,eax);
+  if(forma==21 || forma==22) dfd_store32(mem.data(),ctx.esp,eax);
   funcoes[forma](ctx,mem.data());
   const unsigned resultado=ctx.cf|(ctx.pf<<2)|(ctx.af<<4)|(ctx.zf<<6)|(ctx.sf<<7)|(ctx.of<<11);
   std::cout<<ctx.eax<<' '<<dfd_load_n(mem.data(),endereco,4)<<' '<<resultado<<' '<<ctx.ebx<<' '<<ctx.esp<<'\n';
