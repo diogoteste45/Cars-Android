@@ -211,7 +211,7 @@ int main(int argc,char** argv){try {
  a.functions[0x4010f4].instructions={0x4010f4,0x4010f6};
  a.functions[0x4010f7].instructions={0x4010f7,0x4010fb};
  a.functions[0x4010fc].instructions={0x4010fc,0x4010fe};
- a.functions[0x401116].instructions={0x401116,0x40111a};
+ a.functions[0x401116].instructions={0x401116,0x401119};
  a.functions[0x401124].instructions={0x401124,0x401127};
  a.functions[0x401128].instructions={0x401128,0x40112b};
  a.functions[0x40112c].instructions={0x40112c,0x40112f};
