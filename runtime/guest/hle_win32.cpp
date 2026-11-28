@@ -62,14 +62,94 @@ void SetLastError(X86Context& c, std::uint8_t* b) {
     dfd_store32(b, dfd_fs_base(c) + 0x34, arg(c, b, 0));
     ret(c, b, 0, 1);
 }
+void fail(X86Context& c, std::uint8_t* b, u32 error, unsigned nargs) {
+    dfd_store32(b, dfd_fs_base(c) + 0x34, error);
+    ret(c, b, 0, nargs);
+}
+std::string basename(std::string name) {
+    const auto separator = name.find_last_of("\\/");
+    if (separator != std::string::npos) name.erase(0, separator + 1);
+    return lower(std::move(name));
+}
+u32 find_module(const std::string& name) {
+    if (name == basename(rt().image_name)) return rt().image_base;
+    for (const auto& [handle, module] : rt().modules)
+        if (module.name == name) return handle;
+    return 0;
+}
+void GetModuleHandleA(X86Context& c, std::uint8_t* b) {
+    const auto address = arg(c, b, 0);
+    const auto handle = address ? find_module(basename(cstr(b, address))) : rt().image_base;
+    if (!handle) return fail(c, b, 126, 1);
+    if (rt().trace) std::cerr << "[DFD] GetModuleHandleA: 0x" << std::hex << handle << std::dec << '\n';
+    ret(c, b, handle, 1);
+}
+void LoadLibraryA(X86Context& c, std::uint8_t* b) {
+    const auto address = arg(c, b, 0);
+    if (!address) return fail(c, b, 87, 1);
+    auto name = basename(cstr(b, address));
+    if (name.find('.') == std::string::npos) name += ".dll";
+    auto handle = find_module(name);
+    if (handle == rt().image_base) return ret(c, b, handle, 1);
+    if (!handle) {
+        const auto prefix = name + "!";
+        const auto first = rt().exports.lower_bound(prefix);
+        if (first == rt().exports.end() || !first->first.starts_with(prefix)) {
+            if (rt().trace) std::cerr << "[DFD] LoadLibraryA: módulo sem HLE " << name << '\n';
+            return fail(c, b, 126, 1);
+        }
+        handle = rt().next_module++;
+        rt().modules.emplace(handle, Runtime::Module{std::move(name), 0});
+    }
+    ++rt().modules.at(handle).references;
+    ret(c, b, handle, 1);
+}
+void FreeLibrary(X86Context& c, std::uint8_t* b) {
+    const auto handle = arg(c, b, 0);
+    auto module = rt().modules.find(handle);
+    if (module == rt().modules.end()) return fail(c, b, 6, 1);
+    if (--module->second.references == 0) rt().modules.erase(module);
+    ret(c, b, 1, 1);
+}
+void GetProcAddress(X86Context& c, std::uint8_t* b) {
+    const auto module = rt().modules.find(arg(c, b, 0));
+    if (module == rt().modules.end()) return fail(c, b, 127, 2);
+    const auto address = arg(c, b, 1);
+    if (address <= 0xffff) return fail(c, b, 127, 2);
+    const auto name = cstr(b, address);
+    const auto key = module->second.name + "!" + lower(name);
+    const auto exact = module->second.name + "!" + name;
+    bool exported = exact == "d3d9.dll!Direct3DCreate9";
+#define DFD_IMPORT(dll, function, argc, convention, handler) \
+    exported = exported || exact == dll "!" #function;
+#include "imports.def"
+#undef DFD_IMPORT
+    const auto handler = rt().exports.find(key);
+    if (!exported || handler == rt().exports.end()) {
+        if (rt().trace) std::cerr << "[DFD] GetProcAddress: export sem HLE " << exact << '\n';
+        return fail(c, b, 127, 2);
+    }
+    auto [thunk, inserted] = rt().import_thunks.try_emplace(key, 0);
+    if (inserted) thunk->second = alloc_thunk(rt(), handler->second);
+    ret(c, b, thunk->second, 2);
+}
+void GetCommandLineA(X86Context& c, std::uint8_t* b) {
+    ret(c, b, rt().command_line, 0);
+}
+void GetStartupInfoA(X86Context& c, std::uint8_t* b) {
+    const auto address = arg(c, b, 0);
+    if (!address) throw std::runtime_error("GetStartupInfoA: ponteiro nulo");
+    constexpr u32 size = 68;
+    std::memset(b + address, 0, size);
+    dfd_store32(b, address, size);
+    ret(c, b, 0, 1);
+}
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {
-    t["user32.dll!createwindowexa"] = &CreateWindowExA;
-    t["kernel32.dll!getversionexa"] = &GetVersionExA;
-    t["kernel32.dll!getlasterror"] = &GetLastError;
-    t["kernel32.dll!setlasterror"] = &SetLastError;
-    t["kernel32.dll!sleep"] = &Sleep;
-    t["kernel32.dll!exitprocess"] = &ExitProcess;
+#define DFD_IMPORT(dll, function, argc, convention, handler) \
+    t[lower(dll "!" #function)] = &handler;
+#include "imports.def"
+#undef DFD_IMPORT
 }
 }  // namespace dfd::hle

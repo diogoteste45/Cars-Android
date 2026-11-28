@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <filesystem>
 
 namespace {
 void missing_import(X86Context& ctx, std::uint8_t*) {
@@ -25,6 +26,8 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         gs.map_rw(pe.image_base, pe.image_size);
         if (auto h = pe.view(0); !h.empty()) std::memcpy(gs.base + pe.image_base, h.data(), h.size());
         hle::Runtime rt; rt.base = gs.base;
+        rt.image_base = pe.image_base;
+        rt.image_name = "C:\\" + std::filesystem::path(pe_path).filename().string();
         for (const auto& s : pe.sections) {
             auto v = pe.view(s.rva);
             const std::size_t n = std::min<std::size_t>(v.size(), s.virtual_size ? std::min(s.virtual_size, s.raw_size) : s.raw_size);
@@ -49,6 +52,12 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         dfd_store32(rt.base, teb + 0x30, peb);
         dfd_store32(rt.base, peb + 0x08, pe.image_base);
         gs.map_rw(rt.heap, rt.heap_end - rt.heap);             // objetos COM e vtables
+        const auto command_line = "\"" + rt.image_name + "\"";
+        if (command_line.size() + 1 > rt.heap_end - rt.heap)
+            throw std::runtime_error("Linha de comando não cabe no heap convidado");
+        rt.command_line = rt.heap;
+        std::memcpy(rt.base + rt.command_line, command_line.c_str(), command_line.size() + 1);
+        rt.heap += static_cast<u32>((command_line.size() + 16) & ~std::size_t{15});
         auto table = std::make_unique<X86Dispatch>();          // 8 MiB: fora da pilha do host
         dfd_registrar_funcoes(*table);                         // funções geradas, por endereço x86
         rt.table = table.get();
@@ -72,10 +81,23 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
             }
         } cleanup{rt};
         hle::ImportTable imports; hle::init_win32(imports); hle::init_d3d9(rt, imports);
+        rt.exports = imports;
+        for (const auto& [key, handler] : imports) {
+            (void)handler;
+            const auto dll = key.substr(0, key.find('!'));
+            bool found = false;
+            for (const auto& [handle, module] : rt.modules) {
+                (void)handle;
+                if (module.name == dll) { found = true; break; }
+            }
+            if (!found) rt.modules.emplace(rt.next_module++, hle::Runtime::Module{dll, 1});
+        }
         for (const auto& imp : pe.imports) {                   // preenche a IAT com endereços de thunk registrados no dispatch
             auto it = imports.find(hle::lower(imp.dll) + "!" + hle::lower(imp.name));
             if (it != imports.end()) {
-                dfd_store32(rt.base, imp.iat_va, hle::alloc_thunk(rt, it->second));
+                auto [thunk, inserted] = rt.import_thunks.try_emplace(it->first, 0);
+                if (inserted) thunk->second = hle::alloc_thunk(rt, it->second);
+                dfd_store32(rt.base, imp.iat_va, thunk->second);
                 continue;
             }
             const auto thunk = hle::alloc_thunk(rt, &missing_import);

@@ -55,6 +55,13 @@ struct Runtime {
     WindowBackend* window = nullptr;
     std::function<void*(unsigned)> create_d3d9;       // devolve IDirect3D9* nativo (uma referência nova)
     u32 heap = 0x10000000, heap_end = 0x10100000;     // objetos e vtables do convidado
+    struct Module { std::string name; u32 references; };
+    u32 image_base = 0, command_line = 0;
+    std::string image_name;
+    std::map<std::string, X86Handler> exports;
+    std::unordered_map<u32, Module> modules;
+    std::unordered_map<std::string, u32> import_thunks;
+    u32 next_module = 0x7D000000;
     std::unordered_map<u32, std::string> unresolved_imports;
     u32 thunk = 0x7F000000;                           // endereços sem memória: só chaves do dispatch
     std::unordered_map<u32, void*> hwnds; u32 next_hwnd = 0x00010000;
