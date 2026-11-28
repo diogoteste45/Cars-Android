@@ -79,8 +79,22 @@ struct IDirect3DDevice9 : IUnknown {
     P(101) P(102) P(103)
     virtual HRESULT SetIndices(IDirect3DIndexBuffer9*) { return -1; }
 };
+struct D3DDISPLAYMODEEX { UINT Size, Width, Height, RefreshRate, Format, ScanLineOrdering; };
+struct IDirect3DDevice9Ex;
+struct IDirect3D9Ex : IDirect3D9 {
+    P(17) P(18) P(19)
+    virtual HRESULT CreateDeviceEx(UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*,
+                                   D3DDISPLAYMODEEX*, IDirect3DDevice9Ex**) = 0;
+};
+struct IDirect3DDevice9Ex : IDirect3DDevice9 {
+    P(105) P(106) P(107) P(108) P(109) P(110) P(111) P(112) P(113) P(114)
+    P(115) P(116) P(117) P(118) P(119) P(120)
+    virtual HRESULT PresentEx(const RECT*, const RECT*, HWND, const void*, DWORD) = 0;
+};
+#undef P
 #define D3D_SDK_VERSION 32
 IDirect3D9* Direct3DCreate9(UINT);
+HRESULT Direct3DCreate9Ex(UINT, IDirect3D9Ex**);
 
 inline constexpr DWORD D3DFVF_XYZRHW = 0x04, D3DFVF_DIFFUSE = 0x40;
 inline constexpr unsigned D3DPT_TRIANGLELIST = 4;

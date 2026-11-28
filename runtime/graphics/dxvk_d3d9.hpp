@@ -1,8 +1,10 @@
 #pragma once
 
 #include <memory>
+#include <cstdint>
 
 struct IDirect3D9;
+struct IDirect3D9Ex;
 
 namespace dfd::graphics {
 
@@ -17,6 +19,7 @@ public:
 
     // Nova referência (o chamador faz Release); usada pelo HLE de Direct3DCreate9.
     IDirect3D9* create_instance(unsigned sdk_version) const;
+    std::int32_t create_instance_ex(unsigned sdk_version, IDirect3D9Ex*& out) const;
 
     // Ponteiro emprestado e válido durante a vida do backend.
     IDirect3D9& native() const noexcept;

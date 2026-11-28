@@ -45,7 +45,7 @@ ComObject& object(u32 guest, ComObject::Kind kind) {
     if (it == rt().com.end() || it->second.kind != kind) throw std::runtime_error("this inválido (0x" + hx(guest) + ") na chamada COM");
     return it->second;
 }
-u32 make_object(ComObject::Kind kind, void* real) {   // 8 bytes no convidado: [vtbl][reservado]; o ponteiro real fica no host
+u32 make_object(ComObject::Kind kind, void* real, bool extended = false) {   // 8 bytes no convidado: [vtbl][reservado]; o ponteiro real fica no host
     auto& r = rt();
     if (r.heap + 8 > r.heap_end) throw std::runtime_error("heap do convidado esgotado");
     const u32 g = r.heap; r.heap += 8;
@@ -54,6 +54,7 @@ u32 make_object(ComObject::Kind kind, void* real) {   // 8 bytes no convidado: [
                       kind == ComObject::VertexBuffer ? r.vtbl_vb : r.vtbl_ib);
     dfd_store32(r.base, g + 4, 0);
     r.com[g] = {kind, real};
+    r.com[g].extended = extended;
     return g;
 }
 
@@ -91,13 +92,36 @@ void hle_Direct3DCreate9(X86Context& c, std::uint8_t* b) {
     ret(c, b, real ? make_object(ComObject::D3D9, real) : 0, 1);
 }
 
+void hle_Direct3DCreate9Ex(X86Context& c, std::uint8_t* b) {
+    enter(c, "d3d9!Direct3DCreate9Ex");
+    const u32 out = arg(c, b, 1);
+    if (!out) { ret(c, b, static_cast<u32>(D3DERR_INVALIDCALL), 2); return; }
+    dfd_store32(b, out, 0);
+    if (!rt().create_d3d9_ex)
+        throw std::runtime_error("Direct3DCreate9Ex indisponível neste backend");
+    void* native = nullptr;
+    const auto hr = rt().create_d3d9_ex(arg(c, b, 0), native);
+    if (SUCCEEDED(hr) && native) {
+        try {
+            dfd_store32(b, out, make_object(ComObject::D3D9, native, true));
+        } catch (...) {
+            static_cast<IDirect3D9Ex*>(native)->Release();
+            throw;
+        }
+    }
+    ret(c, b, static_cast<u32>(hr), 2);
+}
+
 // ---- IDirect3D9::CreateDevice(this, Adapter, DeviceType, hFocusWindow, BehaviorFlags, pPP, ppDevice)  [7 dwords]
+template<bool Extended>
 void d3d9_create_device(X86Context& c, std::uint8_t* b) {
-    enter(c, "IDirect3D9::CreateDevice");
-    auto* d3d = static_cast<IDirect3D9*>(object(arg(c, b, 0), ComObject::D3D9).real);
+    enter(c, Extended ? "IDirect3D9Ex::CreateDeviceEx" : "IDirect3D9::CreateDevice");
+    const auto& obj = object(arg(c, b, 0), ComObject::D3D9);
+    auto* d3d = static_cast<IDirect3D9*>(obj.real);
+    constexpr unsigned nargs = Extended ? 8 : 7;
     const UINT adapter = arg(c, b, 1); const auto type = static_cast<D3DDEVTYPE>(arg(c, b, 2));
-    const u32 focus = arg(c, b, 3); const DWORD flags = arg(c, b, 4); const u32 pp_g = arg(c, b, 5), out_g = arg(c, b, 6);
-    if (!pp_g || !out_g) { ret(c, b, static_cast<u32>(D3DERR_INVALIDCALL), 7); return; }
+    const u32 focus = arg(c, b, 3); const DWORD flags = arg(c, b, 4); const u32 pp_g = arg(c, b, 5), out_g = arg(c, b, nargs - 1);
+    if (!pp_g || !out_g || (Extended && !obj.extended)) { ret(c, b, static_cast<u32>(D3DERR_INVALIDCALL), nargs); return; }
     GuestPresentParams g{}; read_guest(b, pp_g, &g, sizeof g);
     D3DPRESENT_PARAMETERS h{};
     h.BackBufferWidth = g.BackBufferWidth; h.BackBufferHeight = g.BackBufferHeight;
@@ -109,16 +133,29 @@ void d3d9_create_device(X86Context& c, std::uint8_t* b) {
     h.AutoDepthStencilFormat = static_cast<D3DFORMAT>(g.AutoDepthStencilFormat); h.Flags = g.Flags;
     h.FullScreen_RefreshRateInHz = g.FullScreen_RefreshRateInHz; h.PresentationInterval = g.PresentationInterval;
     IDirect3DDevice9* dev = nullptr;
-    const HRESULT hr = d3d->CreateDevice(adapter, type, static_cast<HWND>(native_hwnd(focus)), flags, &h, &dev);
+    const auto focus_window = static_cast<HWND>(native_hwnd(focus));
+    HRESULT hr;
+    if constexpr (Extended) {
+        static_assert(sizeof(D3DDISPLAYMODEEX) == 24);
+        D3DDISPLAYMODEEX mode{};
+        const u32 mode_g = arg(c, b, 6);
+        if (mode_g) read_guest(b, mode_g, &mode, sizeof(mode));
+        IDirect3DDevice9Ex* ex = nullptr;
+        hr = static_cast<IDirect3D9Ex*>(obj.real)->CreateDeviceEx(
+            adapter, type, focus_window, flags, &h, mode_g ? &mode : nullptr, &ex);
+        dev = ex;
+    } else {
+        hr = d3d->CreateDevice(adapter, type, focus_window, flags, &h, &dev);
+    }
     if (SUCCEEDED(hr) && dev) {
         g.BackBufferWidth = h.BackBufferWidth; g.BackBufferHeight = h.BackBufferHeight;       // D3D9 devolve valores resolvidos
         g.BackBufferFormat = h.BackBufferFormat; g.BackBufferCount = h.BackBufferCount;
         g.MultiSampleType = h.MultiSampleType; g.SwapEffect = h.SwapEffect; g.Windowed = h.Windowed;
         g.PresentationInterval = h.PresentationInterval;                                       // hDeviceWindow permanece o handle convidado
         write_guest(b, pp_g, &g, sizeof g);
-        dfd_store32(b, out_g, make_object(ComObject::Device, dev));                          // só o endereço convidado vai para a memória do convidado
+        dfd_store32(b, out_g, make_object(ComObject::Device, dev, Extended));                          // só o endereço convidado vai para a memória do convidado
     } else dfd_store32(b, out_g, 0);
-    ret(c, b, static_cast<u32>(hr), 7);
+    ret(c, b, static_cast<u32>(hr), nargs);
 }
 
 // ---- leitura do pixel (0,0) do back buffer antes do Present: confere o que o DXVK realmente desenhou
@@ -191,9 +228,16 @@ void dev_clear(X86Context& c, std::uint8_t* b) {
     ret(c, b, static_cast<u32>(dev->Clear(count, count ? rects.data() : nullptr, flags, color, z, stencil)), 7);
 }
 // ---- Present(this, pSrc, pDst, hDestWindowOverride, pDirtyRegion)  [5 dwords]
+template<bool Extended>
 void dev_present(X86Context& c, std::uint8_t* b) {
-    enter(c, "IDirect3DDevice9::Present");
-    auto* dev = static_cast<IDirect3DDevice9*>(object(arg(c, b, 0), ComObject::Device).real);
+    enter(c, Extended ? "IDirect3DDevice9Ex::PresentEx" : "IDirect3DDevice9::Present");
+    const auto& obj = object(arg(c, b, 0), ComObject::Device);
+    auto* dev = static_cast<IDirect3DDevice9*>(obj.real);
+    constexpr unsigned nargs = Extended ? 6 : 5;
+    if (Extended && !obj.extended) {
+        ret(c, b, static_cast<u32>(D3DERR_INVALIDCALL), nargs);
+        return;
+    }
     const u32 src_g = arg(c, b, 1), dst_g = arg(c, b, 2), wnd_g = arg(c, b, 3), dirty_g = arg(c, b, 4);
     if (dirty_g) throw std::runtime_error("Present com pDirtyRegion ainda não suportado");
     RECT s{}, d{};
@@ -215,14 +259,20 @@ void dev_present(X86Context& c, std::uint8_t* b) {
                          px & 0xFFFFFF, triangle & 0xFFFFFF);
         ++r.verified;
     }
-    const HRESULT hr = dev->Present(src_g ? &s : nullptr, dst_g ? &d : nullptr, static_cast<HWND>(native_hwnd(wnd_g)), nullptr);
+    const auto wnd = static_cast<HWND>(native_hwnd(wnd_g));
+    HRESULT hr;
+    if constexpr (Extended)
+        hr = static_cast<IDirect3DDevice9Ex*>(obj.real)->PresentEx(
+            src_g ? &s : nullptr, dst_g ? &d : nullptr, wnd, nullptr, arg(c, b, 5));
+    else
+        hr = dev->Present(src_g ? &s : nullptr, dst_g ? &d : nullptr, wnd, nullptr);
     if (FAILED(hr)) throw std::runtime_error("Present falhou: HRESULT 0x" + hx(static_cast<u32>(hr)));
     ++r.presents;
     if (r.window) {
         r.window->presented();
         r.window->pump();
     }
-    ret(c, b, static_cast<u32>(hr), 5);
+    ret(c, b, static_cast<u32>(hr), nargs);
 }
 
 // O PoC usa exclusivamente vértices pré-transformados com cor difusa.
@@ -433,6 +483,8 @@ void check_layout() {
     const struct { unsigned got, want; const char* name; } k[] = {
         {vslot(&IDirect3D9::AddRef), 1, "IDirect3D9::AddRef"}, {vslot(&IDirect3D9::Release), 2, "IDirect3D9::Release"},
         {vslot(&IDirect3D9::CreateDevice), 16, "IDirect3D9::CreateDevice"},
+        {vslot(&IDirect3D9Ex::CreateDeviceEx), 20, "CreateDeviceEx"},
+        {vslot(&IDirect3DDevice9Ex::PresentEx), 121, "PresentEx"},
         {vslot(&IDirect3DDevice9::Release), 2, "IDirect3DDevice9::Release"}, {vslot(&IDirect3DDevice9::Present), 17, "Present"},
         {vslot(&IDirect3DDevice9::GetBackBuffer), 18, "GetBackBuffer"}, {vslot(&IDirect3DDevice9::BeginScene), 41, "BeginScene"},
         {vslot(&IDirect3DDevice9::EndScene), 42, "EndScene"}, {vslot(&IDirect3DDevice9::Clear), 43, "Clear"},
@@ -465,10 +517,10 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     check_layout();
 #endif
     g_rt = &r;
-    auto d3d = traps<0>(std::make_integer_sequence<unsigned, 17>{});
-    d3d[1] = &com_addref; d3d[2] = &com_release; d3d[16] = &d3d9_create_device;
-    auto dev = traps<1>(std::make_integer_sequence<unsigned, 119>{});
-    dev[1] = &com_addref; dev[2] = &com_release; dev[17] = &dev_present;
+    auto d3d = traps<0>(std::make_integer_sequence<unsigned, 22>{});
+    d3d[1] = &com_addref; d3d[2] = &com_release; d3d[16] = &d3d9_create_device<false>; d3d[20] = &d3d9_create_device<true>;
+    auto dev = traps<1>(std::make_integer_sequence<unsigned, 134>{});
+    dev[1] = &com_addref; dev[2] = &com_release; dev[17] = &dev_present<false>; dev[121] = &dev_present<true>;
     dev[41] = &dev_begin_scene; dev[42] = &dev_end_scene; dev[43] = &dev_clear;
     dev[83] = &dev_draw_primitive_up; dev[89] = &dev_set_fvf;
     dev[26] = &dev_create_vertex_buffer; dev[57] = &dev_set_render_state;
@@ -484,6 +536,7 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     r.vtbl_ib = alloc_vtable(r, ib);
     r.vtbl_d3d9 = alloc_vtable(r, d3d); r.vtbl_dev = alloc_vtable(r, dev); r.vtbl_vb = alloc_vtable(r, vb);
     imports["d3d9.dll!direct3dcreate9"] = &hle_Direct3DCreate9;
+    imports["d3d9.dll!direct3dcreate9ex"] = &hle_Direct3DCreate9Ex;
 }
 void release_all(Runtime& r) {
     for (auto kind : {ComObject::IndexBuffer, ComObject::VertexBuffer, ComObject::Device, ComObject::D3D9})

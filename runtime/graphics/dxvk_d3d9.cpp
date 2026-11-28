@@ -11,6 +11,7 @@ struct DxvkD3d9::Impl {
     void* library = nullptr;
     IDirect3D9* d3d9 = nullptr;
     decltype(&Direct3DCreate9) create = nullptr;
+    decltype(&Direct3DCreate9Ex) create_ex = nullptr;
     const char* (*last_error)() = nullptr;
 
     IDirect3D9* create_checked(unsigned sdk) const {
@@ -46,6 +47,7 @@ DxvkD3d9::DxvkD3d9(const char* library_path) : impl_(std::make_unique<Impl>()) {
     }
     if (!create) throw std::runtime_error("Exportação Direct3DCreate9 indisponível");
     impl_->create = create;
+    impl_->create_ex = reinterpret_cast<decltype(impl_->create_ex)>(dlsym(impl_->library, "Direct3DCreate9Ex"));
 
     impl_->last_error = reinterpret_cast<decltype(impl_->last_error)>(
         dlsym(impl_->library, "dfd_dxvk_last_error"));
@@ -56,6 +58,13 @@ DxvkD3d9::~DxvkD3d9() = default;
 
 IDirect3D9* DxvkD3d9::create_instance(unsigned sdk_version) const {
     return impl_->create_checked(sdk_version);
+}
+
+std::int32_t DxvkD3d9::create_instance_ex(unsigned sdk_version, IDirect3D9Ex*& out) const {
+    out = nullptr;
+    if (!impl_->create_ex)
+        throw std::runtime_error("Exportação Direct3DCreate9Ex indisponível");
+    return static_cast<std::int32_t>(impl_->create_ex(sdk_version, &out));
 }
 
 IDirect3D9& DxvkD3d9::native() const noexcept {

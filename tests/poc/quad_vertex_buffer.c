@@ -2,9 +2,12 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #define Direct3DCreate9 DfdSdkDirect3DCreate9
+#define Direct3DCreate9Ex DfdSdkDirect3DCreate9Ex
 #include <d3d9.h>
 #undef Direct3DCreate9
+#undef Direct3DCreate9Ex
 __declspec(dllimport) IDirect3D9* WINAPI Direct3DCreate9(UINT sdk);
+__declspec(dllimport) HRESULT WINAPI Direct3DCreate9Ex(UINT sdk, IDirect3D9Ex** out);
 
 typedef HRESULT (STDMETHODCALLTYPE *ClearWords)(
     IDirect3DDevice9*, DWORD, const D3DRECT*, DWORD, D3DCOLOR, DWORD, DWORD);
@@ -36,7 +39,14 @@ void __cdecl entrada(void) {
     window = CreateWindowExA(0, "STATIC", "DFDRecomp - Quad com vertex buffer",
         WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 640, 480, NULL, NULL, NULL, NULL);
     if (!window) ExitProcess(1);
+#ifdef DFD_TEST_D3D9EX
+    IDirect3D9Ex* factory_ex;
+    IDirect3DDevice9Ex* device_ex;
+    CHECK(Direct3DCreate9Ex(D3D_SDK_VERSION, &factory_ex), 2);
+    d3d = (IDirect3D9*)factory_ex;
+#else
     d3d = Direct3DCreate9(D3D_SDK_VERSION);
+#endif
     if (!d3d) ExitProcess(2);
 
     params.BackBufferWidth = 640;
@@ -47,8 +57,14 @@ void __cdecl entrada(void) {
     params.hDeviceWindow = window;
     params.Windowed = TRUE;
 
+#ifdef DFD_TEST_D3D9EX
+    CHECK(IDirect3D9Ex_CreateDeviceEx(factory_ex, 0, D3DDEVTYPE_HAL, window,
+        D3DCREATE_SOFTWARE_VERTEXPROCESSING, &params, NULL, &device_ex), 3);
+    device = (IDirect3DDevice9*)device_ex;
+#else
     CHECK(IDirect3D9_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, window,
         D3DCREATE_SOFTWARE_VERTEXPROCESSING, &params, &device), 3);
+#endif
     CHECK(IDirect3DDevice9_CreateVertexBuffer(device, sizeof(vertices),
         D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, FVF, D3DPOOL_DEFAULT, &buffer, NULL), 4);
     CHECK(IDirect3DVertexBuffer9_Lock(buffer, 0, 0, &shadow, D3DLOCK_DISCARD), 5);
@@ -68,7 +84,11 @@ void __cdecl entrada(void) {
         CHECK(IDirect3DDevice9_BeginScene(device), 12);
         CHECK(IDirect3DDevice9_DrawPrimitive(device, D3DPT_TRIANGLELIST, 0, 2), 13);
         CHECK(IDirect3DDevice9_EndScene(device), 14);
+#ifdef DFD_TEST_D3D9EX
+        CHECK(IDirect3DDevice9Ex_PresentEx(device_ex, NULL, NULL, NULL, NULL, 0), 15);
+#else
         CHECK(IDirect3DDevice9_Present(device, NULL, NULL, NULL, NULL), 15);
+#endif
         Sleep(16);
     }
     IDirect3DDevice9_SetStreamSource(device, 0, NULL, 0, 0);

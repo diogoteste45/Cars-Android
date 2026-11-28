@@ -45,7 +45,12 @@ struct MockBuffer : Interface {
 using MockVertexBuffer = MockBuffer<IDirect3DVertexBuffer9>;
 using MockIndexBuffer = MockBuffer<IDirect3DIndexBuffer9>;
 
-struct MockDevice : IDirect3DDevice9 {
+struct MockDevice : IDirect3DDevice9Ex {
+    DWORD ex_flags = 0;
+    HRESULT PresentEx(const RECT* src, const RECT* dst, HWND wnd, const void* dirty, DWORD flags) override {
+        ex_flags = flags;
+        return Present(src, dst, wnd, dirty);
+    }
     MockIndexBuffer* index = nullptr;
     unsigned indexed_draws = 0;
     HRESULT CreateIndexBuffer(UINT size, DWORD, D3DFORMAT format, D3DPOOL,
@@ -105,7 +110,15 @@ struct MockDevice : IDirect3DDevice9 {
 };
 #undef S
 #define S(n) HRESULT p##n() override { return -1; }
-struct MockD3D9 : IDirect3D9 {
+struct MockD3D9 : IDirect3D9Ex {
+    HRESULT CreateDeviceEx(UINT a, D3DDEVTYPE t, HWND f, DWORD fl, D3DPRESENT_PARAMETERS* p,
+                           D3DDISPLAYMODEEX* mode, IDirect3DDevice9Ex** out) override {
+        CHECK(mode == nullptr);
+        IDirect3DDevice9* legacy = nullptr;
+        const auto hr = CreateDevice(a, t, f, fl, p, &legacy);
+        *out = static_cast<IDirect3DDevice9Ex*>(legacy);
+        return hr;
+    }
     ULONG ref = 1; D3DPRESENT_PARAMETERS pp{}; HWND focus = nullptr; DWORD flags = 0; UINT adapter = 9; D3DDEVTYPE type{}; MockDevice* dev = nullptr; D3DPRESENT_PARAMETERS pp_after{};
     MockD3D9() { ++live_objects; } ~MockD3D9() { --live_objects; }
     HRESULT QueryInterface(const void*, void**) override { return -1; }
@@ -223,5 +236,27 @@ int main() {
     CHECK(dfd_load32(b, dev) == 0);                                            // vtbl zerada após o último Release
     CHECK(call_stdcall(c, b, dfd_load32(b, vt + 8), {d3d}, RET) == 0);
     CHECK(live_objects == 0 && rt.com.empty());
+
+    rt.verify = false;
+    rt.create_d3d9_ex = [&](unsigned sdk, void*& out) {
+        CHECK(sdk == D3D_SDK_VERSION);
+        mock = new MockD3D9;
+        out = static_cast<IDirect3D9Ex*>(mock);
+        return D3D_OK;
+    };
+    const u32 create_ex = alloc_thunk(rt, imp.at("d3d9.dll!direct3dcreate9ex"));
+    CHECK(call_stdcall(c, b, create_ex, {32, 0}, RET) == rejected);
+    CHECK(call_stdcall(c, b, create_ex, {32, outp}, RET) == D3D_OK);
+    const u32 ex = dfd_load32(b, outp);
+    CHECK(rt.com.at(ex).extended);
+    CHECK(invoke(ex, 20, {ex, 0, 1, hwnd, 0x20, pp, 0, outp}) == D3D_OK);
+    const u32 device_ex = dfd_load32(b, outp);
+    CHECK(rt.com.at(device_ex).extended && dfd_load32(b, pp + 28) == hwnd);
+    CHECK(invoke(device_ex, 121, {device_ex, 0, 0, hwnd, 0, 0x2}) == D3D_OK);
+    CHECK(mock->dev->ex_flags == 0x2 && mock->dev->present_wnd == &win.dummy);
+    CHECK(invoke(device_ex, 2, {device_ex}) == 0);
+    CHECK(invoke(ex, 2, {ex}) == 0);
+    CHECK(live_objects == 0 && rt.com.empty());
+    std::puts("OK: Direct3DCreate9Ex, CreateDeviceEx e PresentEx via x86_icall");
     std::puts("OK: HLE D3D9 (mock) — 120 frames, convenção stdcall, conversão de PP, handles, traps");
 }

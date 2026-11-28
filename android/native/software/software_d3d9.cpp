@@ -161,6 +161,11 @@ struct DxvkD3d9::Impl {};
 DxvkD3d9::DxvkD3d9(const char*) : impl_(std::make_unique<Impl>()) {}
 DxvkD3d9::~DxvkD3d9() = default;
 
+std::int32_t DxvkD3d9::create_instance_ex(unsigned, IDirect3D9Ex*& out) const {
+    out = nullptr;
+    throw std::runtime_error("O backend CPU não implementa Direct3DCreate9Ex");
+}
+
 IDirect3D9* DxvkD3d9::create_instance(unsigned sdk) const {
     return sdk == D3D_SDK_VERSION ? new software::Factory : nullptr;
 }
