@@ -63,7 +63,7 @@ jobs:
 
   cars-bringup:
     if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == 'dcb11bfa8e13db5a101a5ca9c195a53b795890ef')) && github.ref == 'refs/heads/cars-marco-0' && github.repository == 'diogoteste45/DFDRecomp' && github.event.repository.private
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '22c9def74b47a931b3fbe47edb827ba650b8bf16')) && github.ref == 'refs/heads/cars-marco-0' && github.repository == 'diogoteste45/DFDRecomp' && github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -94,7 +94,7 @@ jobs:
             > "$RUNNER_TEMP/cars-input/Cars.exe"
           python3 -c 'import sys; f = open(sys.argv[1], "rb"); sys.exit(f.read(2) != b"MZ")' \
             "$RUNNER_TEMP/cars-input/Cars.exe"
-      - name: Medir e compilar o C++ do Cars em Linux x64
+      - name: Medir o --emit e preservar o inventário
         run: |
           set -euo pipefail
           sed 's/^max_instructions = 1000000$/max_instructions = 5000000/' \
@@ -102,12 +102,26 @@ jobs:
           bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
             --dfdrecomp "$PWD/build/dfdrecomp" \
             --config "$RUNNER_TEMP/cars-ci.toml" \
-            --timeout 900 \
+            --timeout 90 --emit-only \
             --out "$RUNNER_TEMP/cars-bringup.zip"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: cars-bringup
           path: ${{ runner.temp }}/cars-bringup.zip
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Compilar unidades do Cars em Linux x64 com orçamento limitado
+        run: |
+          CXX=clang++ bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
+            --dfdrecomp "$PWD/build/dfdrecomp" \
+            --config "$RUNNER_TEMP/cars-ci.toml" \
+            --timeout 90 --compile-budget 125 \
+            --out "$RUNNER_TEMP/cars-compilacao.zip"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cars-compilacao
+          path: ${{ runner.temp }}/cars-compilacao.zip
           retention-days: 3
           if-no-files-found: ignore

@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -22,10 +23,16 @@ def arguments():
     parser.add_argument("--dfdrecomp", type=Path, default=ROOT / "build/dfdrecomp")
     parser.add_argument("--out", type=Path, default=Path("cars-bringup.zip"))
     parser.add_argument("--timeout", type=int, default=300, help="Segundos por comando")
+    parser.add_argument("--emit-only", action="store_true", help="Gera e mede o C++ sem compilar")
+    parser.add_argument("--compile-budget", type=int, help="Limite total da compilação em segundos")
     parser.add_argument("--run", action="store_true", help="Executa o PE localmente se não houver traps")
     parser.add_argument("--dxvk-library", type=Path)
     parser.add_argument("--dxvk-includes", help="Diretórios de headers do DXVK separados por ;")
     args = parser.parse_args()
+    if args.emit_only and args.run:
+        parser.error('--emit-only é incompatível com --run')
+    if args.compile_budget is not None and args.compile_budget < 1:
+        parser.error('--compile-budget deve ser positivo')
     if args.run and (not args.dxvk_library or not args.dxvk_includes):
         parser.error("--run exige --dxvk-library e --dxvk-includes")
     if args.out.exists() or args.out.is_symlink():
@@ -152,17 +159,25 @@ def analyse(args, work, output):
         summary.append(f"Headers gerados: {sum(header.stat().st_size for header in headers)} bytes")
         summary.append("Particionamento: " + ("múltiplas unidades" if len(sources) > 1 else
                                               "unidade única observada" if sources else "indisponível"))
+        print(f'--emit: código {emit}, {len(sources)} unidade(s), {cpp_total} bytes', flush=True)
         units = []
+        deadline = time.monotonic() + args.compile_budget if args.compile_budget else None
         for index, source in enumerate(sources):
+            remaining = max(0, int(deadline - time.monotonic())) if deadline is not None else args.timeout
+            if not args.emit_only and emit == 0 and remaining:
+                print(f"Compilando {source.name} ({index + 1}/{len(sources)})", flush=True)
             result = command([os.environ.get("CXX", "c++"), "-std=c++20", "-O0", "-c", source,
-                              "-o", work / f"unidade-{index}.o"], compiler_log, args.timeout) if emit == 0 else None
+                              "-o", work / f"unidade-{index}.o"], compiler_log, min(remaining, args.timeout)) if emit == 0 and not args.emit_only and remaining else None
             units.append((source.name, source.stat().st_size, result))
         (output / "unidades.tsv").write_text("Arquivo\tBytes\tCódigo do compilador\n" +
             "".join(f"{name}\t{size}\t{code}\n" for name, size, code in units), encoding="utf-8")
         successful = sum(code == 0 for _, _, code in units)
         summary.append(f"Host da compilação: {os.uname().machine}")
-        summary.append(f"Compilação C++ sem link: {successful}/{len(units)} unidade(s)")
-        if emit or traps is None or not units or successful != len(units):
+        if args.emit_only:
+            summary.append("Compilação C++: fora desta medição (--emit-only)")
+        else:
+            summary.append(f"Compilação C++ sem link: {successful}/{len(units)} unidade(s)")
+        if emit or traps is None or not units or (not args.emit_only and successful != len(units)):
             status = 1
 
         if args.run and status == 0 and traps == 0:
