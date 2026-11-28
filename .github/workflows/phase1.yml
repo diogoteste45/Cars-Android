@@ -62,7 +62,7 @@ jobs:
           if-no-files-found: error
 
   cars-bringup:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/cars-marco-0' && github.repository == 'diogoteste45/DFDRecomp' && github.event.repository.private
+    if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'CI Cars: medir entrada privada'))) && github.ref == 'refs/heads/cars-marco-0' && github.repository == 'diogoteste45/DFDRecomp' && github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -76,16 +76,16 @@ jobs:
         run: |
           cmake -S . -B build -DDFD_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target dfdrecomp --parallel 2
-      - name: Baixar o Cars.exe do rascunho privado
+      - name: Baixar o Cars.exe da release privada
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
           asset=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq \
-            '.[] | select(.draft and .tag_name == "cars-bringup-input") | .assets[] | select(.name == "Cars.exe") | .id')
+            '.[] | select(.tag_name == "cars-bringup-input") | .assets[] | select(.name == "Cars.exe") | .id')
           if [[ ! $asset =~ ^[0-9]+$ ]]; then
-            echo "::error::Envie exatamente um Cars.exe no rascunho cars-bringup-input deste repositório."
+            echo "::error::Envie exatamente um Cars.exe na release cars-bringup-input deste repositório."
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/cars-input"
