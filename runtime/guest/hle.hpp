@@ -56,6 +56,12 @@ struct Runtime {
     std::function<void*(unsigned)> create_d3d9;       // devolve IDirect3D9* nativo (uma referência nova)
     u32 heap = 0x10000000, heap_end = 0x10100000;     // objetos e vtables do convidado
     struct Module { std::string name; u32 references; };
+    struct HeapBlock { u32 owner, capacity, size; };
+    static constexpr u32 process_heap = 0x7C000000;
+    u32 heap_arena_begin = 0x11000000, heap_arena_end = 0x13000000;
+    u32 next_heap = process_heap + 1;
+    std::map<u32, HeapBlock> heap_blocks;
+    std::map<u32, u32> heap_limits{{process_heap, 0}};
     u32 image_base = 0, command_line = 0;
     std::string image_name;
     std::map<std::string, X86Handler> exports;

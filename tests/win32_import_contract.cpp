@@ -31,6 +31,8 @@ int main() {
     X86Dispatch dispatch;
     Runtime runtime;
     WindowTest window;
+    runtime.heap_arena_begin = 0x2000;
+    runtime.heap_arena_end = 0xa000;
     runtime.window = &window;
     runtime.table = &dispatch;
     runtime.image_base = 0x400000;
@@ -103,6 +105,30 @@ int main() {
             expected = 512;
         } else if(key.ends_with("!getstartupinfoa")) {
             set(0, 0x11000);
+        } else if(key.ends_with("!getprocessheap")) {
+            expected = Runtime::process_heap;
+        } else if(key.ends_with("!heapcreate")) {
+            expected = Runtime::process_heap + 1;
+        } else if(key.ends_with("!heapalloc")) {
+            set(0, Runtime::process_heap + 1);
+            set(1, 8);
+            set(2, 19);
+            std::memset(b + 0x2000, 0xff, 40);
+            expected = 0x2000;
+        } else if(key.ends_with("!heaprealloc")) {
+            set(0, Runtime::process_heap + 1);
+            set(1, 8);
+            set(2, 0x2000);
+            set(3, 40);
+            b[0x2000] = 0x21;
+            expected = 0x2000;
+        } else if(key.ends_with("!heapsize") || key.ends_with("!heapfree")) {
+            set(0, Runtime::process_heap + 1);
+            set(2, 0x2000);
+            expected = key.ends_with("!heapsize") ? 40 : 1;
+        } else if(key.ends_with("!heapdestroy")) {
+            set(0, Runtime::process_heap + 1);
+            expected = 1;
         } else if(!key.ends_with("!sleep") && !key.ends_with("!exitprocess")) {
             throw std::runtime_error("Falta cenário de teste para " + key);
         }
@@ -115,6 +141,8 @@ int main() {
             return;
         }
         clear();
+        if (key.ends_with("!heapalloc")) assert(b[0x2000] == 0 && b[0x2012] == 0 && b[0x2013] == 0xff);
+        if (key.ends_with("!heaprealloc")) assert(b[0x2000] == 0x21 && b[0x2013] == 0 && b[0x2027] == 0);
         assert(ctx.esp == 68 + 4 * argc && ctx.eip_atual == 0x12345678 && ctx.eax == expected);
         if(key.ends_with("!getmodulefilenamea"))
             assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), runtime.image_name.c_str()) == 0);

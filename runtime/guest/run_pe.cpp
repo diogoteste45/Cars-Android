@@ -67,6 +67,9 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         dfd_store32(rt.base, teb + 0x30, peb);
         dfd_store32(rt.base, peb + 0x08, pe.image_base);
         gs.map_rw(rt.heap, rt.heap_end - rt.heap);             // objetos COM e vtables
+        if (pe.image_base < rt.heap_arena_end && u64(pe.image_base) + pe.image_size > rt.heap_arena_begin)
+            throw std::runtime_error("Imagem PE sobrepõe a arena dos heaps convidados");
+        gs.map_rw(rt.heap_arena_begin, rt.heap_arena_end - rt.heap_arena_begin);
         const auto command_line = "\"" + rt.image_name + "\"";
         if (command_line.size() + 1 > rt.heap_end - rt.heap)
             throw std::runtime_error("Linha de comando não cabe no heap convidado");

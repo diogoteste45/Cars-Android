@@ -1,5 +1,6 @@
 #include "hle.hpp"
 #include <chrono>
+#include <algorithm>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -171,6 +172,102 @@ void GetStartupInfoA(X86Context& c, std::uint8_t* b) {
     std::memset(b + address, 0, size);
     dfd_store32(b, address, size);
     ret(c, b, 0, 1);
+}
+constexpr u32 heap_zero_memory = 8;
+constexpr u32 heap_in_place = 16;
+void check_heap_flags(u32 flags, u32 allowed, const char* api) {
+    if (flags & ~allowed) throw std::runtime_error(std::string(api) + ": flags de heap sem suporte");
+}
+u32 heap_capacity(u32 size) {
+    if (size > rt().heap_arena_end - rt().heap_arena_begin) return 0;
+    return (std::max(size, 1u) + 7) & ~7u;
+}
+bool heap_has_room(u32 owner, u32 capacity, u32 credit = 0) {
+    const auto limit = rt().heap_limits.find(owner);
+    if (limit == rt().heap_limits.end() || !capacity) return false;
+    if (!limit->second) return true;
+    std::uint64_t used = 0;
+    for (const auto& [a, block] : rt().heap_blocks)
+        if (block.owner == owner) used += block.capacity;
+    return used - credit + capacity <= limit->second;
+}
+u32 find_heap_gap(u32 capacity) {
+    auto address = rt().heap_arena_begin;
+    for (const auto& [a, block] : rt().heap_blocks) {
+        if (capacity <= a - address) return address;
+        address = a + block.capacity;
+    }
+    return capacity <= rt().heap_arena_end - address ? address : 0;
+}
+void GetProcessHeap(X86Context& c, std::uint8_t* b) { ret(c, b, Runtime::process_heap, 0); }
+void HeapCreate(X86Context& c, std::uint8_t* b) {
+    check_heap_flags(arg(c, b, 0), 1, "HeapCreate");
+    const auto initial = arg(c, b, 1), maximum = arg(c, b, 2);
+    if (maximum && initial > maximum) return fail(c, b, 87, 3);
+    if (initial > rt().heap_arena_end - rt().heap_arena_begin) return fail(c, b, 8, 3);
+    const auto handle = rt().next_heap++;
+    rt().heap_limits.emplace(handle, maximum);
+    ret(c, b, handle, 3);
+}
+void HeapDestroy(X86Context& c, std::uint8_t* b) {
+    const auto owner = arg(c, b, 0);
+    if (owner == Runtime::process_heap || !rt().heap_limits.erase(owner)) return fail(c, b, 6, 1);
+    std::erase_if(rt().heap_blocks, [owner](const auto& item) { return item.second.owner == owner; });
+    ret(c, b, 1, 1);
+}
+void HeapAlloc(X86Context& c, std::uint8_t* b) {
+    const auto owner = arg(c, b, 0), flags = arg(c, b, 1), size = arg(c, b, 2);
+    check_heap_flags(flags, 1 | heap_zero_memory, "HeapAlloc");
+    const auto capacity = heap_capacity(size);
+    const auto address = heap_has_room(owner, capacity) ? find_heap_gap(capacity) : 0;
+    if (address) {
+        rt().heap_blocks.emplace(address, Runtime::HeapBlock{owner, capacity, size});
+        if (flags & heap_zero_memory) std::memset(b + address, 0, size);
+    }
+    ret(c, b, address, 3);
+}
+void HeapFree(X86Context& c, std::uint8_t* b) {
+    const auto owner = arg(c, b, 0), flags = arg(c, b, 1), address = arg(c, b, 2);
+    check_heap_flags(flags, 1, "HeapFree");
+    const auto block = rt().heap_blocks.find(address);
+    if (block == rt().heap_blocks.end() || block->second.owner != owner) return fail(c, b, 87, 3);
+    rt().heap_blocks.erase(block);
+    ret(c, b, 1, 3);
+}
+void HeapSize(X86Context& c, std::uint8_t* b) {
+    const auto owner = arg(c, b, 0), flags = arg(c, b, 1), address = arg(c, b, 2);
+    check_heap_flags(flags, 1, "HeapSize");
+    const auto block = rt().heap_blocks.find(address);
+    if (block == rt().heap_blocks.end() || block->second.owner != owner) {
+        dfd_store32(b, dfd_fs_base(c) + 0x34, 87);
+        return ret(c, b, 0xffffffffu, 3);
+    }
+    ret(c, b, block->second.size, 3);
+}
+void HeapReAlloc(X86Context& c, std::uint8_t* b) {
+    const auto owner = arg(c, b, 0), flags = arg(c, b, 1);
+    const auto address = arg(c, b, 2), size = arg(c, b, 3);
+    check_heap_flags(flags, 1 | heap_zero_memory | heap_in_place, "HeapReAlloc");
+    auto block = rt().heap_blocks.find(address);
+    if (block == rt().heap_blocks.end() || block->second.owner != owner) return ret(c, b, 0, 4);
+    const auto old = block->second;
+    const auto capacity = heap_capacity(size);
+    if (!heap_has_room(owner, capacity, old.capacity)) return ret(c, b, 0, 4);
+    const auto next = std::next(block);
+    const auto end = next == rt().heap_blocks.end() ? rt().heap_arena_end : next->first;
+    auto destination = address;
+    if (capacity > end - address) {
+        destination = flags & heap_in_place ? 0 : find_heap_gap(capacity);
+        if (!destination) return ret(c, b, 0, 4);
+        std::memcpy(b + destination, b + address, old.size);
+        rt().heap_blocks.emplace(destination, Runtime::HeapBlock{owner, capacity, size});
+        rt().heap_blocks.erase(block);
+    } else {
+        block->second = {owner, capacity, size};
+    }
+    if ((flags & heap_zero_memory) && size > old.size)
+        std::memset(b + destination + old.size, 0, size - old.size);
+    ret(c, b, destination, 4);
 }
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
