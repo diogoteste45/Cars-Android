@@ -1,7 +1,7 @@
 """Medições locais do Marco 0, sem incluir o PE ou os fontes gerados no ZIP."""
 
 import argparse
-from collections import Counter, defaultdict
+from collections import deque, Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -193,15 +193,16 @@ def analyse(args, work, output):
         summary.append("Particionamento: " + ("múltiplas unidades" if len(sources) > 1 else
                                               "unidade única observada" if sources else "indisponível"))
         print(f'--emit: código {emit}, {len(sources)} unidade(s), {cpp_total} bytes', flush=True)
+        separate_compile = not (args.emit_only or args.probe_startup)
         deadline = time.monotonic() + args.compile_budget if args.compile_budget else None
         def compile_unit(item):
             index, source = item
             unit_log = work / f"compilacao-{index}.log"
             remaining = max(0, int(deadline - time.monotonic())) if deadline is not None else args.timeout
-            if not args.emit_only and emit == 0 and remaining:
+            if separate_compile and emit == 0 and remaining:
                 print(f"Compilando {source.name} ({index + 1}/{len(sources)})", flush=True)
             result = command([os.environ.get("CXX", "c++"), "-std=c++20", "-O0", "-c", source,
-                              "-o", work / f"unidade-{index}.o"], unit_log, min(remaining, args.timeout)) if emit == 0 and not args.emit_only and remaining else None
+                              "-o", work / f"unidade-{index}.o"], unit_log, min(remaining, args.timeout)) if emit == 0 and separate_compile and remaining else None
             return source.name, source.stat().st_size, result
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             units = list(pool.map(compile_unit, enumerate(sources)))
@@ -217,9 +218,11 @@ def analyse(args, work, output):
         summary.append(f"Host da compilação: {os.uname().machine}")
         if args.emit_only:
             summary.append("Compilação C++: fora desta medição (--emit-only)")
+        elif args.probe_startup:
+            summary.append("Compilação C++: integrada ao build do runner para evitar recompilar as unidades.")
         else:
             summary.append(f"Compilação C++ sem link: {successful}/{len(units)} unidade(s)")
-        if emit or traps is None or not units or (not args.emit_only and successful != len(units)):
+        if emit or traps is None or not units or (separate_compile and successful != len(units)):
             status = 1
 
         if args.run and status == 0 and (traps == 0 or args.probe_startup):
@@ -227,12 +230,15 @@ def analyse(args, work, output):
             config = command(["cmake", "-S", ROOT / "runtime", "-B", build,
                               "-DDFD_BUILD_POC_RUN=ON", f"-DDFD_GENERATED_DIR={generated}",
                               f"-DDFD_DXVK_NATIVE_INCLUDE_DIRS={args.dxvk_includes}"], execute_log, args.timeout)
-            result = config or command(["cmake", "--build", build, "--target", "dfd_poc_run", "--parallel", "2"],
+            result = config or command(["cmake", "--build", build, "--target", "dfd_poc_run", "--parallel", str(args.jobs)],
                                        execute_log, args.timeout)
             if not result:
                 env = {**os.environ, "DFD_TRACE": "1"}
                 result = command([build / "dfd_poc_run", args.exe.resolve(), args.dxvk_library.resolve()],
                                  execute_log, args.timeout, cwd=args.exe.resolve().parent, env=env)
+            with execute_log.open(encoding="utf-8", errors="replace") as log:
+                last_calls = deque((line for line in log if line.startswith("[API] ")), maxlen=200)
+            (output / "ultimas-apis.log").write_text("".join(last_calls), encoding="utf-8")
             summary.append(f"Execução do runner: código {result}")
             status |= int(result != 0)
         else:

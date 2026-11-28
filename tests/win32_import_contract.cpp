@@ -85,6 +85,20 @@ int main() {
             set(0, 0x7d000000);
             set(1, 0x11000);
             expected = runtime.thunk;
+        } else if(key.ends_with("!getmodulefilenamea")) {
+            set(1, 0x11000);
+            set(2, 256);
+            expected = static_cast<u32>(runtime.image_name.size());
+        } else if(key.ends_with("!getcurrentprocess")) {
+            expected = 0xffffffffu;
+        } else if(key.ends_with("!getcurrentthread")) {
+            expected = 0xfffffffeu;
+        } else if(key.ends_with("!getcurrentprocessid")) {
+            dfd_store32(b, ctx.fs_base + 0x20, 4);
+            expected = 4;
+        } else if(key.ends_with("!getcurrentthreadid")) {
+            dfd_store32(b, ctx.fs_base + 0x24, 8);
+            expected = 8;
         } else if(key.ends_with("!getcommandlinea")) {
             expected = 512;
         } else if(key.ends_with("!getstartupinfoa")) {
@@ -102,6 +116,8 @@ int main() {
         }
         clear();
         assert(ctx.esp == 68 + 4 * argc && ctx.eip_atual == 0x12345678 && ctx.eax == expected);
+        if(key.ends_with("!getmodulefilenamea"))
+            assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), runtime.image_name.c_str()) == 0);
         if(key.ends_with("!getstartupinfoa")) assert(dfd_load32(b, 0x11000) == 68);
         if(key.ends_with("!setlasterror")) assert(dfd_load32(b, ctx.fs_base + 0x34) == 29);
         if(key.ends_with("!getversionexa")) assert(dfd_load32(b, 0x11000 + 12) == 2600);

@@ -9,6 +9,19 @@
 #include <filesystem>
 
 namespace {
+void log_registers(const X86Context& ctx) {
+    std::cerr << std::hex << " EIP=0x" << ctx.eip_atual << " EAX=0x" << ctx.eax
+              << " EBX=0x" << ctx.ebx << " ECX=0x" << ctx.ecx << " EDX=0x" << ctx.edx
+              << " ESI=0x" << ctx.esi << " EDI=0x" << ctx.edi << " EBP=0x" << ctx.ebp
+              << " ESP=0x" << ctx.esp << std::dec << '\n';
+}
+void trace_api(const X86Context& ctx, std::uint32_t target) {
+    const auto& labels = dfd::hle::g_rt->api_labels;
+    const auto it = labels.find(target);
+    if (it == labels.end()) return;
+    std::cerr << "[API] " << it->second;
+    log_registers(ctx);
+}
 void missing_import(X86Context& ctx, std::uint8_t*) {
     const auto& pending = dfd::hle::g_rt->unresolved_imports;
     const auto it = pending.find(ctx.indirect_target);
@@ -49,6 +62,8 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         dfd_store32(rt.base, teb + 0x04, stack_base);
         dfd_store32(rt.base, teb + 0x08, stack_limit);
         dfd_store32(rt.base, teb + 0x18, teb);
+        dfd_store32(rt.base, teb + 0x20, 4);                  // ID do processo convidado
+        dfd_store32(rt.base, teb + 0x24, 8);                  // ID da thread inicial
         dfd_store32(rt.base, teb + 0x30, peb);
         dfd_store32(rt.base, peb + 0x08, pe.image_base);
         gs.map_rw(rt.heap, rt.heap_end - rt.heap);             // objetos COM e vtables
@@ -97,15 +112,19 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
             if (it != imports.end()) {
                 auto [thunk, inserted] = rt.import_thunks.try_emplace(it->first, 0);
                 if (inserted) thunk->second = hle::alloc_thunk(rt, it->second);
+                if (rt.trace) rt.api_labels.try_emplace(thunk->second, imp.dll + "!" + imp.name);
                 dfd_store32(rt.base, imp.iat_va, thunk->second);
                 continue;
             }
             const auto thunk = hle::alloc_thunk(rt, &missing_import);
-            rt.unresolved_imports.emplace(thunk, imp.dll + "!" + imp.name);
+            const auto name = imp.dll + "!" + imp.name;
+            rt.unresolved_imports.emplace(thunk, name);
+            if (rt.trace) rt.api_labels.emplace(thunk, name);
             dfd_store32(rt.base, imp.iat_va, thunk);
         }
 
         X86Context ctx; ctx.dispatch = table.get(); ctx.fs_base = teb;
+        if (rt.trace) ctx.observe_icall = &trace_api;
         constexpr u32 sentinel = 0x7EFF0000;
         ctx.esp = stack_base - 0x10 - 4; dfd_store32(rt.base, ctx.esp, sentinel);
         auto entry = dfd_lookup(ctx, pe.image_base + pe.entry_rva);
@@ -118,6 +137,11 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
             if (ctx.eip_atual != sentinel) throw std::runtime_error("retorno do entry divergente");
             code = static_cast<int>(ctx.eax);
         } catch (const hle::GuestExit& e) { code = e.code; }
+        catch (const std::exception&) {
+            std::cerr << "[DFD] Estado na interrupção:";
+            log_registers(ctx);
+            throw;
+        }
         std::cerr << "[DFD] Presents=" << rt.presents << " verificados=" << rt.verified << " saída=" << code << '\n';
         if (rt.verify && (rt.verified != rt.presents || !rt.presents)) return 3;
         if (const char* expected = std::getenv("DFD_EXPECT_FRAMES"); expected && rt.verify) {

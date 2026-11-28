@@ -62,6 +62,7 @@ struct Runtime {
     std::unordered_map<u32, Module> modules;
     std::unordered_map<std::string, u32> import_thunks;
     u32 next_module = 0x7D000000;
+    std::unordered_map<u32, std::string> api_labels;
     std::unordered_map<u32, std::string> unresolved_imports;
     u32 thunk = 0x7F000000;                           // endereços sem memória: só chaves do dispatch
     std::unordered_map<u32, void*> hwnds; u32 next_hwnd = 0x00010000;

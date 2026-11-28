@@ -131,7 +131,35 @@ void GetProcAddress(X86Context& c, std::uint8_t* b) {
     }
     auto [thunk, inserted] = rt().import_thunks.try_emplace(key, 0);
     if (inserted) thunk->second = alloc_thunk(rt(), handler->second);
+    if (rt().trace) rt().api_labels.try_emplace(thunk->second, exact);
     ret(c, b, thunk->second, 2);
+}
+void GetModuleFileNameA(X86Context& c, std::uint8_t* b) {
+    const auto handle = arg(c, b, 0);
+    const auto output = arg(c, b, 1);
+    const auto capacity = arg(c, b, 2);
+    if (!output || !capacity) return fail(c, b, 122, 3);
+    std::string path;
+    if (!handle || handle == rt().image_base) path = rt().image_name;
+    else {
+        const auto module = rt().modules.find(handle);
+        if (module == rt().modules.end()) return fail(c, b, 6, 3);
+        path = "C:\\WINDOWS\\system32\\" + module->second.name;
+    }
+    if (capacity <= path.size()) {
+        std::memcpy(b + output, path.data(), capacity); // truncamento do perfil XP
+        return ret(c, b, capacity, 3);
+    }
+    std::memcpy(b + output, path.c_str(), path.size() + 1);
+    ret(c, b, static_cast<u32>(path.size()), 3);
+}
+void GetCurrentProcess(X86Context& c, std::uint8_t* b) { ret(c, b, 0xffffffffu, 0); }
+void GetCurrentThread(X86Context& c, std::uint8_t* b) { ret(c, b, 0xfffffffeu, 0); }
+void GetCurrentProcessId(X86Context& c, std::uint8_t* b) {
+    ret(c, b, dfd_load32(b, dfd_fs_base(c) + 0x20), 0);
+}
+void GetCurrentThreadId(X86Context& c, std::uint8_t* b) {
+    ret(c, b, dfd_load32(b, dfd_fs_base(c) + 0x24), 0);
 }
 void GetCommandLineA(X86Context& c, std::uint8_t* b) {
     ret(c, b, rt().command_line, 0);
