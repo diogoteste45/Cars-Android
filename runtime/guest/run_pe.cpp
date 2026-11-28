@@ -67,6 +67,13 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         } catch (const hle::GuestExit& e) { code = e.code; }
         std::cerr << "[DFD] Presents=" << rt.presents << " verificados=" << rt.verified << " saída=" << code << '\n';
         if (rt.verify && (rt.verified != rt.presents || !rt.presents)) return 3;
+        if (const char* expected = std::getenv("DFD_EXPECT_FRAMES"); expected && rt.verify) {
+            const auto count = std::strtoul(expected, nullptr, 10);
+            if (rt.presents != count || rt.verified != count) {
+                std::cerr << "[ERRO] Quantidade de quadros verificados divergente. Esperado: " << count << '\n';
+                return 3;
+            }
+        }
         return code;
     } catch (const std::exception& e) { std::cerr << "[ERRO] " << e.what() << '\n'; return 2; }
 }

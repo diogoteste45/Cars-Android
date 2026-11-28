@@ -11,6 +11,7 @@ import android.widget.TextView;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
@@ -29,7 +30,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     private static native String runSoftware(Surface surface, String pe);
     private static native String runPoC(Surface surface, String pe, String library,
-                                        String hooks, String driver, String mode);
+                                        String hooks, String driver, String mode, String diagnostics);
 
     protected int selectedRenderer() {
         return getIntent().getIntExtra(DriverLauncher.EXTRA_DRIVER, 2);
@@ -93,7 +94,15 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 File dxvk = new File(hooks, "libdxvk_d3d9.so");
                 if (!currentSurface.isValid()) message = "Superfície indisponível.";
                 else if (selection == SOFTWARE_RENDERER) message = runSoftware(currentSurface, fixture.getPath());
-                else message = runPoC(currentSurface, fixture.getPath(), dxvk.getPath(), hooks, driver, mode);
+                else {
+                    File diagnostics = new File(getFilesDir(), "diag");
+                    if (!diagnostics.isDirectory() && !diagnostics.mkdirs() && !diagnostics.isDirectory())
+                        throw new IllegalStateException("Pasta de diagnóstico indisponível");
+                    File attempt = Files.createTempDirectory(diagnostics.toPath(),
+                            System.currentTimeMillis() + "-" + (selection == 2 ? "vulkan" : "turnip") + "-").toFile();
+                    message = runPoC(currentSurface, fixture.getPath(), dxvk.getPath(), hooks, driver,
+                                         mode, attempt.getPath());
+                }
             } catch (Exception | LinkageError e) {
                 message = "Falha no teste. " + e.getMessage();
             }

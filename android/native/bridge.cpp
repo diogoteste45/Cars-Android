@@ -1,4 +1,5 @@
 #include "hle.hpp"
+#include "vulkan_diagnostics.hpp"
 
 #include <android/log.h>
 #include <android/native_window_jni.h>
@@ -40,26 +41,65 @@ struct ErrorLog {
 };
 
 std::string run(JNIEnv* env, jobject surface, const std::string& pe, const std::string& library, const std::string& hooks,
-                const std::string& driver, const std::string& mode) {
+                const std::string& driver, const std::string& mode, const std::string& directory) {
+    dfd::android::VulkanDiagnostics log(directory);
+    if (!log.ready()) return "Não foi possível abrir o arquivo de diagnóstico.";
+    log.record("Início", mode + " pacote=" + (driver.empty() ? "sistema" : driver));
     std::lock_guard lock(runtime_mutex);
     auto* native = ANativeWindow_fromSurface(env, surface);
     if (!native) return "Superfície indisponível.";
     AndroidWindow window(native);
 
-    if (setenv("DXVK_WSI_DRIVER", "Android", 1) != 0)
-        return "Falha ao configurar a superfície do DXVK.";
-    void* module = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
-    if (!module) {
-        const char* reason = dlerror();
-        return std::string("Falha ao carregar DXVK Native. ") + (reason ? reason : "");
-    }
+    if (setenv("DXVK_WSI_DRIVER", "Android", 1) != 0 ||
+        setenv("DXVK_LOG_PATH", directory.c_str(), 1) != 0 ||
+        setenv("DXVK_LOG_LEVEL", "debug", 1) != 0)
+        return "Falha ao configurar o DXVK.";
+
     struct Library {
         void* module;
         ~Library() { if (module) dlclose(module); }
-    } close_module{module};
+    };
+    const auto fail = [&](const std::string& message) {
+        log.record("Falha", message);
+        return mode + ": " + message;
+    };
+    Library tools{nullptr};
+    Library vulkan{nullptr};
+    if (driver.empty()) {
+        vulkan.module = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+    } else {
+        tools.module = dlopen((hooks + "/libadrenotools.so").c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (!tools.module) {
+            const char* error = dlerror();
+            return fail(error ? error : "Falha ao carregar libadrenotools.");
+        }
+        using OpenVulkan = void* (*)(int, int, const char*, const char*, const char*,
+                                    const char*, const char*, void**);
+        auto open = reinterpret_cast<OpenVulkan>(dlsym(tools.module, "adrenotools_open_libvulkan"));
+        if (!open) return fail("adrenotools_open_libvulkan indisponível.");
+        const std::string hooks_dir = hooks + "/";
+        const std::string driver_dir = driver + "/";
+        constexpr int custom_driver = 1; // ADRENOTOOLS_DRIVER_CUSTOM
+        vulkan.module = open(RTLD_NOW, custom_driver, nullptr, hooks_dir.c_str(),
+                             driver_dir.c_str(), "libvulkan_freedreno.so", nullptr, nullptr);
+    }
+    if (!vulkan.module) {
+        const char* error = dlerror();
+        return fail(error ? error : "Falha ao abrir o loader Vulkan.");
+    }
+    auto proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(vulkan.module, "vkGetInstanceProcAddr"));
+    if (!proc) return fail("vkGetInstanceProcAddr indisponível.");
+    log.probe(proc);
+    log.record("Inicialização", "Abrindo DXVK Native");
+    void* module = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!module) {
+        const char* reason = dlerror();
+        return fail(std::string("Falha ao carregar DXVK Native. ") + (reason ? reason : ""));
+    }
+    Library close_module{module};
     using SetWindow = void (*)(ANativeWindow*);
     auto set_window = reinterpret_cast<SetWindow>(dlsym(module, "dxvk_android_set_window"));
-    if (!set_window) return "DXVK Native sem suporte à janela Android.";
+    if (!set_window) return fail("DXVK Native sem suporte à janela Android.");
     set_window(native);
     struct ClearWindow {
         SetWindow callback;
@@ -68,71 +108,54 @@ std::string run(JNIEnv* env, jobject surface, const std::string& pe, const std::
 
     using SetVulkan = void (*)(PFN_vkGetInstanceProcAddr);
     auto set_vulkan = reinterpret_cast<SetVulkan>(dlsym(module, "dfd_dxvk_set_vulkan_proc"));
-    if (!set_vulkan) return "DXVK Native sem suporte à seleção Vulkan.";
-
-    auto attempt = [&](PFN_vkGetInstanceProcAddr proc, const char* label) {
-        set_vulkan(proc);
-        struct ResetVulkan {
-            SetVulkan callback;
-            ~ResetVulkan() { callback(nullptr); }
-        } reset{set_vulkan};
-        ErrorLog log;
-        const int code = dfd::hle::run_guest(pe.c_str(), library.c_str(), window);
-        const std::string detail = log.buffer.str();
-        __android_log_print(code == 0 ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
-                            "DFDRecomp", "%s (código %d): %s", label, code, detail.c_str());
-        return std::pair{code, detail};
-    };
+    using SetTerminateLog = void (*)(const char*);
+    auto set_terminate = reinterpret_cast<SetTerminateLog>(dlsym(module, "dfd_dxvk_set_terminate_log"));
+    if (!set_vulkan || !set_terminate) return fail("DXVK Native sem suporte ao diagnóstico Vulkan.");
+    set_vulkan(proc);
+    set_terminate((directory + "/terminate.log").c_str());
+    struct Reset {
+        SetVulkan vulkan;
+        SetTerminateLog terminate;
+        ~Reset() { terminate(nullptr); vulkan(nullptr); }
+    } reset{set_vulkan, set_terminate};
 
     setenv("DFD_VERIFY", "1", 1);
     setenv("DFD_VERIFY_TRIANGLE", "1", 1);
     setenv("DFD_EXPECT_MUL", "2", 1);
-    std::string turnip_error;
-    if (!driver.empty()) {
-        Library tools{dlopen((hooks + "/libadrenotools.so").c_str(), RTLD_NOW | RTLD_LOCAL)};
-        using OpenVulkan = void* (*)(int, int, const char*, const char*, const char*,
-                                    const char*, const char*, void**);
-        auto open = tools.module ? reinterpret_cast<OpenVulkan>(
-            dlsym(tools.module, "adrenotools_open_libvulkan")) : nullptr;
-        const std::string hooks_dir = hooks + "/";
-        const std::string driver_dir = driver + "/";
-        constexpr int custom_driver = 1; // ADRENOTOOLS_DRIVER_CUSTOM
-        Library vulkan{open ? open(RTLD_NOW, custom_driver, nullptr, hooks_dir.c_str(),
-                                   driver_dir.c_str(), "libvulkan_freedreno.so", nullptr, nullptr)
-                            : nullptr};
-        auto proc = vulkan.module ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(
-            dlsym(vulkan.module, "vkGetInstanceProcAddr")) : nullptr;
-        if (proc) {
-            const auto [code, detail] = attempt(proc, mode.c_str());
-            if (code == 0) return mode + " · triângulo verificado";
-            turnip_error = mode + " falhou. ";
-        } else turnip_error = "Falha ao carregar " + mode + ". ";
-        __android_log_print(ANDROID_LOG_WARN, "DFDRecomp", "%sTentando o Vulkan do sistema.",
-                            turnip_error.c_str());
+    setenv("DFD_EXPECT_FRAMES", "90", 1);
+    ErrorLog capture;
+    const int code = dfd::hle::run_guest(pe.c_str(), library.c_str(), window);
+    const std::string detail = capture.buffer.str();
+    log.record("Execução", "código=" + std::to_string(code) + "\n" + detail);
+    __android_log_print(code == 0 ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
+                        "DFDRecomp", "%s (código %d): %s", mode.c_str(), code, detail.c_str());
+    if (code == 0) {
+        log.record("Resultado", "OK driver=" + mode + " frames=90 verificados=90");
+        return mode + " · triângulo verificado";
     }
-
-    const auto [code, detail] = attempt(nullptr, "Vulkan do sistema");
-    if (code == 0) return turnip_error + "Vulkan do sistema · triângulo verificado";
     const auto last_error = detail.rfind("[ERRO]");
-    return turnip_error + "Vulkan do sistema falhou. " +
-           (last_error == std::string::npos ? "Consulte o logcat." : detail.substr(last_error));
+    return fail(last_error == std::string::npos
+        ? "Teste incompleto. Consulte o diagnóstico." : detail.substr(last_error));
 }
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_contatg_dfdrecomp_MainActivity_runPoC(JNIEnv* env, jclass, jobject surface,
                                             jstring pe, jstring library, jstring hooks,
-                                            jstring driver, jstring mode) {
+                                            jstring driver, jstring mode, jstring directory) {
     try {
         const auto pe_path = utf8(env, pe);
         const auto lib_path = utf8(env, library);
         const auto hooks_path = utf8(env, hooks);
         const auto driver_path = utf8(env, driver);
         const auto mode_name = utf8(env, mode);
+        const auto diag_path = utf8(env, directory);
         if (env->ExceptionCheck()) return nullptr;
         return env->NewStringUTF(run(env, surface, pe_path, lib_path, hooks_path,
-                                    driver_path, mode_name).c_str());
+                                    driver_path, mode_name, diag_path).c_str());
     } catch (const std::exception& e) {
         return env->NewStringUTF(e.what());
+    } catch (...) {
+        return env->NewStringUTF("Exceção nativa desconhecida. Consulte o diagnóstico.");
     }
 }
