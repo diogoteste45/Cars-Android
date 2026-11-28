@@ -5,7 +5,7 @@ import sys
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
 from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_EFLAGS, UC_X86_REG_ESP
 
-FORMAS = ["803bff","66833bff","833bff","3823","663903","3903","f60380","66f7030080","f70300000080","8423","668503","8503"]
+FORMAS = ["803bff","66833bff","833bff","3823","663903","3903","f60380","66f7030080","f70300000080","8423","668503","8503","800b80","66830b80","830b80","0823","660903","0903"]
 rng = random.Random(86)
 uc = Uc(UC_ARCH_X86, UC_MODE_32)
 uc.mem_map(0, 4096)

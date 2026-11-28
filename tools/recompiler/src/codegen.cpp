@@ -223,7 +223,8 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     out<<"  dfd_store32(base,"<<*mem_address(ins,ops[0])<<",";
     if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[1].reg.value); else out<<static_cast<u32>(ops[1].imm.value.u)<<"u";
     out<<");\n";
-   } else if((ins.mnemonic==ZYDIS_MNEMONIC_CMP || ins.mnemonic==ZYDIS_MNEMONIC_TEST) &&
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_CMP ||
+              ins.mnemonic==ZYDIS_MNEMONIC_TEST || ins.mnemonic==ZYDIS_MNEMONIC_OR) &&
              ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY &&
              (ops[0].size==8 || ops[0].size==16 || ops[0].size==32) &&
              mem_address(ins,ops[0]) &&
@@ -232,13 +233,20 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
                (reg(ops[1].reg.value) || subreg(ops[1].reg.value))))) {
     const auto width=ops[0].size;
     const bool cmp=ins.mnemonic==ZYDIS_MNEMONIC_CMP;
-    out<<"  (void)"<<(cmp?"dfd_arit_n":"dfd_logic_n")<<"(ctx,dfd_load_n(base,"
-       <<*mem_address(ins,ops[0])<<","<<(width/8)<<"u)"<<(cmp?",":" & ");
+    const bool write=ins.mnemonic==ZYDIS_MNEMONIC_OR;
+    const auto address=*mem_address(ins,ops[0]);
+    out<<"  ";
+    if(write) out<<"dfd_store_n(base,"<<address<<",";
+    else out<<"(void)";
+    out<<(cmp?"dfd_arit_n":"dfd_logic_n")<<"(ctx,dfd_load_n(base,"
+       <<address<<","<<(width/8)<<"u)"<<(cmp?",":write?" | ":" & ");
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)
      out<<static_cast<u32>(ops[1].imm.is_signed?static_cast<u32>(ops[1].imm.value.s):ops[1].imm.value.u)<<"u";
     else if(const auto* full=reg(ops[1].reg.value)) out<<"ctx."<<full;
     else out<<subread(*subreg(ops[1].reg.value));
-    out<<","<<width<<"u"<<(cmp?",true,false":"")<<");\n";
+    out<<","<<width<<"u"<<(cmp?",true,false":"")<<")";
+    if(write) out<<","<<(width/8)<<"u)";
+    out<<";\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_ADD || ins.mnemonic==ZYDIS_MNEMONIC_SUB || ins.mnemonic==ZYDIS_MNEMONIC_ADC || ins.mnemonic==ZYDIS_MNEMONIC_SBB || ins.mnemonic==ZYDIS_MNEMONIC_CMP) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && subreg(ops[0].reg.value) && (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==ops[0].size && subreg(ops[1].reg.value)) || (ops[1].size==ops[0].size && mem_address(ins,ops[1])))) {
     const auto dst=*subreg(ops[0].reg.value);const u32 mask=(dst.width==8?0xffu:0xffffu)<<dst.shift;
     out<<"  { const auto r = dfd_arit_n(ctx,"<<subread(dst)<<",";

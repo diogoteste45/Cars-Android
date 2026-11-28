@@ -44,8 +44,15 @@ extern "C" void __imp__sub_004010A8(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_004010B0(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_004010B3(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_004010B7(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_0040107C(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_00401096(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004010C5(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004010CA(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004010D5(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004010D9(X86Context&, std::uint8_t*);
+
 static int testar_flags_memoria() {
- const auto funcoes=std::array{__imp__sub_00401060,__imp__sub_00401065,__imp__sub_0040106A,__imp__sub_0040106E,__imp__sub_00401071,__imp__sub_00401075,__imp__sub_00401078,__imp__sub_00401090,__imp__sub_004010A8,__imp__sub_004010B0,__imp__sub_004010B3,__imp__sub_004010B7};
+ const auto funcoes=std::array{__imp__sub_00401060,__imp__sub_00401065,__imp__sub_0040106A,__imp__sub_0040106E,__imp__sub_00401071,__imp__sub_00401075,__imp__sub_00401078,__imp__sub_00401090,__imp__sub_004010A8,__imp__sub_004010B0,__imp__sub_004010B3,__imp__sub_004010B7,__imp__sub_0040107C,__imp__sub_00401096,__imp__sub_004010C5,__imp__sub_004010CA,__imp__sub_004010D5,__imp__sub_004010D9};
  unsigned forma, flags;
  std::uint32_t eax, dado;
  while(std::cin>>forma>>eax>>dado>>flags) {

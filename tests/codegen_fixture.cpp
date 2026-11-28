@@ -77,6 +77,18 @@ int main(int argc,char** argv){try {
    std::copy(std::begin(code),std::end(code),b.begin()+0x4b3); }
  { const unsigned char code[]={0x85,0x03,0xc3};
    std::copy(std::begin(code),std::end(code),b.begin()+0x4b7); }
+ { const unsigned char code[]={0x80,0x0b,0x80,0xc3};
+   std::copy(std::begin(code),std::end(code),b.begin()+0x47c); }
+ { const unsigned char code[]={0x66,0x83,0x0b,0x80,0xc3};
+   std::copy(std::begin(code),std::end(code),b.begin()+0x496); }
+ { const unsigned char code[]={0x83,0x0b,0x80,0xc3};
+   std::copy(std::begin(code),std::end(code),b.begin()+0x4c5); }
+ { const unsigned char code[]={0x08,0x23,0xc3};
+   std::copy(std::begin(code),std::end(code),b.begin()+0x4ca); }
+ { const unsigned char code[]={0x66,0x09,0x03,0xc3};
+   std::copy(std::begin(code),std::end(code),b.begin()+0x4d5); }
+ { const unsigned char code[]={0x09,0x03,0xc3};
+   std::copy(std::begin(code),std::end(code),b.begin()+0x4d9); }
  auto pe=dfd::Pe::parse(std::move(b));dfd::Analysis a;dfd::Function f;f.instructions={0x401000,0x401005,0x401007,0x40100a,0x40100b};a.functions.emplace(0x401000,std::move(f));
  dfd::Function unsupported;unsupported.instructions={0x401020};a.functions.emplace(0x401020,std::move(unsupported));
  dfd::Function stack_fn;stack_fn.instructions={0x401040,0x401041,0x401043,0x401044,0x401045,0x401046};a.functions.emplace(0x401040,std::move(stack_fn));
@@ -122,7 +134,13 @@ int main(int argc,char** argv){try {
  a.functions[0x4010b0].instructions={0x4010b0,0x4010b2};
  a.functions[0x4010b3].instructions={0x4010b3,0x4010b6};
  a.functions[0x4010b7].instructions={0x4010b7,0x4010b9};
- auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=45 || s.unsupported!=2) {
+ a.functions[0x40107c].instructions={0x40107c,0x40107f};
+ a.functions[0x401096].instructions={0x401096,0x40109a};
+ a.functions[0x4010c5].instructions={0x4010c5,0x4010c8};
+ a.functions[0x4010ca].instructions={0x4010ca,0x4010cc};
+ a.functions[0x4010d5].instructions={0x4010d5,0x4010d8};
+ a.functions[0x4010d9].instructions={0x4010d9,0x4010db};
+ auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=51 || s.unsupported!=2) {
   std::cerr<<"Funções: "<<s.functions<<"; traps: "<<s.unsupported<<'\n';
   std::cerr<<std::ifstream(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt").rdbuf();
   return 3;
