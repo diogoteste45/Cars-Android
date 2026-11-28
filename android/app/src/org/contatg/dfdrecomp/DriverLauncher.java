@@ -1,6 +1,7 @@
 package org.contatg.dfdrecomp;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
 import android.content.Intent;
@@ -11,8 +12,14 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.Spinner;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.InputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.RandomAccessFile;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.io.OutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -46,7 +53,7 @@ public final class DriverLauncher extends Activity {
         drivers.setId(101);
         drivers.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
                                              MainActivity.DRIVERS));
-        drivers.setSelection(3);
+        drivers.setSelection(2);
         layout.addView(drivers);
         test = new Button(this);
         test.setText("Testar driver");
@@ -65,6 +72,10 @@ public final class DriverLauncher extends Activity {
             startActivityForResult(create, SAVE_LOG);
         });
         layout.addView(export);
+        Button viewLog = new Button(this);
+        viewLog.setText("Ver diagnóstico");
+        viewLog.setOnClickListener(v -> showLog());
+        layout.addView(viewLog);
         status = new TextView(this);
         status.setText("Escolha o driver e toque em Testar driver.");
         status.setTextIsSelectable(true);
@@ -135,9 +146,63 @@ public final class DriverLauncher extends Activity {
                         : "O processo CPU encerrou durante o teste." + diagnostic(":cpu");
             fallbackMessage = fallbackMessage == null ? message : fallbackMessage + "\n" + message;
             status.setText(fallbackMessage);
-            if (request == REQUEST_SYSTEM) {
-                drivers.setSelection(3);
-                test.post(() -> openTest(3));
+
+        }
+    }
+
+    private File[] attempts() {
+        File[] dirs = new File(getFilesDir(), "diag").listFiles(File::isDirectory);
+        if (dirs == null) return new File[0];
+        Arrays.sort(dirs, Comparator.comparing(File::getName).reversed());
+        return dirs.length <= 12 ? dirs : Arrays.copyOf(dirs, 12);
+    }
+
+    private void showLog() {
+        new Thread(() -> {
+            StringBuilder report = new StringBuilder();
+            for (File dir : attempts()) {
+                if (report.length() >= 90000) break;
+                report.append(dir.getName()).append('\n');
+                for (String name : new String[] {"vulkan.jsonl", "d3d9.log", "terminate.log"}) {
+                    File path = new File(dir, name);
+                    if (!path.isFile()) continue;
+                    try (RandomAccessFile log = new RandomAccessFile(path, "r")) {
+                        long size = log.length();
+                        byte[] bytes = new byte[(int) Math.min(size, 24000)];
+                        log.seek(size - bytes.length);
+                        log.readFully(bytes);
+                        report.append(name).append('\n')
+                              .append(new String(bytes, StandardCharsets.UTF_8)).append('\n');
+                    } catch (IOException error) {
+                        report.append("Falha ao ler ").append(name).append('\n');
+                    }
+                }
+            }
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                TextView log = new TextView(this);
+                log.setPadding(24, 12, 24, 12);
+                log.setTextIsSelectable(true);
+                log.setText(report.length() == 0 ? "Nenhuma tentativa gravada." : report);
+                ScrollView scroll = new ScrollView(this);
+                scroll.addView(log);
+                new AlertDialog.Builder(this).setTitle("Diagnóstico Vulkan").setView(scroll)
+                    .setPositiveButton("Fechar", null).show();
+            });
+        }, "dfd-leitura-diagnostico").start();
+    }
+
+    private void exportAttempts(ZipOutputStream zip) throws IOException {
+        byte[] buffer = new byte[16384];
+        for (File dir : attempts()) {
+            for (String name : new String[] {"vulkan.jsonl", "d3d9.log", "terminate.log"}) {
+                File file = new File(dir, name);
+                if (!file.isFile()) continue;
+                try (InputStream input = new FileInputStream(file)) {
+                    zip.putNextEntry(new ZipEntry("diag/" + dir.getName() + "/" + name));
+                    for (int count; (count = input.read(buffer)) != -1;) zip.write(buffer, 0, count);
+                    zip.closeEntry();
+                }
             }
         }
     }
@@ -150,6 +215,19 @@ public final class DriverLauncher extends Activity {
                 zip.putNextEntry(new ZipEntry("resumo.txt"));
                 zip.write(summary.getBytes(StandardCharsets.UTF_8));
                 zip.closeEntry();
+                exportAttempts(zip);
+                if (Build.VERSION.SDK_INT >= 30) {
+                    ActivityManager manager = getSystemService(ActivityManager.class);
+                    StringBuilder exits = new StringBuilder();
+                    for (ApplicationExitInfo exit : manager.getHistoricalProcessExitReasons(getPackageName(), 0, 12)) {
+                        exits.append(exit.getTimestamp()).append(' ').append(exit.getProcessName())
+                             .append(" motivo=").append(exit.getReason()).append(" status=").append(exit.getStatus())
+                             .append(' ').append(exit.getDescription()).append('\n');
+                    }
+                    zip.putNextEntry(new ZipEntry("saidas-android.txt"));
+                    zip.write(exits.toString().getBytes(StandardCharsets.UTF_8));
+                    zip.closeEntry();
+                }
                 if (Build.VERSION.SDK_INT >= 31) {
                     ActivityManager manager = getSystemService(ActivityManager.class);
                     int index = 0;

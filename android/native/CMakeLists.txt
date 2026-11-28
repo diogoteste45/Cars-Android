@@ -9,6 +9,7 @@ if(NOT EXISTS "${DFD_GENERATED_DIR}/funcoes_0.cpp" OR NOT EXISTS "${DFD_DXVK_SOU
 endif()
 add_library(dfd_android SHARED
   bridge.cpp
+  vulkan_diagnostics.cpp
   "${DFD_ROOT}/runtime/graphics/dxvk_d3d9.cpp"
   "${DFD_ROOT}/runtime/guest/run_pe.cpp"
   "${DFD_ROOT}/runtime/guest/hle_win32.cpp"

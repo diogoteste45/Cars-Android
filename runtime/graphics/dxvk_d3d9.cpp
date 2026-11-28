@@ -11,6 +11,15 @@ struct DxvkD3d9::Impl {
     void* library = nullptr;
     IDirect3D9* d3d9 = nullptr;
     decltype(&Direct3DCreate9) create = nullptr;
+    const char* (*last_error)() = nullptr;
+
+    IDirect3D9* create_checked(unsigned sdk) const {
+        auto* result = create(sdk);
+        if (result) return result;
+        const char* detail = last_error ? last_error() : nullptr;
+        throw std::runtime_error(std::string("Direct3DCreate9 retornou nulo. ") +
+            (detail && *detail ? detail : "Consulte o log do DXVK e o driver Vulkan."));
+    }
 
     ~Impl() {
         if (d3d9) d3d9->Release();
@@ -38,15 +47,15 @@ DxvkD3d9::DxvkD3d9(const char* library_path) : impl_(std::make_unique<Impl>()) {
     if (!create) throw std::runtime_error("Exportação Direct3DCreate9 indisponível");
     impl_->create = create;
 
-    impl_->d3d9 = create(D3D_SDK_VERSION);
-    if (!impl_->d3d9)
-        throw std::runtime_error("Direct3DCreate9 retornou nulo. Consulte o log do DXVK e o driver Vulkan.");
+    impl_->last_error = reinterpret_cast<decltype(impl_->last_error)>(
+        dlsym(impl_->library, "dfd_dxvk_last_error"));
+    impl_->d3d9 = impl_->create_checked(D3D_SDK_VERSION);
 }
 
 DxvkD3d9::~DxvkD3d9() = default;
 
 IDirect3D9* DxvkD3d9::create_instance(unsigned sdk_version) const {
-    return impl_->create(sdk_version);
+    return impl_->create_checked(sdk_version);
 }
 
 IDirect3D9& DxvkD3d9::native() const noexcept {
