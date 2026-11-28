@@ -112,6 +112,19 @@ jobs:
           test "$rc" -eq 2
           grep -F '[DFD] Entrada PE 0x401000, imports sem HLE=1' build-poc/import-ausente.log
           grep -F 'Import sem HLE chamado: d3d9.dll!AusenteD3DTeste' build-poc/import-ausente.log
+          python3 - <<'PY'
+          from pathlib import Path
+          original = Path("build-poc/dfd_d3d9_poc.exe").read_bytes()
+          assert original.count(b"ExitProcess\0") == 1
+          Path("build-poc/import-exploratorio.exe").write_bytes(
+              original.replace(b"ExitProcess\0", b"CloseHandle\0"))
+          PY
+          rc=0
+          xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_TRACE=1 \
+            ./build-rt/dfd_poc_run build-poc/import-exploratorio.exe "$lib" --lenient-imports \
+            > build-poc/import-exploratorio.log 2>&1 || rc=$?
+          grep -F '[FALTA] kernel32.dll!CloseHandle (chamado de 0x' build-poc/import-exploratorio.log
+          test "$rc" -eq 0 || test "$rc" -eq 2
       - name: Recompilar e validar triângulo
         shell: bash
         run: |

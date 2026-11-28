@@ -175,6 +175,14 @@ int main() {
         } else if(key.ends_with("!sethandlecount")) {
             set(0, 64);
             expected = 64;
+        } else if(key.ends_with("!queryperformancecounter") || key.ends_with("!queryperformancefrequency")) {
+            set(0, 0x11000);
+            expected = 1;
+        } else if(key.ends_with("!getsystemtime") || key.ends_with("!getlocaltime") ||
+                  key.ends_with("!getsystemtimeasfiletime")) {
+            set(0, 0x11000);
+        } else if(key.ends_with("!gettickcount") || key.ends_with("!timegettime")) {
+            runtime.boot_time = std::chrono::steady_clock::now() - std::chrono::seconds(3);
         } else if(!key.ends_with("!sleep") && !key.ends_with("!exitprocess")) {
             throw std::runtime_error("Falta cenário de teste para " + key);
         }
@@ -200,6 +208,16 @@ int main() {
         if (key.ends_with("!setenvironmentvariablea")) assert(runtime.environment.at("TESTVAR") == "Teste");
         if (key.ends_with("!tlsfree")) assert(dfd_load32(b, ctx.fs_base + 0xe10) == 0);
         if (key.ends_with("!setstdhandle")) assert(runtime.std_handles[1] == Runtime::std_handle_base + 2);
+        if (key.ends_with("!queryperformancecounter")) assert(dfd_load32(b, 0x11000) > 0);
+        if (key.ends_with("!queryperformancefrequency"))
+            assert(dfd_load32(b, 0x11000) == 10000000 && dfd_load32(b, 0x11004) == 0);
+        if (key.ends_with("!getsystemtime") || key.ends_with("!getlocaltime"))
+            assert(dfd_load_n(b, 0x11000, 2) >= 2020 && dfd_load_n(b, 0x1100e, 2) < 1000);
+        if (key.ends_with("!getsystemtimeasfiletime")) assert(dfd_load32(b, 0x11004) != 0);
+        if (key.ends_with("!gettickcount") || key.ends_with("!timegettime")) {
+            assert(ctx.eax >= 3000 && ctx.eax < 4000);
+            expected = ctx.eax;
+        }
         assert(ctx.esp == 68 + 4 * argc && ctx.eip_atual == 0x12345678 && ctx.eax == expected);
         if(key.ends_with("!getmodulefilenamea"))
             assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), runtime.image_name.c_str()) == 0);

@@ -2,6 +2,7 @@
 #include <chrono>
 #include <algorithm>
 #include <cstring>
+#include <ctime>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -452,6 +453,57 @@ void GetFileType(X86Context& c, std::uint8_t* b) {
 }
 // A contagem fixa de handles só existia no DOS; no Win32 o valor solicitado é retornado.
 void SetHandleCount(X86Context& c, std::uint8_t* b) { ret(c, b, arg(c, b, 0), 1); }
+void store_u64(std::uint8_t* b, u32 address, std::uint64_t value) {
+    dfd_store32(b, address, static_cast<u32>(value));
+    dfd_store32(b, address + 4, static_cast<u32>(value >> 32));
+}
+using ticks_100ns = std::chrono::duration<std::int64_t, std::ratio<1, 10000000>>;
+void QueryPerformanceCounter(X86Context& c, std::uint8_t* b) {
+    const auto output = arg(c, b, 0);
+    if (!output) return fail(c, b, 87, 1);
+    const auto elapsed = std::chrono::steady_clock::now() - rt().boot_time;
+    store_u64(b, output, std::chrono::duration_cast<ticks_100ns>(elapsed).count());
+    ret(c, b, 1, 1);
+}
+void QueryPerformanceFrequency(X86Context& c, std::uint8_t* b) {
+    const auto output = arg(c, b, 0);
+    if (!output) return fail(c, b, 87, 1);
+    store_u64(b, output, 10000000);
+    ret(c, b, 1, 1);
+}
+void GetTickCount(X86Context& c, std::uint8_t* b) {
+    const auto elapsed = std::chrono::steady_clock::now() - rt().boot_time;
+    ret(c, b, static_cast<u32>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()), 0);
+}
+void timeGetTime(X86Context& c, std::uint8_t* b) { GetTickCount(c, b); }
+void GetSystemTimeAsFileTime(X86Context& c, std::uint8_t* b) {
+    const auto output = arg(c, b, 0);
+    if (!output) throw std::runtime_error("GetSystemTimeAsFileTime: ponteiro nulo");
+    const auto unix_time = std::chrono::system_clock::now().time_since_epoch();
+    constexpr std::uint64_t windows_epoch = 116444736000000000ull;
+    store_u64(b, output, windows_epoch + std::chrono::duration_cast<ticks_100ns>(unix_time).count());
+    ret(c, b, 0, 1);
+}
+void system_time(X86Context& c, std::uint8_t* b, bool local) {
+    const auto output = arg(c, b, 0);
+    if (!output) throw std::runtime_error("SYSTEMTIME: ponteiro nulo");
+    const auto now = std::chrono::system_clock::now();
+    const auto second = std::chrono::floor<std::chrono::seconds>(now);
+    const auto unix_seconds = std::chrono::system_clock::to_time_t(second);
+    std::tm value{};
+    if (!(local ? localtime_r(&unix_seconds, &value) : gmtime_r(&unix_seconds, &value)))
+        throw std::runtime_error("Falha ao obter horário do sistema convidado");
+    const u32 fields[] = {
+        static_cast<u32>(value.tm_year + 1900), static_cast<u32>(value.tm_mon + 1),
+        static_cast<u32>(value.tm_wday), static_cast<u32>(value.tm_mday),
+        static_cast<u32>(value.tm_hour), static_cast<u32>(value.tm_min),
+        static_cast<u32>(value.tm_sec), static_cast<u32>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - second).count())};
+    for (u32 i = 0; i < 8; ++i) dfd_store_n(b, output + i * 2, fields[i], 2);
+    ret(c, b, 0, 1);
+}
+void GetSystemTime(X86Context& c, std::uint8_t* b) { system_time(c, b, false); }
+void GetLocalTime(X86Context& c, std::uint8_t* b) { system_time(c, b, true); }
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {
