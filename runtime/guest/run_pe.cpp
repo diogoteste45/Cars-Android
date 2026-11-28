@@ -96,6 +96,27 @@ void trace_winmain(X86Context& ctx, std::uint8_t* base) {
     }
     rt.winmain(ctx, base);
 }
+void trace_missing(const X86Context& ctx, const std::uint8_t* base, std::uint32_t target) {
+    const auto& rt = *dfd::hle::g_rt;
+    std::cerr << "[DFD] Alvo indireto 0x" << std::hex << target << " desde 0x" << ctx.eip_atual << std::dec;
+    for (const auto& section : rt.code_regions) {
+        if (target < section.first || target >= section.end) continue;
+        const auto offset = target - section.first;
+        std::cerr << ", seção " << section.name;
+        if (offset < section.original.size()) {
+            const auto bytes = std::min<std::size_t>(16, section.original.size() - offset);
+            unsigned changes = 0;
+            for (std::size_t i = 0; i < bytes; ++i)
+                changes += section.original[offset + i] != base[target + i];
+            std::cerr << ", bytes divergentes do PE=" << changes << '/' << bytes;
+        } else {
+            std::cerr << ", endereço sem bytes no arquivo";
+        }
+        std::cerr << '\n';
+        return;
+    }
+    std::cerr << ", fora das seções executáveis do PE\n";
+}
 void trace_api(const X86Context& ctx, std::uint32_t target) {
     const auto& labels = dfd::hle::g_rt->api_labels;
     const auto it = labels.find(target);
@@ -158,6 +179,7 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
             if (n) std::memcpy(gs.base + pe.image_base + s.rva, v.data(), n);
             if (s.executable()) {
                 const u32 b = pe.image_base + s.rva, e = b + std::max(s.virtual_size, s.raw_size);
+                rt.code_regions.push_back({s.name, b, e, v.first(n)});
                 rt.text_begin = rt.text_begin ? std::min(rt.text_begin, b) : b; rt.text_end = std::max(rt.text_end, e);
             }
         }
@@ -238,7 +260,10 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         }
 
         X86Context ctx; ctx.dispatch = table.get(); ctx.fs_base = teb;
-        if (rt.trace) ctx.observe_icall = &trace_api;
+        if (rt.trace) {
+            ctx.observe_icall = &trace_api;
+            ctx.observe_missing = &trace_missing;
+        }
         constexpr u32 sentinel = 0x7EFF0000;
         ctx.esp = stack_base - 0x10 - 4; dfd_store32(rt.base, ctx.esp, sentinel);
         rt.winmain_address = address_from_env("DFD_WINMAIN_VA");

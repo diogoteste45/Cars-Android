@@ -21,3 +21,4 @@
 | `ROR` ausente | Rotações, LOOP, PAUSE e testes de bit | `595e9a073a80` | Passou pelo trecho e tentou saltar para `0x96CFBA`, alvo ausente na descoberta. [Log](https://github.com/diogoteste45/DFDRecomp/actions/runs/46160091034/artifacts/15269119281) |
 | Alvo `0x96CFBA` ausente | Seed na descoberta do PE | `851d625e1bfe` | Alvo executado; parou em `SHL CL,3` no EIP `0x96D078`. [Log](https://github.com/diogoteste45/DFDRecomp/actions/runs/46160433756/artifacts/15269785687) |
 | `SHL CL,3` ausente | Shifts parciais, rotações em memória e bit scan | `68382b8295e8` | Passou pelos shifts e parou em `CPUID` no EIP `0x96D191` (folha 1). [Log](https://github.com/diogoteste45/DFDRecomp/actions/runs/46160719730/artifacts/15269462744) |
+| `CPUID` ausente | Perfil virtual e RDTSC | `9da100aa485b` | Testes do perfil passaram; sondagem terminou com código 2 e gerou [ZIP](https://github.com/diogoteste45/DFDRecomp/actions/runs/46161020839/artifacts/15270405440). |
