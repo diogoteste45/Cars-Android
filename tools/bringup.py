@@ -118,10 +118,13 @@ def analyse(args, work, output):
     compiler_log = output / "compilacao.log"
     execute_log = output / "execucao.log"
     timing = output / "tempo-emit.txt"
+    timer = shutil.which("time")
     summary = ["Marco 0 — inventário local PE32", f"Entrada: {args.exe.name}"]
     status = 0
     try:
-        emit = command(["/usr/bin/time", "-f", "tempo_segundos=%e\nrss_maximo_kib=%M",
+        if not timer:
+            raise OSError("GNU time ausente no PATH. No Termux: pkg install time")
+        emit = command([timer, "-f", "tempo_segundos=%e\nrss_maximo_kib=%M",
                         "-o", timing, args.dfdrecomp.resolve(), "--emit", args.exe.resolve(),
                         args.config.resolve(), report_file, generated], output / "emit.log", args.timeout)
         summary.append(f"--emit: código {emit}")
@@ -157,6 +160,7 @@ def analyse(args, work, output):
         (output / "unidades.tsv").write_text("Arquivo\tBytes\tCódigo do compilador\n" +
             "".join(f"{name}\t{size}\t{code}\n" for name, size, code in units), encoding="utf-8")
         successful = sum(code == 0 for _, _, code in units)
+        summary.append(f"Host da compilação: {os.uname().machine}")
         summary.append(f"Compilação C++ sem link: {successful}/{len(units)} unidade(s)")
         if emit or traps is None or not units or successful != len(units):
             status = 1
@@ -203,7 +207,14 @@ def main():
             with ZipFile(temporary, "w", ZIP_DEFLATED) as archive:
                 for path in sorted(output.iterdir()):
                     archive.write(path, path.name)
-            os.link(temporary, destination)
+            # O armazenamento compartilhado do Android pode recusar hardlinks.
+            with destination.open("xb") as target:
+                try:
+                    with temporary.open("rb") as source:
+                        shutil.copyfileobj(source, target)
+                except OSError:
+                    destination.unlink(missing_ok=True)
+                    raise
         finally:
             temporary.unlink(missing_ok=True)
         print((output / "resumo.txt").read_text(encoding="utf-8"), end="")

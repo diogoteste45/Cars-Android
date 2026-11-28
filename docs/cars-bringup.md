@@ -36,3 +36,25 @@ com `--timeout`.
 
 Mantenha o executável, os fontes gerados e qualquer log local do jogo fora do Git e
 do CI. A automação de teste usa somente o triângulo sintético do repositório.
+
+## Termux no Android
+
+Use a pasta pessoal do Termux para o repositório e o build. O PE pode ficar em
+Downloads. No Android ARM64, use somente a medição estática do Marco 0.
+
+```bash
+pkg install git clang cmake ninja python time
+termux-setup-storage
+cd ~/DFDRecomp
+git fetch origin
+git switch cars-marco-0
+git submodule update --init --recursive
+cmake -S . -B build-termux -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-termux --target dfdrecomp --parallel 2
+bash tools/bringup.sh "$HOME/storage/downloads/Cars.exe" \
+  --dfdrecomp "$PWD/build-termux/dfdrecomp" --out "$HOME/cars-bringup.zip"
+cp -n "$HOME/cars-bringup.zip" "$HOME/storage/downloads/"
+```
+
+Os resultados de compilação desse relatório são do ARM64. A execução com DXVK
+Native e a validação de compilação em Linux x64 exigem o ambiente alvo.
