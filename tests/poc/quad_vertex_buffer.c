@@ -1,7 +1,13 @@
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#define Direct3DCreate9 DfdSdkDirect3DCreate9
 #include <d3d9.h>
+#undef Direct3DCreate9
+__declspec(dllimport) IDirect3D9* WINAPI Direct3DCreate9(UINT sdk);
+
+typedef HRESULT (STDMETHODCALLTYPE *ClearWords)(
+    IDirect3DDevice9*, DWORD, const D3DRECT*, DWORD, D3DCOLOR, DWORD, DWORD);
 
 #define FVF (D3DFVF_XYZRHW | D3DFVF_DIFFUSE)
 #define GREEN 0xFF00FF00u
@@ -13,9 +19,6 @@ static const DWORD vertices[] = {
     V(0x42800000u, 0x43000000u), V(0x43000000u, 0x42800000u), V(0x43000000u, 0x43000000u)
 };
 #undef V
-
-/* O argumento float de Clear exige este símbolo no MSVC sem CRT. */
-int _fltused = 0x9875;
 
 static D3DPRESENT_PARAMETERS params;
 static IDirect3DDevice9* device;
@@ -57,9 +60,11 @@ void __cdecl entrada(void) {
     CHECK(IDirect3DDevice9_SetRenderState(device, D3DRS_CULLMODE, D3DCULL_NONE), 9);
     CHECK(IDirect3DDevice9_SetRenderState(device, D3DRS_LIGHTING, FALSE), 10);
 
+    color = 0xFF0000FFu;
     for (i = 0; i < 90; ++i) {
-        color = 0xFF0000FFu + i * 0x1FFFEu;
-        CHECK(IDirect3DDevice9_Clear(device, 0, NULL, D3DCLEAR_TARGET, color, 0.0f, 0), 11);
+        /* No ABI x86, o Z float ocupa um dword na pilha. Passa os bits de 0.0f. */
+        CHECK(((ClearWords)device->lpVtbl->Clear)(device, 0, NULL, D3DCLEAR_TARGET, color, 0, 0), 11);
+        color += 0x1FFFEu;
         CHECK(IDirect3DDevice9_BeginScene(device), 12);
         CHECK(IDirect3DDevice9_DrawPrimitive(device, D3DPT_TRIANGLELIST, 0, 2), 13);
         CHECK(IDirect3DDevice9_EndScene(device), 14);
