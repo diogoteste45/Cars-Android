@@ -91,8 +91,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             String message;
             try {
                 System.loadLibrary(selection == SOFTWARE_RENDERER ? "dfd_software" : "dfd_android");
-                File fixture = new File(getCacheDir(), "triangulo-" + selection + ".exe");
-                copyAsset("triangulo.exe", fixture);
+                File fixture = new File(getCacheDir(), (selection == SOFTWARE_RENDERER ? "triangulo-" : "quad-indexado-") + selection + ".exe");
+                copyAsset(selection == SOFTWARE_RENDERER ? "triangulo.exe" : "quad-indexado.exe", fixture);
                 String driver = "";
                 if (selection < DRIVER_ASSETS.length) {
                     String asset = DRIVER_ASSETS[selection];
@@ -132,7 +132,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 if (token == generation && !isDestroyed()) {
                     status.setText(prefix + result);
                     completed = true;
-                    boolean success = result.endsWith("triângulo verificado");
+                    boolean success = result.endsWith("triângulo verificado") || result.endsWith("quad indexado verificado");
                     setResult(success ? RESULT_OK : DriverLauncher.RESULT_FAILED,
                               new Intent().putExtra(DriverLauncher.EXTRA_MESSAGE, result));
                     if (!success) finish();

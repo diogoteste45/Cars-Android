@@ -137,7 +137,14 @@ std::string run(JNIEnv* env, jobject surface, jobject onFps, const std::string& 
     } reset{set_vulkan, set_terminate};
 
     setenv("DFD_VERIFY", "1", 1);
-    setenv("DFD_VERIFY_TRIANGLE", "1", 1);
+    const bool indexed = pe.find("/quad-indexado-") != std::string::npos;
+    if (indexed) {
+        unsetenv("DFD_VERIFY_TRIANGLE");
+        setenv("DFD_VERIFY_INDEXED_QUAD", "1", 1);
+    } else {
+        unsetenv("DFD_VERIFY_INDEXED_QUAD");
+        setenv("DFD_VERIFY_TRIANGLE", "1", 1);
+    }
     setenv("DFD_EXPECT_MUL", "2", 1);
     setenv("DFD_EXPECT_FRAMES", "90", 1);
     ErrorLog capture;
@@ -153,7 +160,7 @@ std::string run(JNIEnv* env, jobject surface, jobject onFps, const std::string& 
         return fail("Vulkan apresentou " + std::to_string(presented) + " de 90 quadros.");
     if (code == 0) {
         log.record("Resultado", "OK driver=" + mode + " frames=90 verificados=90");
-        return mode + " · triângulo verificado";
+        return mode + (indexed ? " · quad indexado verificado" : " · triângulo verificado");
     }
     if (!gpu_reason.empty() && detail.find("Direct3DCreate9 retornou nulo") != std::string::npos)
         return fail(gpu_reason);
