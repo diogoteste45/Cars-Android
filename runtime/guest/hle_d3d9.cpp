@@ -190,7 +190,10 @@ void dev_present(X86Context& c, std::uint8_t* b) {
     const HRESULT hr = dev->Present(src_g ? &s : nullptr, dst_g ? &d : nullptr, static_cast<HWND>(native_hwnd(wnd_g)), nullptr);
     if (FAILED(hr)) throw std::runtime_error("Present falhou: HRESULT 0x" + hx(static_cast<u32>(hr)));
     ++r.presents;
-    if (r.window) r.window->pump();
+    if (r.window) {
+        r.window->presented();
+        r.window->pump();
+    }
     ret(c, b, static_cast<u32>(hr), 5);
 }
 

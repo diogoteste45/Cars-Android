@@ -12,12 +12,15 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.util.Locale;
+import java.util.function.DoubleConsumer;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
 public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     private TextView status;
+    private TextView fps;
     private int generation;
     private Surface surface;
     private boolean started;
@@ -28,9 +31,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     protected static final int SOFTWARE_RENDERER = 3;
     private static final String[] DRIVER_ASSETS = {"gen8", "r5"};
 
-    private static native String runSoftware(Surface surface, String pe);
+    private static native String runSoftware(Surface surface, String pe, DoubleConsumer onFps);
     private static native String runPoC(Surface surface, String pe, String library,
-                                        String hooks, String driver, String mode, String diagnostics);
+                                        String hooks, String driver, String mode, String diagnostics, DoubleConsumer onFps);
 
     protected int selectedRenderer() {
         return 0;
@@ -46,6 +49,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         status.setText("DFDRecomp · preparando " + DRIVERS[selectedRenderer()]);
         status.setTextIsSelectable(true);
         layout.addView(status);
+        fps = new TextView(this);
+        fps.setPadding(24, 0, 24, 8);
+        fps.setText("FPS —");
+        layout.addView(fps);
         SurfaceView view = new SurfaceView(this);
         view.getHolder().addCallback(this);
         layout.addView(view, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -76,6 +83,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         String gpuError = getIntent().getStringExtra(DriverLauncher.EXTRA_GPU_ERROR);
         String prefix = gpuError == null ? "" : gpuError + "\n";
         status.setText(prefix + "Testando " + mode);
+        DoubleConsumer onFps = value -> runOnUiThread(() -> {
+            if (token == generation && !completed && !isDestroyed())
+                fps.setText(String.format(Locale.getDefault(), "%.1f FPS", value));
+        });
         WORKER.execute(() -> {
             String message;
             try {
@@ -103,7 +114,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 String hooks = getApplicationInfo().nativeLibraryDir;
                 File dxvk = new File(hooks, "libdxvk_d3d9.so");
                 if (!currentSurface.isValid()) message = "Superfície indisponível.";
-                else if (selection == SOFTWARE_RENDERER) message = runSoftware(currentSurface, fixture.getPath());
+                else if (selection == SOFTWARE_RENDERER) message = runSoftware(currentSurface, fixture.getPath(), onFps);
                 else {
                     File diagnostics = new File(getFilesDir(), "diag");
                     if (!diagnostics.isDirectory() && !diagnostics.mkdirs() && !diagnostics.isDirectory())
@@ -111,7 +122,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     File attempt = Files.createTempDirectory(diagnostics.toPath(),
                             System.currentTimeMillis() + "-" + (selection == 2 ? "vulkan" : DRIVER_ASSETS[selection]) + "-").toFile();
                     message = runPoC(currentSurface, fixture.getPath(), dxvk.getPath(), hooks, driver,
-                                         mode, attempt.getPath());
+                                         mode, attempt.getPath(), onFps);
                 }
             } catch (Exception | LinkageError e) {
                 message = "Falha no teste. " + e.getMessage();
