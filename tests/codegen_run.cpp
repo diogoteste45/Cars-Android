@@ -171,7 +171,26 @@ static int testar_salto() {
  std::cout<<ctx.eax<<' '<<ctx.eip_atual<<' '<<ctx.esp<<' '<<ctx.ebx<<'\n';
  return 0;
 }
+extern "C" void __imp__sub_004012E0(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004012E8(X86Context&, std::uint8_t*);
+static int testar_cpu() {
+ std::array<std::uint8_t,64> mem{};
+ X86Context c{};
+ for(const std::uint32_t leaf : {0u,1u,0x80000000u,0x80000001u}) {
+  c.esp=32; c.eax=leaf; c.cf=1; c.df=1;
+  __imp__sub_004012E0(c,mem.data());
+  std::cout<<c.eax<<' '<<c.ebx<<' '<<c.ecx<<' '<<c.edx<<' '<<unsigned(c.cf)<<' '<<unsigned(c.df)<<' '<<c.esp<<'\n';
+ }
+ c.esp=32;
+ __imp__sub_004012E8(c,mem.data());
+ const auto first=(std::uint64_t(c.edx)<<32)|c.eax;
+ c.esp=32;
+ __imp__sub_004012E8(c,mem.data());
+ const auto second=(std::uint64_t(c.edx)<<32)|c.eax;
+ return first<=second && c.esp==36 && c.cf && c.df ? 0 : 1;
+}
 int main(int argc,char** argv) {
+ if(argc==2 && std::string_view(argv[1])=="--cpu") return testar_cpu();
  if(argc==2 && std::string_view(argv[1])=="--salto-memoria") return testar_salto();
  if(argc==2) return testar_flags_memoria();
 std::array<std::uint8_t,256> mem{};mem[32]=0x78;mem[33]=0x56;mem[34]=0x34;mem[35]=0x12;X86Context c;c.esp=32;c.cf=1;__imp__sub_00401000(c,mem.data());if(c.eax!=0x12345679 || c.ecx!=0x12345678 || c.esp!=36 || c.eip_atual!=0x12345678 || c.cf!=0 || c.zf!=0 || c.sf!=0 || c.of!=0 || c.pf!=0){std::cerr<<"Estado x86 incorreto\n";return 1;}X86Context t;t.esp=32;t.ebp=0xaabbccddu;t.eax=0x13579bdfu;t.zf=1;__imp__sub_00401040(t,mem.data());if(t.esp!=44 || t.eip_atual!=0x12345678 || t.ebp!=0xaabbccddu || t.edx!=0x13579bdfu || t.zf!=1 || mem[24]!=0xdf || mem[27]!=0x13) return 4;X86Context call;call.esp=32;__imp__sub_00401080(call,mem.data());if(call.eax!=42 || call.esp!=36 || call.eip_atual!=0x12345678 || mem[28]!=0x85 || mem[29]!=0x10 || mem[30]!=0x40 || mem[31]!=0) return 5;

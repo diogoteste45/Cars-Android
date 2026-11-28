@@ -105,6 +105,7 @@ GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesyste
 #include <atomic>
 #include <bit>
 #include <thread>
+#include <chrono>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -225,6 +226,24 @@ inline std::uint32_t dfd_rotate(X86Context& c, std::uint32_t value, unsigned wid
  if(count==1) c.of=right?((value ^ (value<<1)) & sign)!=0:((value&sign)!=0)!=carry;
  return value;
 }
+// Perfil virtual conservador. A presença de SIMD/x87 não é anunciada enquanto faltam as operações.
+inline void dfd_cpuid(X86Context& c) {
+ const auto leaf=c.eax;
+ c.eax=c.ebx=c.ecx=c.edx=0;
+ if(leaf==0) {
+  c.eax=1;
+  c.ebx=0x52444644u; c.edx=0x6d6f6365u; c.ecx=0x55504370u; // DFDRecompCPU
+ } else if(leaf==1) {
+  c.eax=0x00000600u;
+  c.edx=(1u<<4)|(1u<<15); // TSC e CMOV
+ } else if(leaf==0x80000000u) c.eax=0x80000000u;
+}
+inline void dfd_rdtsc(X86Context& c) {
+ const auto now=std::chrono::steady_clock::now().time_since_epoch();
+ const auto ticks=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
+ c.eax=static_cast<std::uint32_t>(ticks);
+ c.edx=static_cast<std::uint32_t>(ticks>>32);
+}
 inline std::uint32_t dfd_flags(const X86Context& c) {
  return c.eflags_extra | c.cf | (c.pf<<2) | (c.af<<4) | (c.zf<<6) |
         (c.sf<<7) | (c.df<<10) | (c.of<<11);
@@ -306,6 +325,8 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
    if(bytes.empty() || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&ins,ops)))throw std::runtime_error("Falha ao decodificar instrução durante geração");
    out<<"  ctx.eip_atual = "<<ip<<"u;\n";
    if(ins.mnemonic==ZYDIS_MNEMONIC_NOP) {out<<"  // nop\n";}
+   else if(ins.mnemonic==ZYDIS_MNEMONIC_CPUID) out<<"  dfd_cpuid(ctx);\n";
+   else if(ins.mnemonic==ZYDIS_MNEMONIC_RDTSC) out<<"  dfd_rdtsc(ctx);\n";
    else if(ins.mnemonic==ZYDIS_MNEMONIC_PAUSE) out<<"  std::this_thread::yield();\n";
    else if((ins.mnemonic==ZYDIS_MNEMONIC_MOVZX || ins.mnemonic==ZYDIS_MNEMONIC_MOVSX) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && (ops[1].size==8 || ops[1].size==16) && ((ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && subreg(ops[1].reg.value)) || mem_address(ins,ops[1]))) {
     out<<"  { std::uint32_t v = ";

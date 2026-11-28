@@ -234,6 +234,8 @@ int main(int argc,char** argv){try {
    std::copy(std::begin(code),std::end(code),b.begin()+0x6d0); }
  { const unsigned char code[]={0x66,0x0f,0xbd,0x03,0xc3};
    std::copy(std::begin(code),std::end(code),b.begin()+0x6d8); }
+ b[0x6e0]=0x0f; b[0x6e1]=0xa2; b[0x6e2]=0xc3;
+ b[0x6e8]=0x0f; b[0x6e9]=0x31; b[0x6ea]=0xc3;
  auto pe=dfd::Pe::parse(std::move(b));dfd::Analysis a;dfd::Function f;f.instructions={0x401000,0x401005,0x401007,0x40100a,0x40100b};a.functions.emplace(0x401000,std::move(f));
  dfd::Function unsupported;unsupported.instructions={0x401020};a.functions.emplace(0x401020,std::move(unsupported));
  dfd::Function stack_fn;stack_fn.instructions={0x401040,0x401041,0x401043,0x401044,0x401045,0x401046};a.functions.emplace(0x401040,std::move(stack_fn));
@@ -354,7 +356,9 @@ int main(int argc,char** argv){try {
  a.functions[0x4012c8].instructions={0x4012c8,0x4012ca};
  a.functions[0x4012d0].instructions={0x4012d0,0x4012d3};
  a.functions[0x4012d8].instructions={0x4012d8,0x4012dc};
- auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=120 || s.unsupported!=2) {
+ a.functions[0x4012e0].instructions={0x4012e0,0x4012e2};
+ a.functions[0x4012e8].instructions={0x4012e8,0x4012ea};
+ auto s=dfd::generate_cpp(pe,a,argv[1]);if(s.functions!=122 || s.unsupported!=2) {
   std::cerr<<"Funções: "<<s.functions<<"; traps: "<<s.unsupported<<'\n';
   std::cerr<<std::ifstream(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt").rdbuf();
   return 3;
