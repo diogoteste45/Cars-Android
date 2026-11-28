@@ -375,6 +375,11 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     out<<"; ctx.esp -= 4u; dfd_store32(base,ctx.esp,v); }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_POP && ins.operand_width==32 && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)) {
     out<<"  { const auto v = dfd_load32(base,ctx.esp); ctx.esp += 4u; ctx."<<reg(ops[0].reg.value)<<" = v; }\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_POP && ins.operand_width==32 &&
+             ins.operand_count_visible==1 && ops[0].size==32 && mem_address(ins,ops[0])) {
+    // O endereço de destino de POP [esp+deslocamento] usa o ESP já incrementado.
+    out<<"  { const auto v = dfd_load32(base,ctx.esp); ctx.esp += 4u; dfd_store32(base,"
+       <<*mem_address(ins,ops[0])<<",v); }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_RET && (ins.length==1 || (ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].size==16))) {
     out<<"  ctx.eip_atual = dfd_load32(base,ctx.esp); ctx.esp += "<<(ins.length==1?4u:4u+static_cast<u32>(ops[0].imm.value.u))<<"u; return;\n";done=true;
    } else {const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic);out<<"T("<<ip<<","<<(mnemonic?mnemonic:"desconhecido")<<");\n";++result.unsupported;done=true;}
