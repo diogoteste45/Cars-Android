@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <string_view>
 #include <filesystem>
 
 namespace {
@@ -22,23 +23,51 @@ void trace_api(const X86Context& ctx, std::uint32_t target) {
     std::cerr << "[API] " << it->second;
     log_registers(ctx);
 }
-void missing_import(X86Context& ctx, std::uint8_t*) {
+struct ImportAbi {
+    std::string_view name;
+    unsigned words;
+    bool callee_pops;
+};
+constexpr bool stdcall = true, cdecl = false;
+constexpr ImportAbi import_abi[] = {
+#define DFD_MISSING(dll, name, argc, convention) {dll "!" name, argc, convention},
+#define DFD_GRAPHICS DFD_MISSING
+#define DFD_IMPORT(dll, name, argc, convention, handler) DFD_MISSING(dll, #name, argc, convention)
+#include "imports.def"
+#undef DFD_IMPORT
+#undef DFD_GRAPHICS
+#undef DFD_MISSING
+};
+void missing_import(X86Context& ctx, std::uint8_t* base) {
     const auto& pending = dfd::hle::g_rt->unresolved_imports;
     const auto it = pending.find(ctx.indirect_target);
     if (it == pending.end()) throw std::runtime_error("Thunk de importação sem identificação");
+    if (dfd::hle::g_rt->lenient_imports) {
+        const auto key = dfd::hle::lower(it->second);
+        for (const auto& abi : import_abi) {
+            if (dfd::hle::lower(std::string(abi.name)) != key) continue;
+            std::cerr << "[FALTA] " << it->second << " (chamado de 0x" << std::hex
+                      << ctx.eip_atual << std::dec << ")\n";
+            dfd_store32(base, dfd_fs_base(ctx) + 0x34, 120); // ERROR_CALL_NOT_IMPLEMENTED
+            ctx.eax = 0;
+            ctx.eip_atual = dfd_load32(base, ctx.esp);
+            ctx.esp += 4 + (abi.callee_pops ? 4 * abi.words : 0);
+            return;
+        }
+    }
     throw std::runtime_error("Import sem HLE chamado: " + it->second +
                              " (EIP convidado " + std::to_string(ctx.eip_atual) + ")");
 }
 }
 
-int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBackend& window) {
+int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBackend& window, bool lenient_imports) {
     using namespace dfd;
     try {
         const auto pe = Pe::load(pe_path);
         hle::GuestSpace gs;
         gs.map_rw(pe.image_base, pe.image_size);
         if (auto h = pe.view(0); !h.empty()) std::memcpy(gs.base + pe.image_base, h.data(), h.size());
-        hle::Runtime rt; rt.base = gs.base;
+        hle::Runtime rt; rt.base = gs.base; rt.lenient_imports = lenient_imports;
         rt.image_base = pe.image_base;
         rt.image_name = "C:\\" + std::filesystem::path(pe_path).filename().string();
         for (const auto& s : pe.sections) {
@@ -160,14 +189,22 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
 
 #if !defined(__ANDROID__) && !defined(DFD_RUNNER_NO_MAIN)
 int main(int argc, char** argv) {
-    if (argc != 3) { std::cerr << "Uso: dfd_poc_run <jogo.exe> <libdxvk_d3d9.so>\n"; return 2; }
+    const bool lenient = argc == 4 && std::string_view(argv[3]) == "--lenient-imports";
+    if (lenient) {
+        const auto actions = std::getenv("GITHUB_ACTIONS");
+        if (!actions || std::string_view(actions) != "true") {
+            std::cerr << "--lenient-imports é exclusivo da sondagem no CI\n";
+            return 2;
+        }
+    }
+    if (argc != 3 && !lenient) { std::cerr << "Uso: dfd_poc_run <jogo.exe> <libdxvk_d3d9.so>\n"; return 2; }
     if (setenv("DXVK_WSI_DRIVER", "SDL2", 1) != 0) {
         std::cerr << "Falha ao selecionar o backend SDL2 do DXVK Native\n";
         return 2;
     }
     try {
         auto window = dfd::hle::make_sdl2_window();
-        return dfd::hle::run_guest(argv[1], argv[2], *window);
+        return dfd::hle::run_guest(argv[1], argv[2], *window, lenient);
     } catch (const std::exception& e) {
         std::cerr << "[ERRO] " << e.what() << '\n';
         return 2;

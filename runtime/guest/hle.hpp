@@ -74,6 +74,7 @@ struct Runtime {
     std::unordered_map<u32, void*> hwnds; u32 next_hwnd = 0x00010000;
     std::unordered_map<u32, ComObject> com;
     u32 vtbl_d3d9 = 0, vtbl_dev = 0, vtbl_vb = 0, vtbl_ib = 0;
+    bool lenient_imports = false;
     bool trace = false, verify = false;               // DFD_TRACE, DFD_VERIFY
     u32 text_begin = 0, text_end = 0;                 // faixa do .text recompilado (prova de origem)
     bool verify_triangle = false, verify_indexed_quad = false;
@@ -88,6 +89,6 @@ void init_d3d9(Runtime&, ImportTable&);               // vtables + imports de d3
 void init_win32(ImportTable&);                        // CreateWindowExA, Sleep, ExitProcess
 void release_all(Runtime&);                           // devolve referências COM vazadas, dispositivos primeiro
 std::string lower(std::string s);
-int run_guest(const char* pe_path, const char* library_path, WindowBackend& window);
+int run_guest(const char* pe_path, const char* library_path, WindowBackend& window, bool lenient_imports = false);
 std::unique_ptr<WindowBackend> make_sdl2_window();   // window_sdl2.cpp
 }

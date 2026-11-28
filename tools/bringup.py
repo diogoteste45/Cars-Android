@@ -30,9 +30,13 @@ def arguments():
     parser.add_argument("--run", action="store_true", help="Executa o PE localmente se não houver traps")
     parser.add_argument("--probe-startup", action="store_true",
                         help="Com --run, permite a sondagem mesmo com traps no inventário")
+    parser.add_argument("--lenient-imports", action="store_true",
+                        help="Sondagem diagnóstica de imports sem HLE, exclusiva do CI")
     parser.add_argument("--dxvk-library", type=Path)
     parser.add_argument("--dxvk-includes", help="Diretórios de headers do DXVK separados por ;")
     args = parser.parse_args()
+    if args.lenient_imports and (not args.probe_startup or os.environ.get("GITHUB_ACTIONS") != "true"):
+        parser.error("--lenient-imports exige --probe-startup no CI")
     if args.probe_startup and not args.run:
         parser.error('--probe-startup exige --run')
     if args.emit_only and args.run:
@@ -234,11 +238,15 @@ def analyse(args, work, output):
                                        execute_log, args.timeout)
             if not result:
                 env = {**os.environ, "DFD_TRACE": "1"}
-                result = command([build / "dfd_poc_run", args.exe.resolve(), args.dxvk_library.resolve()],
+                runner = [build / "dfd_poc_run", args.exe.resolve(), args.dxvk_library.resolve()]
+                if args.lenient_imports:
+                    runner.append("--lenient-imports")
+                result = command(runner,
                                  execute_log, args.timeout, cwd=args.exe.resolve().parent, env=env)
             with execute_log.open(encoding="utf-8", errors="replace") as log:
                 last_calls = deque((line for line in log if line.startswith("[API] ")), maxlen=200)
             (output / "ultimas-apis.log").write_text("".join(last_calls), encoding="utf-8")
+            summary.append("Modo de imports: exploratório" if args.lenient_imports else "Modo de imports: estrito")
             summary.append(f"Execução do runner: código {result}")
             status |= int(result != 0)
         else:

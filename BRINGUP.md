@@ -4,3 +4,4 @@
 | --- | --- | --- | --- |
 | `GetVersionExA` ausente | Perfil Windows XP SP3 | `f5c50122be19` | CRT chamou `GetVersionExA` com 148 bytes e avançou até `GetModuleHandleA`. [Log](https://github.com/diogoteste45/DFDRecomp/actions/runs/46155088414) |
 | `GetModuleHandleA` ausente | Módulos e processo Win32, com tabela de imports | `75f3e51f0be0` | Retornou a base `0x400000` e avançou até `HeapCreate`. [Log](https://github.com/diogoteste45/DFDRecomp/actions/runs/46155956934/artifacts/15268165339) |
+| Falta de registro do estado | Consultas de processo e até 200 chamadas no ZIP | `67399670b53e` | Passou por `GetModuleHandleA` e registrou a parada em `HeapCreate`, EIP `0x691563`. [Log](https://github.com/diogoteste45/DFDRecomp/actions/runs/46156325919/artifacts/15267762517) |
