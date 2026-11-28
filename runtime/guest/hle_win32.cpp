@@ -269,6 +269,66 @@ void HeapReAlloc(X86Context& c, std::uint8_t* b) {
         std::memset(b + destination + old.size, 0, size - old.size);
     ret(c, b, destination, 4);
 }
+std::shared_ptr<Runtime::CriticalSection> critical_at(u32 address) {
+    std::lock_guard guard(rt().critical_sections_mutex);
+    const auto found = rt().critical_sections.find(address);
+    if (found == rt().critical_sections.end())
+        throw std::runtime_error("Seção crítica convidada não inicializada");
+    return found->second;
+}
+void initialize_critical(std::uint8_t* b, u32 address, u32 spin_count) {
+    if (!address) throw std::runtime_error("Endereço nulo para seção crítica");
+    std::lock_guard guard(rt().critical_sections_mutex);
+    if (rt().critical_sections.contains(address))
+        throw std::runtime_error("Seção crítica convidada já inicializada");
+    rt().critical_sections.emplace(address, std::make_shared<Runtime::CriticalSection>());
+    std::memset(b + address, 0, 24);
+    dfd_store32(b, address + 4, 0xffffffffu);
+    dfd_store32(b, address + 20, spin_count);
+}
+void InitializeCriticalSection(X86Context& c, std::uint8_t* b) {
+    initialize_critical(b, arg(c, b, 0), 0);
+    ret(c, b, 0, 1);
+}
+void InitializeCriticalSectionAndSpinCount(X86Context& c, std::uint8_t* b) {
+    initialize_critical(b, arg(c, b, 0), arg(c, b, 1));
+    ret(c, b, 1, 2);
+}
+void EnterCriticalSection(X86Context& c, std::uint8_t* b) {
+    const auto address = arg(c, b, 0);
+    const auto owner = dfd_load32(b, dfd_fs_base(c) + 0x24);
+    auto section = critical_at(address);
+    section->mutex.lock();
+    section->owner = owner;
+    ++section->depth;
+    dfd_store32(b, address + 4, section->depth - 1);
+    dfd_store32(b, address + 8, section->depth);
+    dfd_store32(b, address + 12, owner);
+    ret(c, b, 0, 1);
+}
+void LeaveCriticalSection(X86Context& c, std::uint8_t* b) {
+    const auto address = arg(c, b, 0);
+    auto section = critical_at(address);
+    std::unique_lock guard(section->mutex, std::try_to_lock);
+    if (!guard || !section->depth || section->owner != dfd_load32(b, dfd_fs_base(c) + 0x24))
+        throw std::runtime_error("LeaveCriticalSection sem posse da seção");
+    if (!--section->depth) section->owner = 0;
+    dfd_store32(b, address + 4, section->depth - 1);
+    dfd_store32(b, address + 8, section->depth);
+    dfd_store32(b, address + 12, section->owner);
+    section->mutex.unlock(); // solta uma aquisição de Enter; o guard solta o try_lock
+    ret(c, b, 0, 1);
+}
+void DeleteCriticalSection(X86Context& c, std::uint8_t* b) {
+    const auto address = arg(c, b, 0);
+    auto section = critical_at(address);
+    std::unique_lock guard(section->mutex, std::try_to_lock);
+    if (!guard || section->depth) throw std::runtime_error("DeleteCriticalSection com seção ocupada");
+    std::lock_guard registry(rt().critical_sections_mutex);
+    rt().critical_sections.erase(address);
+    std::memset(b + address, 0, 24);
+    ret(c, b, 0, 1);
+}
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {

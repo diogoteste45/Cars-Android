@@ -129,6 +129,15 @@ int main() {
         } else if(key.ends_with("!heapdestroy")) {
             set(0, Runtime::process_heap + 1);
             expected = 1;
+        } else if(key.ends_with("!initializecriticalsectionandspincount")) {
+            set(0, 0x11120);
+            set(1, 16);
+            expected = 1;
+        } else if(key.ends_with("!initializecriticalsection") ||
+                  key.ends_with("!entercriticalsection") ||
+                  key.ends_with("!leavecriticalsection") ||
+                  key.ends_with("!deletecriticalsection")) {
+            set(0, 0x11100);
         } else if(!key.ends_with("!sleep") && !key.ends_with("!exitprocess")) {
             throw std::runtime_error("Falta cenário de teste para " + key);
         }
@@ -143,6 +152,10 @@ int main() {
         clear();
         if (key.ends_with("!heapalloc")) assert(b[0x2000] == 0 && b[0x2012] == 0 && b[0x2013] == 0xff);
         if (key.ends_with("!heaprealloc")) assert(b[0x2000] == 0x21 && b[0x2013] == 0 && b[0x2027] == 0);
+        if (key.ends_with("!initializecriticalsectionandspincount")) assert(dfd_load32(b, 0x11134) == 16);
+        if (key.ends_with("!entercriticalsection")) assert(dfd_load32(b, 0x11108) == 1);
+        if (key.ends_with("!leavecriticalsection")) assert(dfd_load32(b, 0x11104) == 0xffffffffu);
+        if (key.ends_with("!deletecriticalsection")) assert(!runtime.critical_sections.contains(0x11100));
         assert(ctx.esp == 68 + 4 * argc && ctx.eip_atual == 0x12345678 && ctx.eax == expected);
         if(key.ends_with("!getmodulefilenamea"))
             assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), runtime.image_name.c_str()) == 0);

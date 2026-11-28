@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -55,6 +56,9 @@ struct Runtime {
     WindowBackend* window = nullptr;
     std::function<void*(unsigned)> create_d3d9;       // devolve IDirect3D9* nativo (uma referência nova)
     u32 heap = 0x10000000, heap_end = 0x10100000;     // objetos e vtables do convidado
+    struct CriticalSection { std::recursive_mutex mutex; u32 owner = 0, depth = 0; };
+    std::mutex critical_sections_mutex;
+    std::unordered_map<u32, std::shared_ptr<CriticalSection>> critical_sections;
     struct Module { std::string name; u32 references; };
     struct HeapBlock { u32 owner, capacity, size; };
     static constexpr u32 process_heap = 0x7C000000;
