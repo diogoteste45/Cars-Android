@@ -1,5 +1,6 @@
 // dfd_poc_run <jogo.exe> <libdxvk_d3d9.so>: mapeia o PE32 no espaço convidado, liga as importações ao dispatch e executa o entry recompilado.
 #include "hle.hpp"
+#include "import_abi.hpp"
 #include "dfd/pe.hpp"
 #include "dxvk_d3d9.hpp"
 #include <algorithm>
@@ -124,35 +125,17 @@ void trace_api(const X86Context& ctx, std::uint32_t target) {
     std::cerr << "[API] " << it->second;
     log_registers(ctx);
 }
-struct ImportAbi {
-    std::string_view name;
-    unsigned words;
-    bool callee_pops;
-};
-constexpr bool stdcall = true, cdecl = false;
-constexpr ImportAbi import_abi[] = {
-#define DFD_MISSING(dll, name, argc, convention) {dll "!" name, argc, convention},
-#define DFD_GRAPHICS DFD_MISSING
-#define DFD_IMPORT(dll, name, argc, convention, handler) DFD_MISSING(dll, #name, argc, convention)
-#include "imports.def"
-#undef DFD_IMPORT
-#undef DFD_GRAPHICS
-#undef DFD_MISSING
-};
 void missing_import(X86Context& ctx, std::uint8_t* base) {
     const auto& pending = dfd::hle::g_rt->unresolved_imports;
     const auto it = pending.find(ctx.indirect_target);
     if (it == pending.end()) throw std::runtime_error("Thunk de importação sem identificação");
     if (dfd::hle::g_rt->lenient_imports) {
         const auto key = dfd::hle::lower(it->second);
-        for (const auto& abi : import_abi) {
+        for (const auto& abi : dfd::hle::import_abi) {
             if (dfd::hle::lower(std::string(abi.name)) != key) continue;
             std::cerr << "[FALTA] " << it->second << " (chamado de 0x" << std::hex
                       << ctx.eip_atual << std::dec << ")\n";
-            dfd_store32(base, dfd_fs_base(ctx) + 0x34, 120); // ERROR_CALL_NOT_IMPLEMENTED
-            ctx.eax = 0;
-            ctx.eip_atual = dfd_load32(base, ctx.esp);
-            ctx.esp += 4 + (abi.callee_pops ? 4 * abi.words : 0);
+            dfd::hle::return_missing_import(ctx, base, abi);
             return;
         }
     }

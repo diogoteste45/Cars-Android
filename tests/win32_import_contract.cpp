@@ -1,4 +1,5 @@
 #include "hle.hpp"
+#include "import_abi.hpp"
 #include <array>
 #include <cassert>
 #include <cstring>
@@ -297,5 +298,22 @@ int main() {
 #define DFD_IMPORT(dll, name, nargs, convention, handler) run(dll "!" #name, nargs);
 #include "imports.def"
 #undef DFD_IMPORT
+    unsigned signatures = 0;
+    for (const auto& abi : import_abi) {
+        ++signatures;
+        ctx.esp = 64;
+        ctx.eax = 0xffffffff;
+        ctx.ebx = 0x01234567;
+        ctx.esi = 0x89abcdef;
+        ctx.edi = 0x11112222;
+        ctx.ebp = 0x33334444;
+        dfd_store32(b, ctx.esp, 0x12345678);
+        dfd_store32(b, ctx.fs_base + 0x34, 0);
+        return_missing_import(ctx, b, abi);
+        assert(ctx.esp == 68 + (abi.callee_pops ? 4 * abi.words : 0));
+        assert(ctx.eax == 0 && ctx.eip_atual == 0x12345678 && dfd_load32(b, ctx.fs_base + 0x34) == 120);
+        assert(ctx.ebx == 0x01234567 && ctx.esi == 0x89abcdef && ctx.edi == 0x11112222 && ctx.ebp == 0x33334444);
+    }
+    std::cout << "Assinaturas da sondagem conferidas: " << signatures << '\n';
     std::cout << "Contratos Win32 conferidos: " << runtime.exports.size() << '\n';
 }
