@@ -39,7 +39,7 @@ public class ProbeActivity extends Activity {
         super.onCreate(b);
         getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN,android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
         LinearLayout panel=new LinearLayout(this); panel.setOrientation(1); panel.setPadding(24,32,24,24);
-        TextView title=new TextView(this); title.setText("Cars v0.19 • diagnóstico ARM64"); title.setTextSize(23); panel.addView(title);
+        TextView title=new TextView(this); title.setText("Cars v0.20 • diagnóstico ARM64"); title.setTextSize(23); panel.addView(title);
         SurfaceView surface=new SurfaceView(this);
         panel.addView(surface,new LinearLayout.LayoutParams(-1,Math.round(180*getResources().getDisplayMetrics().density)));
         TextView text=new TextView(this); text.setTextIsSelectable(true);
@@ -59,7 +59,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.19 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.20 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
                 result=runProbe(getIntent().getStringExtra("game"),log.getAbsolutePath(),target);
                 result+="\n"+summarize(log);
             }

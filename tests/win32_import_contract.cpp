@@ -91,6 +91,13 @@ int main() {
             expected=1;
         } else if(key.ends_with("!createdirectorya")||key.ends_with("!removedirectorya")) {
             expected=0;
+        } else if(key.ends_with("!defwindowproca")||key.ends_with("!dispatchmessagea")||
+                  key.ends_with("!getkeyboardstate")||key.ends_with("!isiconic")||
+                  key.ends_with("!loadicona")||key.ends_with("!registerclassexa")||
+                  key.ends_with("!setwindowpos")||key.ends_with("!showwindow")||
+                  key.ends_with("!translatemessage")||key.ends_with("!unregisterclassa")||
+                  key.ends_with("!updatewindow")||key.ends_with("!mapvirtualkeya")) {
+            expected=0; // invalid handles/null output; valid cases exercised below
         } else if(key.ends_with("!directinput8create")) {
             expected=0x80070057u;
         } else if(key.ends_with("!showcursor")) {
@@ -533,6 +540,16 @@ int main() {
     assert(user("systemparametersinfoa",{0x10,0,0,0})==0);
     assert(user("systemparametersinfoa",{0xffff,0,0,0})==0&&cars_load32(b,ctx.fs_base+0x34)==1439);
     assert(user("getsystemmetrics",{0})==640&&user("getsystemmetrics",{1})==480);
+    assert(user("mapvirtualkeya",{'A',0})==0x1e);
+    assert(user("mapvirtualkeya",{0x1e,1})=='A');
+    assert(user("mapvirtualkeya",{0x36,1})==0x10);
+    assert(user("mapvirtualkeya",{0x36,3})==0xa1);
+    assert(user("mapvirtualkeya",{0xa3,4})==0xe01d);
+    assert(user("mapvirtualkeya",{0xe01d,3})==0xa3);
+    assert(user("mapvirtualkeya",{'A',2})=='A');
+    assert(user("mapvirtualkeya",{0xffff,1})==0);
+    assert(user("systemparametersinfoa",{0x17,2,0,0})==1);
+    assert(user("systemparametersinfoa",{0x16,0,0x11100,0})==1&&cars_load32(b,0x11100)==2);
     assert(user("systemparametersinfoa",{112,0,0x11100,0})==1&&cars_load32(b,0x11100)==10);
     cars_store32(b,0x11100,8);cars_store32(b,0x11104,0);
     assert(user("systemparametersinfoa",{59,8,0x11100,0})==1);
