@@ -7,12 +7,20 @@
 #include <cstdlib>
 #include <fstream>
 #include <mutex>
+#include <thread>
+#include <condition_variable>
 #include <vector>
 #include <fcntl.h>
 #include <unistd.h>
 namespace {
 std::mutex runtime_mutex;
 std::atomic<int> requested_stop{0},thermal_status{0};
+std::atomic<bool> background{false};
+std::mutex lifecycle_mutex;
+std::condition_variable lifecycle_cv;
+const char* stop_label(int reason){
+    switch(reason){case 21:return "activity finishing";case 22:return "user requested diagnostic export";case 23:return "severe thermal status";case 24:return "surface destroyed";case 25:return "activity destroyed";default:return "other";}
+}
 std::atomic<uint32_t> input_mask{0};
 std::atomic<uint64_t> presented_frames{0};
 struct Window final : cars::hle::WindowBackend {
@@ -24,7 +32,37 @@ struct Window final : cars::hle::WindowBackend {
         if(live)throw std::runtime_error("Only one Android guest window supported");
         live=true;std::cerr<<"[WINDOW] Android surface "<<title<<" requested "<<w<<"x"<<h<<"\n";return native;
     }
-    int stop_reason() const override {return requested_stop.load(std::memory_order_acquire);}
+    // Block guest CPU work while hidden, but always allow a stop to wake it.
+    // Android >=34 keeps the surface until actual detachment.
+    mutable int last_thermal=-1;
+    mutable std::chrono::steady_clock::time_point next_cooling{};
+    mutable int logged_stop=0;
+    int stop_reason() const override {
+        if(background.load(std::memory_order_acquire)&&!requested_stop.load(std::memory_order_acquire)){
+            std::unique_lock lock(lifecycle_mutex);
+            std::cerr<<"[LIFECYCLE] paused in background\n";
+            lifecycle_cv.wait(lock,[]{return !background.load()||requested_stop.load()!=0;});
+            std::cerr<<"[LIFECYCLE] background pause ended\n";
+        }
+        const int status=thermal_status.load(std::memory_order_relaxed);
+        if(status!=last_thermal){std::cerr<<"[THERMAL] Android status="<<status<<"\n";last_thermal=status;}
+        const int reason=requested_stop.load(std::memory_order_acquire);
+        if(reason){
+            if(logged_stop!=reason){std::cerr<<"[STOP] reason="<<reason<<" ("<<stop_label(reason)<<") thermal="<<status<<"\n";logged_stop=reason;}
+            return reason;
+        }
+        // Rate-limit CPU work too, including loading before the first frame.
+        // At MODERATE insert a 2ms cooldown after each 8ms active window.
+        if(status>=2){
+            const auto now=std::chrono::steady_clock::now();
+            if(next_cooling==std::chrono::steady_clock::time_point{})next_cooling=now+std::chrono::milliseconds(8);
+            if(now>=next_cooling){
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                next_cooling=std::chrono::steady_clock::now()+std::chrono::milliseconds(8);
+            }
+        }else next_cooling={};
+        return requested_stop.load(std::memory_order_acquire);
+    }
     using Clock=std::chrono::steady_clock;
     uint64_t (*counter)()=nullptr;
     uint64_t first=0;
@@ -80,18 +118,24 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_prepareRun(JNIEnv*,jobject){
     std::unique_lock lock(runtime_mutex,std::try_to_lock);
     if(!lock.owns_lock())return JNI_FALSE;
-    requested_stop.store(0,std::memory_order_release);thermal_status.store(0);input_mask.store(0);presented_frames.store(0);
+    requested_stop.store(0,std::memory_order_release);thermal_status.store(0);background.store(false);input_mask.store(0);presented_frames.store(0);
     return JNI_TRUE;
 }
 extern "C" JNIEXPORT void JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_setInput(JNIEnv*,jobject,jint mask){input_mask.store(static_cast<uint32_t>(mask),std::memory_order_release);}
 extern "C" JNIEXPORT void JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_setThermal(JNIEnv*,jobject,jint status){thermal_status.store(status,std::memory_order_relaxed);}
+extern "C" JNIEXPORT void JNICALL
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_setBackground(JNIEnv*,jobject,jboolean value){
+    {std::lock_guard lock(lifecycle_mutex);background.store(value==JNI_TRUE,std::memory_order_release);}
+    lifecycle_cv.notify_all();
+}
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_frameCount(JNIEnv*,jobject){return static_cast<jlong>(presented_frames.load(std::memory_order_relaxed));}
 extern "C" JNIEXPORT void JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_requestStop(JNIEnv*,jobject,jint reason){
-    int expected=0;requested_stop.compare_exchange_strong(expected,reason,std::memory_order_acq_rel);
+    {std::lock_guard lock(lifecycle_mutex);int expected=0;requested_stop.compare_exchange_strong(expected,reason,std::memory_order_acq_rel);}
+    lifecycle_cv.notify_all();
 }
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject,jstring input,jstring logfile,jobject surface,jstring libdir,jstring driverdir,jstring mode,jstring diagdir,jstring backend) {

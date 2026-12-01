@@ -33,7 +33,7 @@ class UnicornCpu {
  std::array<X86Handler,9> fast_handlers{};
  std::array<std::uint64_t,9> fast_counts{};
  void check_stop(){
-  if(rt.window){const auto reason=rt.window->stop_reason();if(reason){std::cerr<<"[STOP] Android lifecycle/thermal request="<<reason<<"\n";throw GuestExit{reason};}}
+  if(rt.window){const auto reason=rt.window->stop_reason();if(reason){std::cerr<<"[STOP] Android request="<<reason<<"\n";throw GuestExit{reason};}}
  }
  std::uint64_t normal_calls=0;
  Clock::time_point next_report=Clock::now()+std::chrono::seconds(5);

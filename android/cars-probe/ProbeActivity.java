@@ -37,6 +37,7 @@ public class ProbeActivity extends Activity {
     private native boolean prepareRun();
     private native void setInput(int mask);
     private native void setThermal(int status);
+    private native void setBackground(boolean background);
     private native long frameCount();
     private final Handler ui=new Handler(android.os.Looper.getMainLooper());
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
@@ -102,9 +103,18 @@ public class ProbeActivity extends Activity {
         Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("text/plain");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"cars-startup.txt");
         startActivityForResult(i,28);
     }
-    @Override protected void onStop(){setInput(0);if(started&&!finished)requestStop(21);super.onStop();}
+    @Override protected void onResume(){super.onResume();setBackground(false);immersive();}
+    @Override protected void onPause(){setInput(0);super.onPause();}
+    @Override protected void onStop(){
+        setInput(0);
+        if(started&&!finished){
+            if(isFinishing())requestStop(21);
+            else setBackground(true);
+        }
+        super.onStop();
+    }
     @Override protected void onDestroy(){
-        if(started&&!finished)requestStop(21);
+        if(started&&!finished)requestStop(25);
         if(power!=null&&thermalListener!=null)power.removeThermalStatusListener(thermalListener);
         super.onDestroy();
     }
@@ -115,7 +125,7 @@ public class ProbeActivity extends Activity {
         try(BufferedReader in=new BufferedReader(new InputStreamReader(new FileInputStream(log),"UTF-8"))){
             String line;while((line=in.readLine())!=null){
                 if(line.startsWith("[API]"))calls++;
-                else if(line.startsWith("[DIALOG]")||line.startsWith("[ERRO]")||line.startsWith("[MEM-FAULT]")||line.startsWith("[STACK]")||line.startsWith("[EXIT]")||line.contains("Estado na interrupção")||line.startsWith("[SEH]")||line.startsWith("[FALTA]")){
+                else if(line.startsWith("[DIALOG]")||line.startsWith("[ERRO]")||line.startsWith("[MEM-FAULT]")||line.startsWith("[STACK]")||line.startsWith("[EXIT]")||line.startsWith("[STOP]")||line.startsWith("[LIFECYCLE]")||line.startsWith("[THERMAL]")||line.contains("Estado na interrupção")||line.startsWith("[SEH]")||line.startsWith("[FALTA]")){
                     if(errors.size()==20)errors.removeFirst();errors.addLast(line);
                 }else if(line.startsWith("[FILE]")||line.startsWith("[REG]")||line.startsWith("[SYNC]")||line.startsWith("[DRIVE]")||line.startsWith("[RESOURCE]")||line.startsWith("[WINDOW]")||line.startsWith("[SYSTEM]")||line.startsWith("[DEBUG]")||line.startsWith("[D3D9]")||line.startsWith("[GRAPHICS]")||line.contains("sem HLE")||line.contains("caminho não encontrado")){
                     if(files.size()==24)files.removeFirst();files.addLast(line);
@@ -147,10 +157,12 @@ public class ProbeActivity extends Activity {
         super.onCreate(b);
         if(!prepareRun()){Toast.makeText(this,"Execução anterior ainda está encerrando",Toast.LENGTH_LONG).show();finish();return;}
         getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN,android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
         FrameLayout panel=new FrameLayout(this);
         panel.setBackgroundColor(0xff000000);
         SurfaceView surface=new SurfaceView(this);
+        if(android.os.Build.VERSION.SDK_INT>=34)surface.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
         // Smaller internal framebuffer; Android scales the surface to fill the screen.
         surface.getHolder().setFixedSize(960,540);
         panel.addView(surface,new FrameLayout.LayoutParams(-1,-1));
@@ -201,7 +213,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.33 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.34 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");
@@ -215,6 +227,7 @@ public class ProbeActivity extends Activity {
 
             runOnUiThread(() -> {
                 finished=true;
+                getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if(isFinishing()||isDestroyed())return;
                 setInput(0);pad.setVisibility(View.GONE);text.setText(resultSummary(report));share.setText("LOG");share.setEnabled(true);
                 if(exportPending){exportPending=false;exportLog();}
@@ -222,7 +235,7 @@ public class ProbeActivity extends Activity {
         },"cars-runtime").start();
             }
             public void surfaceChanged(SurfaceHolder h,int f,int w,int height){}
-            public void surfaceDestroyed(SurfaceHolder h){if(started&&!finished)requestStop(21);}
+            public void surfaceDestroyed(SurfaceHolder h){if(started&&!finished)requestStop(24);}
         });
     }
 }
