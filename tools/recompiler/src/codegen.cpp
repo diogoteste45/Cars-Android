@@ -101,8 +101,9 @@ int xmm(const ZydisDecodedOperand& o) {
  return int(o.reg.value-ZYDIS_REGISTER_XMM0);
 }
 bool emit_sse(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDecodedOperand* ops) {
- if(ins.operand_count_visible<2 || (xmm(ops[0])<0 && xmm(ops[1])<0)) return false;
+ if(ins.operand_count_visible<2) return false;
  const std::string m=ZydisMnemonicGetString(ins.mnemonic);
+ if(xmm(ops[0])<0 && xmm(ops[1])<0 && m!="cvttss2si" && m!="cvtss2si" && m!="cvttsd2si") return false;
  const auto d=xmm(ops[0]), x=xmm(ops[1]);
  const auto a=mem_address(ins,ops[0],true), z=mem_address(ins,ops[1],true);
  const auto gd=ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER?reg(ops[0].reg.value):nullptr;
@@ -147,8 +148,9 @@ bool emit_sse(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDe
   out<<"  cars_sse_shuffle(ctx.xmm["<<d<<"],"<<v<<","<<unsigned(ops[2].imm.value.u&255)<<"u);\n";return true;
  }
  unsigned n=0;
- if(m=="cvtsi2ss"||m=="cvtsi2sd"||m=="cvtss2sd"||m.ends_with("ss")) n=4;
- else if(m=="cvtsd2ss"||m.ends_with("sd")) n=8;
+ if(m=="cvtsd2ss") n=8;
+ else if(m=="cvtsi2ss"||m=="cvtsi2sd"||m=="cvtss2sd"||m.ends_with("ss")) n=4;
+ else if(m.ends_with("sd")) n=8;
  else n=16;
  const std::string allowed="|addss|subss|mulss|divss|minss|maxss|sqrtss|mulps|addps|subps|addsd|mulsd|subsd|divsd|xorps|andps|orps|andnps|pxor|paddd|unpcklps|cvtsi2ss|cvtss2sd|cvtsd2ss|cvtsi2sd|";
  if(allowed.find("|"+m+"|")==std::string::npos) return false;

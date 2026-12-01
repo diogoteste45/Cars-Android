@@ -140,12 +140,24 @@ jobs:
           set -euo pipefail
           sed 's/^max_instructions = 1000000$/max_instructions = 5000000/' \
             configs/cars-bringup.toml > "$RUNNER_TEMP/cars-ci.toml"
-          echo "scan_all_pointer_tables = true" >> "$RUNNER_TEMP/cars-ci.toml"
+          # Broad pointer scanning is exploratory: 338803 traps / 370 MB vs 78832 / 70 MB.
+          # Keep the primary execution on confirmed targets.
           bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
             --carsrecomp "$PWD/build/carsrecomp" \
             --config "$RUNNER_TEMP/cars-ci.toml" \
             --timeout 90 --emit-only \
             --out "$RUNNER_TEMP/cars-mini-inventario.zip"
+      - name: Resumo top 20 de traps
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os, zipfile
+          from pathlib import Path
+          p=Path(os.environ["RUNNER_TEMP"])/"cars-mini-inventario.zip"
+          if p.is_file():
+              with zipfile.ZipFile(p) as z:
+                  print("\n".join(z.read("traps-por-mnemonico.tsv").decode().splitlines()[:21]))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
