@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CARSSoftware LANGUAGES CXX)
+project(CARSSoftware LANGUAGES C CXX)
 set(CARS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
 if(NOT EXISTS "${CARS_GENERATED_DIR}/funcoes_0.cpp")
   message(FATAL_ERROR "Informe CARS_GENERATED_DIR com a fixture recompilada")
@@ -25,3 +25,6 @@ target_compile_features(cars_software PRIVATE cxx_std_20)
 target_include_directories(cars_software PRIVATE
   "." "${CARS_ROOT}/tests/poc/mock" "${CARS_ROOT}/runtime/guest" "${CARS_ROOT}/runtime/graphics"
   "${CARS_ROOT}/tools/recompiler/include" "${CARS_GENERATED_DIR}")
+
+include("${CARS_ROOT}/cmake/SoftFloat.cmake")
+cars_enable_softfloat(cars_software)

@@ -250,6 +250,7 @@ GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesyste
  h << R"CARS(#pragma once
 #include <cstdint>
 #include <atomic>
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cfenv>
@@ -266,6 +267,14 @@ GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesyste
 #include <xmmintrin.h>
 #include <emmintrin.h>
 #endif
+#if defined(CARS_SOFTFLOAT)
+extern "C" {
+#include <softfloat.h>
+}
+using CarsX87Value=extFloat80_t;
+#else
+using CarsX87Value=long double;
+#endif
 struct X86Context;
 using X86Handler = void (*)(X86Context&, std::uint8_t*);
 struct X86Dispatch { std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
@@ -274,7 +283,7 @@ struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Cont
                     void (*observe_return)(const X86Context&, std::uint32_t, std::uint32_t){};
                     std::array<std::array<std::uint32_t,4>,8> xmm{};
                     std::uint32_t mxcsr{0x1f80};
-                    std::array<long double,8> x87{};
+                    std::array<CarsX87Value,8> x87{};
                     std::uint16_t x87_control{0x037f},x87_status{};
                     std::uint8_t x87_top{},x87_used{}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{},indirect_target{},eflags_extra{0x202u}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
 [[noreturn]] inline void x86_trap(X86Context& ctx,std::uint32_t eip,const char* text) {ctx.eip_atual=eip;throw std::runtime_error(std::string("Instrução x86 não implementada: ")+text+" em "+std::to_string(eip));}
@@ -504,8 +513,57 @@ inline void cars_all_registers(X86Context& c, std::uint8_t* base, unsigned bytes
   }
  }
 }
+
+struct CarsExt80Raw {std::uint64_t sig;std::uint16_t exp;};
+inline CarsExt80Raw cars_x87_raw(const CarsX87Value& value){
+#if defined(CARS_SOFTFLOAT)
+ return {value.signif,value.signExp};
+#else
+ CarsExt80Raw raw{};if constexpr(sizeof(CarsX87Value)>=10){std::memcpy(&raw.sig,&value,8);std::memcpy(&raw.exp,reinterpret_cast<const std::uint8_t*>(&value)+8,2);}return raw;
+#endif
+}
+inline CarsX87Value cars_x87_from_raw(std::uint64_t sig,std::uint16_t exp){
+ CarsX87Value value{};
+#if defined(CARS_SOFTFLOAT)
+ value.signif=sig;value.signExp=exp;
+#else
+ if constexpr(sizeof(CarsX87Value)>=10){std::memcpy(&value,&sig,8);std::memcpy(reinterpret_cast<std::uint8_t*>(&value)+8,&exp,2);}
+#endif
+ return value;
+}
+inline CarsX87Value cars_x87_from_double(double v){
+#if defined(CARS_SOFTFLOAT)
+ const auto old=softfloat_exceptionFlags;const auto out=f64_to_extF80(float64_t{std::bit_cast<std::uint64_t>(v)});softfloat_exceptionFlags=old;return out;
+#else
+ return static_cast<long double>(v);
+#endif
+}
+inline double cars_x87_to_double(CarsX87Value v){
+#if defined(CARS_SOFTFLOAT)
+ const auto old=softfloat_exceptionFlags;const auto out=extF80_to_f64(v);softfloat_exceptionFlags=old;return std::bit_cast<double>(out.v);
+#else
+ return static_cast<double>(v);
+#endif
+}
+#if defined(CARS_SOFTFLOAT)
+inline unsigned cars_soft_flags(unsigned f){
+ return ((f&softfloat_flag_invalid)?1u:0u)|((f&softfloat_flag_infinite)?4u:0u)|((f&softfloat_flag_overflow)?8u:0u)|((f&softfloat_flag_underflow)?16u:0u)|((f&softfloat_flag_inexact)?32u:0u);
+}
+inline bool cars_x87_denormal(CarsX87Value v){return (v.signExp&0x7fffu)==0&&v.signif!=0;}
+inline bool cars_x87_nan(CarsX87Value v){return (v.signExp&0x7fffu)==0x7fffu&&(v.signif&0x7fffffffffffffffull)!=0;}
+inline bool cars_x87_magnitude_greater(CarsX87Value a,CarsX87Value b){
+ return (a.signExp&0x7fffu)>(b.signExp&0x7fffu)||((a.signExp&0x7fffu)==(b.signExp&0x7fffu)&&a.signif>b.signif);
+}
+inline std::uint_fast8_t cars_soft_round(unsigned rc){
+ constexpr std::uint_fast8_t modes[]={softfloat_round_near_even,softfloat_round_min,softfloat_round_max,softfloat_round_minMag};
+ return modes[rc&3];
+}
+#endif
+
 inline void cars_require_x87(X86Context& c) {
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(CARS_SOFTFLOAT)
+ return;
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
  if constexpr (std::numeric_limits<long double>::digits == 64 && sizeof(long double) >= 10) return;
 #endif
  x86_trap(c,c.eip_atual,"x87 de 80 bits indisponível nesta plataforma");
@@ -518,6 +576,17 @@ inline void cars_x87_raise(X86Context& c,unsigned flags) {
  }
 }
 struct CarsX87Host {
+#if defined(CARS_SOFTFLOAT)
+ std::uint_fast8_t rounding=softfloat_roundingMode,precision=extF80_roundingPrecision,tininess=softfloat_detectTininess,old_flags=softfloat_exceptionFlags;
+ explicit CarsX87Host(X86Context& c){
+  softfloat_roundingMode=cars_soft_round(c.x87_control>>10);
+  const unsigned pc=(c.x87_control>>8)&3;
+  extF80_roundingPrecision=pc==0?32:pc==2?64:80;
+  softfloat_detectTininess=softfloat_tininess_afterRounding;softfloat_exceptionFlags=0;
+ }
+ unsigned exceptions() const{return cars_soft_flags(softfloat_exceptionFlags);}
+ ~CarsX87Host(){softfloat_roundingMode=rounding;extF80_roundingPrecision=precision;softfloat_detectTininess=tininess;softfloat_exceptionFlags=old_flags;}
+#else
  std::fenv_t saved{};
  explicit CarsX87Host(X86Context& c) {
   cars_require_x87(c);
@@ -537,22 +606,37 @@ struct CarsX87Host {
 #endif
  }
  ~CarsX87Host() { std::fesetenv(&saved); }
+#endif
 };
+#if defined(CARS_SOFTFLOAT)
+template<class F> CarsX87Value cars_x87_soft_value(X86Context& c,F op,unsigned extra=0){
+ auto result=op();const auto flags=softfloat_exceptionFlags;
+ bool rounded_up=false;
+ if(flags&softfloat_flag_inexact){
+  const auto rounding=softfloat_roundingMode;softfloat_roundingMode=softfloat_round_minMag;softfloat_exceptionFlags=0;
+  const auto truncated=op();rounded_up=cars_x87_magnitude_greater(result,truncated);
+  softfloat_roundingMode=rounding;softfloat_exceptionFlags=flags;
+ }
+ cars_x87_raise(c,cars_soft_flags(flags)|extra);
+ c.x87_status=std::uint16_t((c.x87_status&~0x200u)|(rounded_up?0x200u:0));
+ return result;
+}
+#endif
 inline std::uint16_t cars_x87_status(const X86Context& c) {
  return std::uint16_t((c.x87_status & ~0x3800u) | (unsigned(c.x87_top)<<11));
 }
-inline long double cars_x87_get(X86Context& c,unsigned i) {
+inline CarsX87Value cars_x87_get(X86Context& c,unsigned i) {
  cars_require_x87(c);
  const auto slot=(c.x87_top+i)&7;
  if(!(c.x87_used & (1u<<slot))) x86_trap(c,c.eip_atual,"pilha x87 vazia");
  return c.x87[slot];
 }
-inline void cars_x87_set(X86Context& c,unsigned i,long double value) {
+inline void cars_x87_set(X86Context& c,unsigned i,CarsX87Value value) {
  const auto slot=(c.x87_top+i)&7;
  c.x87_used|=std::uint8_t(1u<<slot);
  c.x87[slot]=value;
 }
-inline void cars_x87_push(X86Context& c,long double value) {
+inline void cars_x87_push(X86Context& c,CarsX87Value value) {
  const auto slot=(c.x87_top+7)&7;
  if(c.x87_used & (1u<<slot)) x86_trap(c,c.eip_atual,"pilha x87 cheia");
  c.x87_top=std::uint8_t(slot);
@@ -563,8 +647,16 @@ inline void cars_x87_pop(X86Context& c) {
  c.x87_used&=std::uint8_t(~(1u<<c.x87_top));
  c.x87_top=std::uint8_t((c.x87_top+1)&7);
 }
-inline long double cars_x87_load(X86Context& c,const std::uint8_t* b,std::uint32_t addr,unsigned bytes) {
+inline CarsX87Value cars_x87_load(X86Context& c,const std::uint8_t* b,std::uint32_t addr,unsigned bytes) {
  CarsX87Host host(c);
+#if defined(CARS_SOFTFLOAT)
+ std::uint64_t raw=0;for(unsigned i=0;i<std::min(bytes,8u);++i)raw|=std::uint64_t(b[std::uint32_t(addr+i)])<<(i*8);
+ CarsX87Value value{};unsigned extra=0;
+ if(bytes==4){const auto v=std::uint32_t(raw);value=f32_to_extF80(float32_t{v});if((v&0x7f800000u)==0&&(v&0x7fffffu))extra=2;}
+ else if(bytes==8){value=f64_to_extF80(float64_t{raw});if((raw&0x7ff0000000000000ull)==0&&(raw&0xfffffffffffffull))extra=2;}
+ else value=cars_x87_from_raw(raw,std::uint16_t(cars_load_n(b,addr+8,2)));
+ cars_x87_raise(c,host.exceptions()|extra);return value;
+#else
  volatile long double value=0;
  if(bytes==4) value=std::bit_cast<float>(cars_load_n(b,addr,4));
  else if(bytes==8) {
@@ -578,9 +670,21 @@ inline long double cars_x87_load(X86Context& c,const std::uint8_t* b,std::uint32
  }
  cars_x87_raise(c,host.exceptions());
  return value;
+#endif
 }
 inline void cars_x87_store(X86Context& c,std::uint8_t* b,std::uint32_t addr,unsigned bytes) {
  CarsX87Host host(c);
+#if defined(CARS_SOFTFLOAT)
+ const auto value=cars_x87_get(c,0);std::uint64_t raw=0;unsigned flags=0;bool up=false;
+ if(bytes==10){auto v=cars_x87_raw(value);raw=v.sig;cars_store_n(b,addr+8,v.exp,2);}
+ else{
+  auto op=[&]()->std::uint64_t{return bytes==4?std::uint64_t(extF80_to_f32(value).v):extF80_to_f64(value).v;};
+  raw=op();auto f=softfloat_exceptionFlags;flags=cars_soft_flags(f);
+  if(f&softfloat_flag_inexact){auto mode=softfloat_roundingMode;softfloat_roundingMode=softfloat_round_minMag;softfloat_exceptionFlags=0;auto trunc=op();auto mask=bytes==4?0x7fffffffull:0x7fffffffffffffffull;up=(raw&mask)>(trunc&mask);softfloat_roundingMode=mode;softfloat_exceptionFlags=f;}
+ }
+ cars_x87_raise(c,flags);c.x87_status=std::uint16_t((c.x87_status&~0x200u)|(up?0x200u:0));
+ for(unsigned i=0;i<std::min(bytes,8u);++i)b[std::uint32_t(addr+i)]=std::uint8_t(raw>>(i*8));
+#else
  volatile long double value=cars_x87_get(c,0);
  unsigned flags=0;
  if(bytes==4) {
@@ -601,11 +705,23 @@ inline void cars_x87_store(X86Context& c,std::uint8_t* b,std::uint32_t addr,unsi
   for(unsigned i=0;i<10 && i<sizeof(raw);++i) b[std::uint32_t(addr+i)]=data[i];
  }
  c.x87_status=std::uint16_t((c.x87_status & ~0x0200u)|(flags & 0x0200u));
+#endif
 }
 enum class CarsX87Op { add, mul, sub, subr, div, divr };
-inline void cars_x87_binary(X86Context& c,unsigned dst,long double source,CarsX87Op kind) {
+inline void cars_x87_binary(X86Context& c,unsigned dst,CarsX87Value source,CarsX87Op kind) {
  CarsX87Host host(c);
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(CARS_SOFTFLOAT)
+ const auto a=cars_x87_get(c,dst),b=source;
+ auto op=[&](){switch(kind){
+ case CarsX87Op::add:return extF80_add(a,b);
+ case CarsX87Op::mul:return extF80_mul(a,b);
+ case CarsX87Op::sub:return extF80_sub(a,b);
+ case CarsX87Op::subr:return extF80_sub(b,a);
+ case CarsX87Op::div:return extF80_div(a,b);
+ case CarsX87Op::divr:return extF80_div(b,a);
+ }return a;};
+ cars_x87_set(c,dst,cars_x87_soft_value(c,op,(cars_x87_denormal(a)||cars_x87_denormal(b))?2u:0u));
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
  const auto a=cars_x87_get(c,dst),b=source;
  long double value{};std::uint16_t flags{};
  // Capture status immediately after arithmetic: a later FSTP overwrites C1.
@@ -628,7 +744,9 @@ inline void cars_x87_binary(X86Context& c,unsigned dst,long double source,CarsX8
 }
 inline void cars_x87_sqrt(X86Context& c) {
  CarsX87Host host(c);
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(CARS_SOFTFLOAT)
+ const auto a=cars_x87_get(c,0);cars_x87_set(c,0,cars_x87_soft_value(c,[&](){return extF80_sqrt(a);},cars_x87_denormal(a)?2u:0u));
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
  const long double input=cars_x87_get(c,0);
  long double result{};
  std::uint16_t flags{};
@@ -641,9 +759,15 @@ inline void cars_x87_sqrt(X86Context& c) {
  x86_trap(c,c.eip_atual,"FSQRT x87 de 80 bits indisponível");
 #endif
 }
-inline void cars_x87_compare(X86Context& c,long double right,bool unordered=false) {
+inline void cars_x87_compare(X86Context& c,CarsX87Value right,bool unordered=false) {
  CarsX87Host host(c);
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(CARS_SOFTFLOAT)
+ const auto left=cars_x87_get(c,0);const bool nan=cars_x87_nan(left)||cars_x87_nan(right);
+ unsigned status=0,flags=0;
+ if(nan){status=0x4500;if(!unordered||extF80_isSignalingNaN(left)||extF80_isSignalingNaN(right))flags=1;}
+ else{if(cars_x87_denormal(left)||cars_x87_denormal(right))flags=2;if(extF80_lt_quiet(left,right))status=0x0100;else if(extF80_eq(left,right))status=0x4000;}
+ cars_x87_raise(c,flags|host.exceptions());c.x87_status=std::uint16_t((c.x87_status&~0x4700u)|status);
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
  const auto left=cars_x87_get(c,0);std::uint16_t flags{};
  if(unordered)__asm__ volatile("fldt %2; fldt %1; fucom %%st(1); fnstsw %0; fstp %%st(0); fstp %%st(0)":"=am"(flags):"m"(left),"m"(right):"st","st(1)");
  else __asm__ volatile("fldt %2; fldt %1; fcom %%st(1); fnstsw %0; fstp %%st(0); fstp %%st(0)":"=am"(flags):"m"(left),"m"(right):"st","st(1)");
@@ -657,11 +781,24 @@ inline void cars_x87_fild(X86Context& c,const std::uint8_t* b,std::uint32_t a,un
  cars_require_x87(c);std::uint64_t raw=0;
  for(unsigned i=0;i<n;++i)raw|=std::uint64_t(b[std::uint32_t(a+i)])<<(i*8);
  if(n<8 && (raw&(std::uint64_t{1}<<(n*8-1))))raw|=~((std::uint64_t{1}<<(n*8))-1);
+#if defined(CARS_SOFTFLOAT)
+ cars_x87_push(c,i64_to_extF80(std::bit_cast<std::int64_t>(raw)));
+#else
  cars_x87_push(c,static_cast<long double>(std::bit_cast<std::int64_t>(raw)));
+#endif
 }
 inline void cars_x87_fistp(X86Context& c,std::uint8_t* b,std::uint32_t a,unsigned n) {
  CarsX87Host host(c);
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(CARS_SOFTFLOAT)
+ const auto v=cars_x87_get(c,0);const auto mode=softfloat_roundingMode;
+ auto op=[&](std::uint_fast8_t rounding)->std::int64_t{return n==8?extF80_to_i64(v,rounding,true):extF80_to_i32(v,rounding,true);};
+ auto out=op(mode);auto f=softfloat_exceptionFlags;
+ if(n==2&&(out<-32768||out>32767)){out=-32768;f=softfloat_flag_invalid;}
+ if(f&softfloat_flag_invalid)out=n==2?-32768:n==4?std::numeric_limits<std::int32_t>::min():std::numeric_limits<std::int64_t>::min();
+ bool up=false;if((f&softfloat_flag_inexact)&&!(f&softfloat_flag_invalid)){softfloat_exceptionFlags=0;auto trunc=op(softfloat_round_minMag);auto magnitude=[](std::int64_t x){return x<0?std::uint64_t(0)-std::uint64_t(x):std::uint64_t(x);};up=magnitude(out)>magnitude(trunc);}
+ cars_x87_raise(c,cars_soft_flags(f));c.x87_status=std::uint16_t((c.x87_status&~0x200u)|(up?0x200u:0));
+ for(unsigned i=0;i<n;++i)b[std::uint32_t(a+i)]=std::uint8_t(std::uint64_t(out)>>(i*8));cars_x87_pop(c);
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
  const auto v=cars_x87_get(c,0);std::uint16_t flags{};std::uint64_t raw{};
  if(n==2){std::int16_t out;__asm__ volatile("fldt %2; fistps %0; fnstsw %1":"=m"(out),"=am"(flags):"m"(v):"st");raw=std::uint16_t(out);}
  else if(n==4){std::int32_t out;__asm__ volatile("fldt %2; fistpl %0; fnstsw %1":"=m"(out),"=am"(flags):"m"(v):"st");raw=std::uint32_t(out);}
@@ -674,14 +811,26 @@ inline void cars_x87_fistp(X86Context& c,std::uint8_t* b,std::uint32_t a,unsigne
 #endif
 }
 inline void cars_x87_change_sign(X86Context& c,bool abs) {
- const auto v=cars_x87_get(c,0);cars_x87_set(c,0,abs?std::fabs(v):-v);c.x87_status&=~0x200u;
+ const auto v=cars_x87_get(c,0);
+#if defined(CARS_SOFTFLOAT)
+ auto raw=cars_x87_raw(v);raw.exp=std::uint16_t(abs?(raw.exp&0x7fffu):(raw.exp^0x8000u));cars_x87_set(c,0,cars_x87_from_raw(raw.sig,raw.exp));
+#else
+ cars_x87_set(c,0,abs?std::fabs(v):-v);
+#endif
+ c.x87_status&=~0x200u;
 }
 inline void cars_x87_exchange(X86Context& c,unsigned i) {
  const auto a=cars_x87_get(c,0),b=cars_x87_get(c,i);cars_x87_set(c,0,b);cars_x87_set(c,i,a);c.x87_status&=~0x200u;
 }
 inline void cars_x87_compare_flags(X86Context& c,unsigned i,bool unordered) {
  CarsX87Host host(c);
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(CARS_SOFTFLOAT)
+ const auto a=cars_x87_get(c,0),b=cars_x87_get(c,i);const bool nan=cars_x87_nan(a)||cars_x87_nan(b);
+ unsigned flags=0;bool less=false,equal=false;
+ if(nan){if(!unordered||extF80_isSignalingNaN(a)||extF80_isSignalingNaN(b))flags=1;}
+ else{if(cars_x87_denormal(a)||cars_x87_denormal(b))flags=2;less=extF80_lt_quiet(a,b);equal=extF80_eq(a,b);}
+ cars_x87_raise(c,flags|host.exceptions());c.cf=nan||less;c.pf=nan;c.zf=nan||equal;c.of=c.sf=c.af=0;c.x87_status&=~0x200u;cars_x87_pop(c);
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
  const auto a=cars_x87_get(c,0),b=cars_x87_get(c,i);std::uint16_t sw{};unsigned char z,p,carry;
  // Compare ST0 with ST1, then empty the host stack. Guest stack is separate.
  if(unordered) {__asm__ volatile("fldt %5; fldt %4; fucomip %%st(1), %%st; setz %0; setp %1; setc %2; fnstsw %3; fstp %%st(0)":"=qm"(z),"=qm"(p),"=qm"(carry),"=am"(sw):"m"(a),"m"(b):"st","cc");}
@@ -694,7 +843,11 @@ inline void cars_x87_compare_flags(X86Context& c,unsigned i,bool unordered) {
 enum class CarsX87Native { frndint,fscale,fsin,fcos,fptan,fpatan,f2xm1,fyl2x };
 inline void cars_x87_native(X86Context& c,CarsX87Native op) {
  CarsX87Host host(c);
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(CARS_SOFTFLOAT)
+ const auto a=cars_x87_get(c,0);
+ if(op==CarsX87Native::frndint)cars_x87_set(c,0,cars_x87_soft_value(c,[&](){return extF80_roundToInt(a,softfloat_roundingMode,true);},cars_x87_denormal(a)?2u:0u));
+ else x86_trap(c,c.eip_atual,"transcendental ou FSCALE ext80 ARM64 ainda nao implementado");
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
  const auto a=cars_x87_get(c,0);long double out{},extra{};std::uint16_t sw{};
  const bool two=op==CarsX87Native::fscale||op==CarsX87Native::fpatan||op==CarsX87Native::fyl2x;
  const auto b=two?cars_x87_get(c,1):0.0L;
@@ -1288,7 +1441,7 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
     if(ins.mnemonic==ZYDIS_MNEMONIC_FSTP) out<<"  cars_x87_pop(ctx);\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_FLD1 || ins.mnemonic==ZYDIS_MNEMONIC_FLDZ) &&
              ins.operand_count_visible==0) {
-    out<<"  cars_require_x87(ctx); cars_x87_push(ctx,"<<(ins.mnemonic==ZYDIS_MNEMONIC_FLD1?"1.0L":"0.0L")<<");\n";
+    out<<"  cars_require_x87(ctx); cars_x87_push(ctx,"<<(ins.mnemonic==ZYDIS_MNEMONIC_FLD1?"cars_x87_from_raw(0x8000000000000000ull,0x3fff)":"cars_x87_from_raw(0,0)")<<");\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_FLDCW || ins.mnemonic==ZYDIS_MNEMONIC_FNSTCW) &&
              ins.operand_count_visible==1 && ops[0].size==16 && mem_address(ins,ops[0])) {
     const auto addr=*mem_address(ins,ops[0]);

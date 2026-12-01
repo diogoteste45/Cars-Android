@@ -67,6 +67,11 @@ def main():
     lib.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(out / 'native/libcars_cars_probe.so', lib)
     run(ndk / 'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip', '--strip-unneeded', lib)
+    license_file = out / "native/SoftFloat-LICENSE.txt"
+    if license_file.is_file():
+        notice = payload / "assets/licenses/SoftFloat-LICENSE.txt"
+        notice.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(license_file, notice)
     with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED) as archive:
         for f in payload.rglob('*'):
             if f.is_file():

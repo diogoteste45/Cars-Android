@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CARSCarsProbe LANGUAGES CXX)
+project(CARSCarsProbe LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
@@ -20,3 +20,6 @@ target_include_directories(cars_cars_probe PRIVATE "${CARS_GENERATED_DIR}"
 target_compile_options(cars_cars_probe PRIVATE -O0 -g0)
 target_link_libraries(cars_cars_probe PRIVATE log android)
 set_target_properties(cars_cars_probe PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+
+include("${root}/cmake/SoftFloat.cmake")
+cars_enable_softfloat(cars_cars_probe)
