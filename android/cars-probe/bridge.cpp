@@ -53,6 +53,13 @@ void append_file(const std::string& path,const char* label){
     std::string line;while(std::getline(file,line))std::cerr<<line<<"\n";
 }
 }
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_prepareRun(JNIEnv*,jobject){
+    std::unique_lock lock(runtime_mutex,std::try_to_lock);
+    if(!lock.owns_lock())return JNI_FALSE;
+    requested_stop.store(0,std::memory_order_release);
+    return JNI_TRUE;
+}
 extern "C" JNIEXPORT void JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_requestStop(JNIEnv*,jobject,jint reason){
     int expected=0;requested_stop.compare_exchange_strong(expected,reason,std::memory_order_acq_rel);

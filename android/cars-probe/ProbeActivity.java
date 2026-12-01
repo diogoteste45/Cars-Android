@@ -28,6 +28,7 @@ public class ProbeActivity extends Activity {
         }
         return directory.getAbsolutePath();
     }
+    private native boolean prepareRun();
     private native void requestStop(int reason);
     private boolean started=false,finished=false,exportPending=false;
     private android.os.PowerManager power;
@@ -80,6 +81,7 @@ public class ProbeActivity extends Activity {
     }
     public void onCreate(Bundle b) {
         super.onCreate(b);
+        if(!prepareRun()){Toast.makeText(this,"Execução anterior ainda está encerrando",Toast.LENGTH_LONG).show();finish();return;}
         getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN,android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
         LinearLayout panel=new LinearLayout(this); panel.setOrientation(1); panel.setPadding(24,32,24,24);
         TextView title=new TextView(this); title.setText("Cars v0.31 • DXVK Vulkan ARM64"); title.setTextSize(23); panel.addView(title);
