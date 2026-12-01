@@ -97,6 +97,8 @@ int main() {
             bool caught=false;
             try{runtime.exports.at(key)(ctx,b);}catch(const std::runtime_error&){caught=true;}
             assert(caught);clear();return;
+        } else if(key.ends_with("!enumwindows")||key.ends_with("!getwindowtexta")||key.ends_with("!destroywindow")) {
+            expected=0;
         } else if(key.ends_with("!createwindowexa")) {
             std::memcpy(b + 0x11000, "STATIC", 7);
             set(1, 0x11000);
@@ -491,6 +493,23 @@ int main() {
     assert(loadstring(16,8)==0&&b[0x11100]==0);
     wr(0x264,0xffffffffu);assert(loadstring(0,8)==0);
     runtime.image_base=saved_base;runtime.image_size=saved_size;
+    auto user=[&](const char* name,std::initializer_list<u32> args){
+        ctx.esp=64;cars_store32(b,64,0x12345678);unsigned i=0;for(auto v:args)cars_store32(b,68+4*i++,v);
+        runtime.exports.at(std::string("user32.dll!")+name)(ctx,b);
+        assert(ctx.esp==68+4*args.size()&&ctx.eip_atual==0x12345678);return ctx.eax;
+    };
+    // Contract test created a STATIC window earlier; clean that test object.
+    runtime.hwnds.clear();runtime.window_titles.clear();
+    assert(user("enumwindows",{0x11000,0})==1);
+    assert(user("enumwindows",{0,0})==0);
+    std::memcpy(b+0x11000,"STATIC",7);std::memcpy(b+0x11020,"Test title",11);
+    const auto wh=user("createwindowexa",{0,0x11000,0x11020,0,0,0,64,64,0,0,0,0});
+    assert(wh&&user("getwindowtexta",{wh,0x11100,5})==4&&std::strcmp(reinterpret_cast<char*>(b+0x11100),"Test")==0);
+    bool callback_required=false;
+    try{user("enumwindows",{0x11000,0});}catch(const std::runtime_error&){callback_required=true;}
+    assert(callback_required);
+    assert(user("destroywindow",{wh})==1&&user("getwindowtexta",{wh,0x11100,32})==0);
+    assert(user("enumwindows",{0x11000,0})==1);
     unsigned signatures = 0;
     for (const auto& abi : import_abi) {
         ++signatures;

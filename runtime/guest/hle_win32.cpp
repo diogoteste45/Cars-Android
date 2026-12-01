@@ -35,7 +35,7 @@ void CreateWindowExA(X86Context& c, std::uint8_t* b) {
     if (!rt().window) throw std::runtime_error("sem backend de janela");
     void* native = rt().window->create(title.c_str(), x, y, w, h);
     if (!native) { ret(c, b, 0, 12); return; }
-    const u32 g = rt().next_hwnd; rt().next_hwnd += 4; rt().hwnds[g] = native;
+    const u32 g = rt().next_hwnd; rt().next_hwnd += 4; rt().hwnds[g] = native; rt().window_titles[g] = title;
     ret(c, b, g, 12);
 }
 void Sleep(X86Context& c, std::uint8_t* b) {
@@ -1323,6 +1323,15 @@ void LoadStringA(X86Context& c,std::uint8_t* b){
             if(language&&!fallback)fallback=v;
         }return fallback;
     };
+    if(rt().trace&&span(0,16)){
+        const u32 count=word(root+12)+word(root+14);
+        std::cerr<<"[RESOURCE] directory RVA=0x"<<std::hex<<root<<" size=0x"<<len<<std::dec<<" types=";
+        if(span(16,count*8))for(u32 i=0;i<std::min(count,64u);++i){
+            const u32 t=dword(root+16+8*i);
+            if(t&0x80000000u)std::cerr<<" named";else std::cerr<<" "<<t;
+        }
+        std::cerr<<"\n";
+    }
     const auto type=child(0,6,false);
     if(!type||!(*type&0x80000000u))return missing(1813);
     const auto block=child(*type&0x7fffffffu,id/16+1,false);
@@ -1359,6 +1368,34 @@ void MessageBoxA(X86Context& c,std::uint8_t* b){
         return file_fail(c,b,87,4);
     std::cerr<<"[DIALOG] "<<title<<": "<<message<<" (flags=0x"<<std::hex<<arg(c,b,3)<<std::dec<<")\n";
     throw std::runtime_error("MessageBoxA: guest dialog requires user interaction: "+title+": "+message);
+}
+
+// Enumerate only windows belonging to the runtime's isolated virtual desktop.
+// There are no Windows desktop objects before the first successful CreateWindow.
+void EnumWindows(X86Context& c,std::uint8_t* b){
+    const auto callback=arg(c,b,0);
+    if(!valid_buffer(callback,1))return file_fail(c,b,87,2);
+    if(rt().trace)std::cerr<<"[WINDOW] EnumWindows count="<<rt().hwnds.size()<<"\n";
+    if(!rt().hwnds.empty())
+        throw std::runtime_error("EnumWindows: guest callback dispatch not implemented for populated desktop");
+    ret(c,b,1,2);
+}
+void GetWindowTextA(X86Context& c,std::uint8_t* b){
+    const auto hwnd=arg(c,b,0),out=arg(c,b,1);
+    const auto cap=static_cast<std::int32_t>(arg(c,b,2));
+    if(cap<=0||!valid_buffer(out,1))return file_fail(c,b,87,3);
+    const auto it=rt().window_titles.find(hwnd);
+    if(!rt().hwnds.contains(hwnd)||it==rt().window_titles.end()){b[out]=0;return file_fail(c,b,1400,3);}
+    const auto n=std::min<std::size_t>(it->second.size(),cap-1);
+    if(!valid_buffer(out,n+1))return file_fail(c,b,87,3);
+    std::memcpy(b+out,it->second.data(),n);b[out+n]=0;ret(c,b,static_cast<u32>(n),3);
+}
+void DestroyWindow(X86Context& c,std::uint8_t* b){
+    const auto hwnd=arg(c,b,0);
+    const auto it=rt().hwnds.find(hwnd);
+    if(it==rt().hwnds.end()||!rt().window)return file_fail(c,b,1400,1);
+    rt().window->destroy(it->second);rt().hwnds.erase(it);rt().window_titles.erase(hwnd);
+    ret(c,b,1,1);
 }
 
 void InterlockedIncrement(X86Context& c, std::uint8_t* b) {
