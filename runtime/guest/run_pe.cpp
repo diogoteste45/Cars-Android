@@ -149,6 +149,7 @@ void trace_return(const X86Context& ctx, std::uint32_t callsite, std::uint32_t e
               << std::dec << '\n';
 }
 void trace_api(const X86Context& ctx, std::uint32_t target) {
+    if(auto* w=cars::hle::g_rt->window)if(int reason=w->stop_reason())throw cars::hle::GuestExit{reason};
     const auto& labels = cars::hle::g_rt->api_labels;
     const auto it = labels.find(target);
     if (it == labels.end()) return;
@@ -235,7 +236,9 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         std::memcpy(rt.base + rt.command_line, command_line.c_str(), command_line.size() + 1);
         rt.heap += static_cast<u32>((command_line.size() + 16) & ~std::size_t{15});
         const bool emulate=
-#ifdef CARS_UNICORN_ONLY
+#if defined(CARS_AOT_ONLY)
+            false;
+#elif defined(CARS_UNICORN_ONLY)
             true;
 #else
             std::getenv("CARS_CPU_UNICORN")!=nullptr;
@@ -251,6 +254,25 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         rt.unicorn_execution=emulate;
 
         rt.window = &window;
+        if(!emulate){
+            // AOT guest callbacks use exactly the same generated dispatch table.
+            // No executable address is interpreted, and missing code traps.
+            rt.guest_callback=[&](X86Context& outer,u32 entry,std::span<const u32> args)->u32{
+                constexpr u32 callback_end=0x7efe0000;
+                const auto bytes=4*(args.size()+1);
+                if(!cars_in_exec(rt.table,entry)||outer.esp<bytes||!gs.mapped(outer.esp-static_cast<u32>(bytes),bytes))
+                    throw std::runtime_error("Invalid AOT callback address or stack");
+                X86Context nested=outer;nested.esp-=static_cast<u32>(bytes);nested.eip_atual=entry;
+                cars_store32(rt.base,nested.esp,callback_end);
+                for(size_t i=0;i<args.size();++i)cars_store32(rt.base,nested.esp+4+4*i,args[i]);
+                while(nested.eip_atual!=callback_end){
+                    if(int reason=window.stop_reason())throw GuestExit{reason};
+                    x86_icall(nested,rt.base,nested.eip_atual);
+                }
+                if(nested.esp!=outer.esp)throw std::runtime_error("AOT callback stdcall stack imbalance");
+                return nested.eax;
+            };
+        }
         graphics::DxvkD3d9 backend(library_path);
         rt.create_d3d9 = [&](unsigned sdk) -> void* { return backend.create_instance(sdk); };
         rt.trace = std::getenv("CARS_TRACE") != nullptr; rt.verify = std::getenv("CARS_VERIFY") != nullptr;
@@ -329,8 +351,12 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             else
 #endif
             {
+            std::cerr<<"[AOT] Generated CPU functions; no emulation\n";
             entry(ctx, rt.base);
-            while (ctx.eip_atual != sentinel) x86_icall(ctx, rt.base, ctx.eip_atual);
+            while (ctx.eip_atual != sentinel){
+                if(int reason=window.stop_reason())throw GuestExit{reason};
+                x86_icall(ctx, rt.base, ctx.eip_atual);
+            }
             }
             code = static_cast<int>(ctx.eax);
         } catch (const hle::GuestExit& e) { code = e.code; }

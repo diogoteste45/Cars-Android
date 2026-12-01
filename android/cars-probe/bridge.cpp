@@ -94,14 +94,22 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_requestStop(JNIEnv*,jobject,
     int expected=0;requested_stop.compare_exchange_strong(expected,reason,std::memory_order_acq_rel);
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject,jstring input,jstring logfile,jobject surface,jstring libdir,jstring driverdir,jstring mode,jstring diagdir) {
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject,jstring input,jstring logfile,jobject surface,jstring libdir,jstring driverdir,jstring mode,jstring diagdir,jstring backend) {
     std::lock_guard guard(runtime_mutex);
     try{
         auto path=utf(env,input),dir=utf(env,diagdir),libs=utf(env,libdir),driver=utf(env,driverdir),selection=utf(env,mode);
         Log capture(utf(env,logfile));
         try{
             if(const int reason=requested_stop.load()){std::cerr<<"[STOP] cancelled before start reason="<<reason<<"\n";return env->NewStringUTF("Execution cancelled before start");}
-            setenv("CARS_TRACE","1",1);setenv("CARS_CPU_UNICORN","1",1);
+            setenv("CARS_TRACE","1",1);
+#ifdef CARS_AOT_ONLY
+            unsetenv("CARS_CPU_UNICORN");
+            std::cerr<<"[CPU] Static ARM64 AOT; no Unicorn fallback\n";
+#else
+            setenv("CARS_CPU_UNICORN","1",1);
+#endif
+            const auto graphics=utf(env,backend);
+            if(graphics!="modern"&&graphics!="legacy")throw std::runtime_error("Invalid graphics backend");
             for(const char* k:{"CARS_VERIFY","CARS_VERIFY_TRIANGLE","CARS_VERIFY_INDEXED_QUAD","CARS_EXPECT_FRAMES","CARS_EXPECT_MUL"})unsetenv(k);
             setenv("DXVK_WSI_DRIVER","Android",1);setenv("DXVK_LOG_PATH",dir.c_str(),1);
             setenv("DXVK_LOG_LEVEL","info",1);setenv("CARS_DXVK_RELAX",selection=="gen8"?"1":"0",1);
@@ -144,7 +152,8 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             Window window(native);
             if(const int reason=window.stop_reason()){std::cerr<<"[STOP] cancelled before guest start reason="<<reason<<"\n";return env->NewStringUTF("Execution cancelled before guest start");}
             std::cerr<<"[PACE] adaptive renderer target 30 FPS, 15 FPS at moderate thermal status\n";
-            const std::string library=libs+"/libdxvk_d3d9.so";
+            const std::string library=libs+(graphics=="legacy"?"/libdxvk_d3d9_legacy.so":"/libdxvk_d3d9.so");
+            std::cerr<<"[GRAPHICS] selected backend="<<graphics<<"\n";
             dxvk.handle=dlopen(library.c_str(),RTLD_NOW|RTLD_LOCAL);
             if(!dxvk.handle)throw std::runtime_error(std::string("DXVK: ")+dlerror());
             using SetWindow=void(*)(ANativeWindow*);

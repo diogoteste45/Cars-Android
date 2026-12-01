@@ -10,6 +10,11 @@ import java.io.*;
 
 public class MainActivity extends Activity {
     EditText folder; TextView status; Spinner drivers; String[] driverIds;
+    private static String sha256(File f) throws Exception{
+        java.security.MessageDigest md=java.security.MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new FileInputStream(f)){byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)md.update(buf,0,n);}
+        StringBuilder hex=new StringBuilder();for(byte b:md.digest())hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));return hex.toString();
+    }
     private String gpuName(){
         android.opengl.EGLDisplay display=android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
         if(display==android.opengl.EGL14.EGL_NO_DISPLAY||!android.opengl.EGL14.eglInitialize(display,null,0,null,0))return "";
@@ -33,7 +38,7 @@ public class MainActivity extends Activity {
     public void onCreate(Bundle b){
         super.onCreate(b);
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(24,32,24,24);
-        status=new TextView(this);status.setText("Cars • DXVK Native / Vulkan\nUse a instalação completa do jogo de PC. Nada será enviado. Backend gráfico experimental.");panel.addView(status);
+        status=new TextView(this);status.setText("Cars • "+(BuildInput.AOT?"AOT ARM64 (sem Unicorn)":"Diagnóstico Unicorn")+" / Vulkan\nUse a instalação completa do jogo de PC. Nada será enviado.");panel.addView(status);
         folder=new EditText(this);folder.setSingleLine(true);folder.setText(getPreferences(0).getString("folder","/storage/emulated/0/Download/Cars"));panel.addView(folder);
         Button access=new Button(this);access.setText("Permitir acesso aos arquivos");panel.addView(access);
         access.setOnClickListener(v->{try{startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName())));}catch(Exception e){startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));}});
@@ -49,6 +54,11 @@ public class MainActivity extends Activity {
         String saved=getPreferences(0).getString("driver",driverIds[0]);
         for(int i=0;i<driverIds.length;i++)if(driverIds[i].equals(saved))drivers.setSelection(i);
         TextView warning=new TextView(this);warning.setText("DXVK 3.1.1 exige Vulkan 1.3 e recursos adicionais. PanVK RC3 lowmem foi retestado no Mali-G615; outros modelos não foram validados neste app.");panel.addView(warning);
+        final boolean legacyAvailable=new File(getApplicationInfo().nativeLibraryDir,"libdxvk_d3d9_legacy.so").isFile();
+        Spinner renderer=new Spinner(this);
+        renderer.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,legacyAvailable?new String[]{"DXVK 3.1.1 (Vulkan 1.3)","DXVK 1.9.2b (experimental)"}:new String[]{"DXVK 3.1.1 (Vulkan 1.3)"}));
+        panel.addView(renderer);
+        if(!legacyAvailable){TextView legacyNotice=new TextView(this);legacyNotice.setText("DXVK 1.9.2b ainda não está empacotado.");panel.addView(legacyNotice);}
         Button run=new Button(this);run.setText("Executar com Vulkan");panel.addView(run);
         run.setOnClickListener(v->{
             if(!Environment.isExternalStorageManager()){status.setText("Conceda acesso aos arquivos.");return;}
@@ -57,10 +67,11 @@ public class MainActivity extends Activity {
                 File exe=null;File[] children=dir.listFiles();if(children!=null)for(File f:children)if(f.isFile()&&f.getName().equalsIgnoreCase("Cars.exe")){exe=f;break;}
                 if(exe==null)throw new IOException("Cars.exe não encontrado");
                 try(RandomAccessFile f=new RandomAccessFile(exe,"r")){if(f.length()<64||f.readUnsignedShort()!=0x4d5a)throw new IOException("PE inválido");}
+                if(BuildInput.AOT&&!sha256(exe).equals(BuildInput.SHA256))throw new IOException("O Cars.exe não corresponde ao código AOT desta build. Recompile com a cópia correta.");
                 getPreferences(0).edit().putString("folder",dir.getAbsolutePath()).apply();
                 String driver=driverIds[drivers.getSelectedItemPosition()];
                 getPreferences(0).edit().putString("driver",driver).apply();
-                startActivity(new Intent(this,ProbeActivity.class).putExtra("game",exe.getCanonicalPath()).putExtra("driver",driver));
+                startActivity(new Intent(this,ProbeActivity.class).putExtra("game",exe.getCanonicalPath()).putExtra("driver",driver).putExtra("backend",renderer.getSelectedItemPosition()==1?"legacy":"modern"));
             }catch(Exception e){status.setText("Falha: "+e.getMessage());}
         });
         Button logs=new Button(this);logs.setText("Exportar último diagnóstico");panel.addView(logs);

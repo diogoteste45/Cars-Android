@@ -1,0 +1,21 @@
+# Cars AOT migration — milestone 1
+
+Decision: Cars first, AOT only for the real game, keep existing DFDRecomp, dual DXVK. Diagnostic Unicorn remains a separate build, never a fallback in AOT.
+
+## Implemented
+- CMake AOT mode includes generated units and does not build/link Unicorn.
+- Build script validates symbols; generated output and game input outside repo. Hosted CI only synthetic fixture, never commercial binaries or AOT output derived from them.
+- Launcher verifies exact executable SHA-256 for AOT. The synthetic fixture APK is not a Cars game APK.
+- AOT stdcall callback via generated dispatch, missing functions trap. Cancellation at indirect/API boundaries.
+- Select two backend libraries only if legacy is actually packaged. Older DXVK must provide Android window, custom Vulkan loader, and present-counter exports; no silent fallback.
+- Mock D3D test initializes TEB.
+
+## Next gates
+1. Fix hardware golden x87 discrepancies (ALU/SSE currently pass on arm64); study pcrecomp and SwARc under MIT, test each change vs x86 reference. No copying unlicensed game code.
+2. Implement AOT scheduler: preserve native call stacks across waits, guest TEBs and synchronization, no reentrant guest dispatch on same stack; synthetic CreateThread/Wait/Resume tests. Existing Unicorn scheduler does not work in AOT; CreateThread currently explicitly fails. No gameplay claim.
+3. AOT private local build, no uploads. For a phone-only workflow establish a local build environment or a private self-hosted runner under owner's control; standard Android NDK host tools require a supported build host.
+4. Port DXVK 1.9.2b Android WSI from pinned licensed upstream; LBM's SDL2 window handles are not ANativeWindow. Add native surface creation, loader injection, counter, and ABI tests, compile both and verify driver capabilities. Current package contains modern backend only.
+5. Reach menu and race; compare Windows reference, input, audio, frame pacing, temperatures, actual backbuffer size and GPU timing. Target 30 FPS, not a promise.
+
+## Local private build
+Use the existing modern DXVK payload from a trusted build environment. Invoke android/cars-probe/build.py with --aot --private-game --config configs/cars-bringup.toml, --exe pointing outside the repository, --out outside the repository, and the SDK/NDK/graphics paths. Do not upload resulting APK or generated code. See --help.

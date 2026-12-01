@@ -170,7 +170,7 @@ int main() {
     MockD3D9* mock = nullptr;
     rt.create_d3d9 = [&](unsigned sdk) -> void* { CHECK(sdk == 32); mock = new MockD3D9; return mock; };
     ImportTable imp; init_win32(imp); init_d3d9(rt, imp);
-    X86Context c; c.dispatch = table.get(); c.esp = 0x002FFFF0; c.ebx = 0xB0B0B0B0; c.esi = 0x51515151; c.edi = 0xD1D1D1D1; c.ebp = 0xEBEBEBEB;
+    X86Context c; c.dispatch = table.get(); c.fs_base=0x00201000; cars_store32(gs.base,c.fs_base+0x24,8); c.esp = 0x002FFFF0; c.ebx = 0xB0B0B0B0; c.esi = 0x51515151; c.edi = 0xD1D1D1D1; c.ebp = 0xEBEBEBEB;
     std::uint8_t* b = gs.base;
     const u32 T_CWE = alloc_thunk(rt, imp["user32.dll!createwindowexa"]), T_D3D = alloc_thunk(rt, imp["d3d9.dll!direct3dcreate9"]);
     const u32 RET = 0x401050;
