@@ -337,7 +337,7 @@ inline void cars_muldiv(X86Context& c,std::uint32_t src,unsigned w,bool sign,boo
  };
  if(!divide){
   const auto product=sign?std::uint64_t(cars_signed(c.eax,w)*cars_signed(src,w)):lo*divisor;
-  const auto low=std::uint32_t(product&mask),high=(product>>w)&mask;
+  const auto low=std::uint32_t(product&mask);const auto high=(product>>w)&mask;
   c.cf=c.of=sign?high!=(cars_signed(low,w)<0?mask:0):high!=0;
   write(low,high);return;
  }

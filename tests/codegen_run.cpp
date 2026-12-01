@@ -286,7 +286,21 @@ static int testar_x87_table() {
  }
  return 0;
 }
+static int testar_alu_table(){
+ X86Dispatch dispatch;cars_registrar_funcoes(dispatch);
+ unsigned form,flags;std::uint32_t eax,ecx,edx,data;
+ while(std::cin>>form>>flags>>eax>>ecx>>edx>>data){
+  X86Context c;c.dispatch=&dispatch;c.esp=32;c.ebx=128;c.eax=eax;c.ecx=ecx;c.edx=edx;
+  cars_set_status_flags(c,flags);c.of=(flags>>11)&1;
+  std::array<std::uint8_t,256> mem{};cars_store32(mem.data(),128,data);
+  auto fn=cars_lookup(c,0x401d60u+form*16u);if(!fn)return 99;
+  std::uint32_t fault=0;
+  try{fn(c,mem.data());}catch(const CarsGuestFault& e){fault=e.code;}catch(const std::exception& e){std::cerr<<form<<": "<<e.what()<<'\n';return 98;}
+  std::cout<<fault<<' '<<c.eax<<' '<<c.ecx<<' '<<c.edx<<' '<<(cars_flags(c)&0x8d5u)<<' '<<cars_load32(mem.data(),128)<<'\n';
+ }return 0;
+}
 int main(int argc,char** argv) {
+ if(argc==2 && std::string_view(argv[1])=="--alu-table")return testar_alu_table();
  if(argc==2 && std::string_view(argv[1])=="--x87-table")return testar_x87_table();
  if(argc==2 && std::string_view(argv[1])=="--sse")return testar_sse();
  if(argc==2 && std::string_view(argv[1])=="--x87") return testar_x87();

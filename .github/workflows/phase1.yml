@@ -36,6 +36,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           "$RUNNER_TEMP/cars-venv/bin/python" tests/sse_differential.py build/codegen_run
+      - name: Comparar ALU em lote com Unicorn
+        if: runner.os == 'Linux'
+        run: |
+          "$RUNNER_TEMP/cars-venv/bin/python" tests/alu_differential.py build/codegen_run
       - name: Comparar x87 em lote com Unicorn
         if: runner.os == 'Linux'
         run: |
@@ -100,6 +104,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/cars-venv"
           "$RUNNER_TEMP/cars-venv/bin/pip" install unicorn==2.1.4
           "$RUNNER_TEMP/cars-venv/bin/python" tests/sse_differential.py build/codegen_run
+          "$RUNNER_TEMP/cars-venv/bin/python" tests/alu_differential.py build/codegen_run
 
   cars-bringup:
     if: >-
