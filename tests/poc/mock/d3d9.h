@@ -35,9 +35,9 @@ struct D3DCAPS9 {
     DWORD reserved1[20];
     DWORD MaxPrimitiveCount, MaxVertexIndex, MaxStreams, MaxStreamStride;
     DWORD VertexShaderVersion, MaxVertexShaderConst, PixelShaderVersion;
-    DWORD reserved2[9];
+    DWORD reserved2[6];
     DWORD NumberOfAdaptersInGroup, DeclTypes, NumSimultaneousRTs;
-    DWORD reserved3[13];
+    DWORD reserved3[16];
 };
 static_assert(sizeof(D3DCAPS9)==304);
 enum D3DBACKBUFFER_TYPE { D3DBACKBUFFER_TYPE_MONO = 0 };
