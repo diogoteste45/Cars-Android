@@ -192,6 +192,41 @@ bool emit_x87_extra(std::ostream& out,const ZydisDecodedInstruction& ins,const Z
  return false;
 }
 
+
+bool emit_alu_extra(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDecodedOperand* ops) {
+ const std::string m=ZydisMnemonicGetString(ins.mnemonic);
+ const auto n=ins.operand_count_visible;
+ auto read=[&](const ZydisDecodedOperand& op)->std::string{
+  if(op.type==ZYDIS_OPERAND_TYPE_IMMEDIATE)return std::to_string(static_cast<u32>(op.imm.is_signed?op.imm.value.s:op.imm.value.u))+"u";
+  if(op.type==ZYDIS_OPERAND_TYPE_REGISTER){if(auto r=reg(op.reg.value))return "ctx."+std::string(r);if(auto r=subreg(op.reg.value))return subread(*r);}
+  if(auto a=mem_address(ins,op))return "cars_load_n(base,"+*a+","+std::to_string(op.size/8)+"u)";
+  return {};
+ };
+ auto write=[&](const ZydisDecodedOperand& op,const std::string& value)->bool{
+  if(op.type==ZYDIS_OPERAND_TYPE_REGISTER){
+   if(auto r=reg(op.reg.value)){out<<"ctx."<<r<<" = "<<value<<"; ";return true;}
+   if(auto r=subreg(op.reg.value)){const u32 mask=((1u<<r->width)-1u)<<r->shift;out<<"ctx."<<r->base<<" = (ctx."<<r->base<<" & "<<~mask<<"u) | (("<<value<<" << "<<r->shift<<"u) & "<<mask<<"u); ";return true;}
+  }if(auto a=mem_address(ins,op)){out<<"cars_store_n(base,"<<*a<<","<<value<<","<<op.size/8<<"u); ";return true;}return false;
+ };
+ if((m=="imul"||m=="mul"||m=="idiv"||m=="div") && n>=1 && (ops[0].size==8||ops[0].size==16||ops[0].size==32)){
+  const auto w=ops[0].size;
+  auto v=read(ops[0]);if(v.empty())return false;
+  if(n==1){out<<"  cars_muldiv(ctx,"<<v<<","<<w<<"u,"<<(m=="imul"||m=="idiv"?"true":"false")<<","<<(m=="div"||m=="idiv"?"true":"false")<<");\n";return true;}
+  if(m!="imul"||n>3||ops[0].type!=ZYDIS_OPERAND_TYPE_REGISTER)return false;
+  const auto a=n==2?v:read(ops[1]),z=read(ops[n-1]);if(a.empty()||z.empty())return false;
+  out<<"  {const auto value=cars_imul_width(ctx,"<<a<<","<<z<<","<<w<<"u); ";write(ops[0],"value");out<<"}\n";return true;
+ }
+ if((m=="movzx"||m=="movsx")&&n==2&&ops[0].size==16&&ops[1].size==8&&ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER&&subreg(ops[0].reg.value)){
+  auto v=read(ops[1]);if(v.empty())return false;
+  out<<"  {const auto value="<<(m=="movsx"?"std::uint32_t(cars_signed(":"(")<<v<<(m=="movsx"?",8u))":")")<<"; ";write(ops[0],"value");out<<"}\n";return true;
+ }
+ if((m=="shld"||m=="shrd")&&n==3&&(ops[0].size==16||ops[0].size==32)){
+  auto a=read(ops[0]),z=read(ops[1]),count=read(ops[2]);if(a.empty()||z.empty()||count.empty())return false;
+  out<<"  {const auto value=cars_double_shift(ctx,"<<a<<","<<z<<","<<count<<","<<ops[0].size<<"u,"<<(m=="shrd"?"true":"false")<<"); ";write(ops[0],"value");out<<"}\n";return true;
+ }
+ return false;
+}
+
 }
 GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesystem::path& dir) {
  if(!a.complete) throw std::runtime_error("Análise incompleta: aumente o limite antes de gerar código");
@@ -276,6 +311,64 @@ inline std::uint32_t cars_imul(X86Context& c,std::uint32_t a,std::uint32_t b) {
  const auto product=sa*sb;c.cf=c.of=(product < -2147483648ll || product > 2147483647ll);
  return std::uint32_t(product); // As demais flags são indefinidas pelo x86.
 }
+
+struct CarsGuestFault : std::runtime_error {
+ std::uint32_t address,code;
+ CarsGuestFault(std::uint32_t ip,std::uint32_t exception):std::runtime_error("Exceção x86 do convidado (SEH pendente) em "+std::to_string(ip)),address(ip),code(exception){}
+};
+inline std::int64_t cars_signed(std::uint32_t x,unsigned w) {
+ const auto mask=(std::uint64_t{1}<<w)-1;
+ const auto v=std::uint64_t(x)&mask;
+ return v&(std::uint64_t{1}<<(w-1))?std::int64_t(v)-std::int64_t(mask+1):std::int64_t(v);
+}
+inline std::uint32_t cars_imul_width(X86Context& c,std::uint32_t a,std::uint32_t b,unsigned w){
+ const auto product=cars_signed(a,w)*cars_signed(b,w);
+ const auto limit=std::int64_t{1}<<(w-1);
+ c.cf=c.of=product<-limit||product>=limit;
+ return std::uint32_t(product)&std::uint32_t((std::uint64_t{1}<<w)-1);
+}
+inline void cars_muldiv(X86Context& c,std::uint32_t src,unsigned w,bool sign,bool divide){
+ const auto mask=(std::uint64_t{1}<<w)-1,lo=std::uint64_t(c.eax)&mask;
+ const auto hi=w==8?std::uint64_t((c.eax>>8)&255u):std::uint64_t(c.edx)&mask;
+ const auto divisor=std::uint64_t(src)&mask;
+ auto write=[&](std::uint64_t a,std::uint64_t d){
+  if(w==8)c.eax=(c.eax&0xffff0000u)|std::uint32_t((a&255)|((d&255)<<8));
+  else {c.eax=(c.eax&~std::uint32_t(mask))|std::uint32_t(a&mask);c.edx=(c.edx&~std::uint32_t(mask))|std::uint32_t(d&mask);}
+ };
+ if(!divide){
+  const auto product=sign?std::uint64_t(cars_signed(c.eax,w)*cars_signed(src,w)):lo*divisor;
+  const auto low=std::uint32_t(product&mask),high=(product>>w)&mask;
+  c.cf=c.of=sign?high!=(cars_signed(low,w)<0?mask:0):high!=0;
+  write(low,high);return;
+ }
+ const auto fault=[&](std::uint32_t code){throw CarsGuestFault(c.eip_atual,code);};
+ if(!divisor)fault(0xc0000094u);
+ const auto raw=(hi<<w)|lo;
+ if(sign){
+  const auto dividend=w==32?std::bit_cast<std::int64_t>(raw):cars_signed(std::uint32_t(raw),2*w);
+  const auto d=cars_signed(src,w),limit=std::int64_t{1}<<(w-1);
+  if(dividend==std::numeric_limits<std::int64_t>::min()&&d==-1)fault(0xc0000095u);
+  const auto q=dividend/d;
+  if(q<-limit||q>=limit)fault(0xc0000095u);
+  write(std::uint64_t(q),std::uint64_t(dividend%d));
+ }else{
+  const auto q=raw/divisor;
+  if(q>mask)fault(0xc0000095u);
+  write(q,raw%divisor);
+ }
+}
+inline std::uint32_t cars_double_shift(X86Context& c,std::uint32_t a,std::uint32_t b,unsigned count,unsigned w,bool right){
+ const unsigned n=count&31u;const auto mask=(std::uint64_t{1}<<w)-1;
+ a&=std::uint32_t(mask);b&=std::uint32_t(mask);
+ if(!n)return a;
+ if(n>w)x86_trap(c,c.eip_atual,"SHLD/SHRD contagem indefinida");
+ const auto v=right?((std::uint64_t(b)<<w)|a)>>n:((std::uint64_t(a)<<w)|b)>>(w-n);
+ const auto r=std::uint32_t(v&mask);
+ const bool carry=right?((a>>(n-1))&1u):((a>>(w-n))&1u);
+ const auto old_of=c.of;cars_logic_n(c,r,w);c.cf=carry;
+ c.of=n==1?((a^r)>>(w-1))&1u:old_of;return r;
+}
+
 inline std::uint32_t cars_shift(X86Context& c,std::uint32_t a,std::uint32_t count,
                                unsigned kind,unsigned width) {
  const auto mask=std::uint32_t((std::uint64_t{1}<<width)-1);
@@ -781,7 +874,7 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
    auto bytes=pe.code_view(ip); ZydisDecodedInstruction ins{}; ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
    if(bytes.empty() || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&ins,ops)))throw std::runtime_error("Falha ao decodificar instrução durante geração");
    out<<"  ctx.eip_atual = "<<ip<<"u;\n";
-   if(emit_sse(out,ins,ops) || emit_x87_extra(out,ins,ops)) {}
+   if(emit_sse(out,ins,ops) || emit_x87_extra(out,ins,ops) || emit_alu_extra(out,ins,ops)) {}
    else if(ins.mnemonic==ZYDIS_MNEMONIC_NOP) {out<<"  // nop\n";}
    else if(ins.mnemonic==ZYDIS_MNEMONIC_CPUID) out<<"  cars_cpuid(ctx);\n";
    else if(ins.mnemonic==ZYDIS_MNEMONIC_RDTSC) out<<"  cars_rdtsc(ctx);\n";
