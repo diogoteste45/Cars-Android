@@ -4,6 +4,12 @@ import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.Surface;
+import android.view.View;
+import android.view.MotionEvent;
+import android.view.Gravity;
+import android.graphics.*;
+import android.os.Handler;
+import android.os.SystemClock;
 import android.view.SurfaceView;
 import android.view.SurfaceHolder;
 import android.widget.*;
@@ -29,6 +35,63 @@ public class ProbeActivity extends Activity {
         return directory.getAbsolutePath();
     }
     private native boolean prepareRun();
+    private native void setInput(int mask);
+    private native void setThermal(int status);
+    private native long frameCount();
+    private final Handler ui=new Handler(android.os.Looper.getMainLooper());
+    private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
+    private void immersive(){
+        getWindow().getDecorView().setSystemUiVisibility(5894);
+        android.view.WindowManager.LayoutParams p=getWindow().getAttributes();
+        p.layoutInDisplayCutoutMode=android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        getWindow().setAttributes(p);
+    }
+    @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)immersive();else setInput(0);}
+    // Xbox-style touch overlay maps to the game's PC DirectInput keyboard.
+    // It supports simultaneous pointers (steering plus accelerator/brake).
+    private final class Pad extends View{
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        final float[] x={.17f,.17f,.10f,.24f,.87f,.82f,.73f,.86f,.50f,.61f};
+        final float[] y={.56f,.84f,.70f,.70f,.25f,.70f,.25f,.86f,.11f,.11f};
+        final String[] label={"▲","▼","◀","▶","LT","B","LB","A","☰","VIEW"};
+        final int[] bits={1,2,4,8,16,32,64,128,256,512};
+        int mask=0;
+        Pad(){super(ProbeActivity.this);setFocusable(false);}
+        float radius(){return getHeight()*.087f;}
+        @Override protected void onDraw(Canvas c){
+            float w=getWidth(),h=getHeight(),r=radius();
+            paint.setColor(0x7730353b);c.drawCircle(w*.17f,h*.70f,h*.21f,paint);
+            for(int i=0;i<x.length;i++){
+                float px=w*x[i],py=h*y[i];
+                paint.setColor((mask&bits[i])!=0?0xcc62b44c:0x99222930);
+                c.drawCircle(px,py,r,paint);
+                paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(1.5f));paint.setColor(0xaaffffff);c.drawCircle(px,py,r,paint);paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0xffeeeeee);paint.setTextSize(r*.8f);paint.setTextAlign(Paint.Align.CENTER);c.drawText(label[i],px,py-(paint.ascent()+paint.descent())/2,paint);
+            }
+            // RT is the standard PC accelerate key (up arrow).
+            float px=w*.94f,py=h*.45f;paint.setColor((mask&1)!=0?0xcc62b44c:0x99222930);c.drawRoundRect(px-r,py-r,px+r,py+r,r*.5f,r*.5f,paint);
+            paint.setColor(0xffeeeeee);paint.setTextSize(r*.75f);c.drawText("RT",px,py-(paint.ascent()+paint.descent())/2,paint);
+        }
+        int hit(float px,float py){
+            float w=getWidth(),h=getHeight(),r=radius()*1.25f;
+            if(Math.abs(px-w*.94f)<r&&Math.abs(py-h*.45f)<r)return 1;
+            if(Math.hypot(px-w*.17f,py-h*.70f)<h*.22f){
+                float dx=px-w*.17f,dy=py-h*.70f;int m=0;
+                if(dx>h*.045f)m|=8;if(dx< -h*.045f)m|=4;
+                if(dy>h*.045f)m|=2;if(dy< -h*.045f)m|=1;return m;
+            }
+            for(int i=4;i<x.length;i++)if(Math.hypot(px-w*x[i],py-h*y[i])<r)return bits[i];
+            return 0;
+        }
+        @Override public boolean onTouchEvent(MotionEvent e){
+            int action=e.getActionMasked(),m=0;
+            if(action!=MotionEvent.ACTION_CANCEL&&action!=MotionEvent.ACTION_UP){
+                for(int i=0;i<e.getPointerCount();i++)if(action!=MotionEvent.ACTION_POINTER_UP||i!=e.getActionIndex())m|=hit(e.getX(i),e.getY(i));
+            }
+            if(m!=mask){mask=m;setInput(m);invalidate();}
+            return true;
+        }
+    }
     private native void requestStop(int reason);
     private boolean started=false,finished=false,exportPending=false;
     private android.os.PowerManager power;
@@ -39,12 +102,13 @@ public class ProbeActivity extends Activity {
         Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("text/plain");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"cars-startup.txt");
         startActivityForResult(i,28);
     }
-    @Override protected void onStop(){if(started&&!finished)requestStop(21);super.onStop();}
+    @Override protected void onStop(){setInput(0);if(started&&!finished)requestStop(21);super.onStop();}
     @Override protected void onDestroy(){
         if(started&&!finished)requestStop(21);
         if(power!=null&&thermalListener!=null)power.removeThermalStatusListener(thermalListener);
         super.onDestroy();
     }
+    private static String resultSummary(String report){int n=report.indexOf("\nChamadas API");return n<0?report:report.substring(0,n);}
     private static String summarize(File log) throws IOException {
         ArrayDeque<String> errors=new ArrayDeque<>(), files=new ArrayDeque<>(), tail=new ArrayDeque<>();
         long calls=0;
@@ -83,13 +147,32 @@ public class ProbeActivity extends Activity {
         super.onCreate(b);
         if(!prepareRun()){Toast.makeText(this,"Execução anterior ainda está encerrando",Toast.LENGTH_LONG).show();finish();return;}
         getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN,android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        LinearLayout panel=new LinearLayout(this); panel.setOrientation(1); panel.setPadding(24,32,24,24);
-        TextView title=new TextView(this); title.setText("Cars v0.31 • DXVK Vulkan ARM64"); title.setTextSize(23); panel.addView(title);
+        immersive();
+        FrameLayout panel=new FrameLayout(this);
+        panel.setBackgroundColor(0xff000000);
         SurfaceView surface=new SurfaceView(this);
-        panel.addView(surface,new LinearLayout.LayoutParams(-1,0,3));
-        TextView text=new TextView(this); text.setTextIsSelectable(true);
-        ScrollView scroll=new ScrollView(this); scroll.addView(text); panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        Button share=new Button(this); share.setText("Parar e exportar diagnóstico"); share.setEnabled(true); panel.addView(share); setContentView(panel);
+        // Smaller internal framebuffer; Android scales the surface to fill the screen.
+        surface.getHolder().setFixedSize(960,540);
+        panel.addView(surface,new FrameLayout.LayoutParams(-1,-1));
+        Pad pad=new Pad();panel.addView(pad,new FrameLayout.LayoutParams(-1,-1));
+        TextView fps=new TextView(this);fps.setTextColor(0xffb8ff90);fps.setTextSize(13);fps.setPadding(dp(8),dp(4),dp(8),dp(4));fps.setBackgroundColor(0x99000000);
+        FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);fp.setMargins(dp(12),dp(8),0,0);panel.addView(fps,fp);
+        TextView text=new TextView(this);text.setTextColor(0xffffffff);text.setTextSize(12);text.setBackgroundColor(0x99000000);text.setPadding(dp(8),dp(4),dp(8),dp(4));text.setMaxLines(3);
+        FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);panel.addView(text,tp);
+        Button share=new Button(this);share.setText("LOG");share.setTextSize(11);share.setAlpha(.8f);
+        FrameLayout.LayoutParams sp=new FrameLayout.LayoutParams(dp(76),dp(44),Gravity.TOP|Gravity.RIGHT);sp.setMargins(0,dp(8),dp(12),0);panel.addView(share,sp);
+        setContentView(panel);
+        ui.post(new Runnable(){
+            long last=frameCount(),time=SystemClock.elapsedRealtime();
+            public void run(){
+                if(isDestroyed())return;
+                long now=SystemClock.elapsedRealtime(),frames=frameCount();
+                double rate=(frames-last)*1000.0/Math.max(1,now-time);
+                fps.setText(String.format(java.util.Locale.US,"%.1f FPS · 540p",rate));
+                last=frames;time=now;
+                if(!finished)ui.postDelayed(this,1000);
+            }
+        });
         share.setOnClickListener(v -> {
             if(finished){exportLog();return;}
             exportPending=true;requestStop(22);share.setEnabled(false);
@@ -97,6 +180,7 @@ public class ProbeActivity extends Activity {
         });
         power=(android.os.PowerManager)getSystemService(POWER_SERVICE);
         thermalListener=status->{
+            setThermal(status);
             if(status>=android.os.PowerManager.THERMAL_STATUS_SEVERE&&!finished){
                 requestStop(23);
                 text.setText("Proteção térmica: encerrando execução.");
@@ -104,9 +188,10 @@ public class ProbeActivity extends Activity {
         };
         if(power!=null){
             power.addThermalStatusListener(getMainExecutor(),thermalListener);
+            setThermal(power.getCurrentThermalStatus());
             if(power.getCurrentThermalStatus()>=android.os.PowerManager.THERMAL_STATUS_SEVERE)requestStop(23);
         }
-        text.setText("Executando o início do Cars em ARM64…\n\nLimite de renderização: até 20 FPS. Proteção térmica ativa.");
+        text.setText("Executando o início do Cars em ARM64…\n\nCarregando • proteção térmica ativa");
         surface.getHolder().addCallback(new SurfaceHolder.Callback(){
             public void surfaceCreated(SurfaceHolder holder){
                 if(started)return;
@@ -116,7 +201,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.31 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.32 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");
@@ -130,7 +215,7 @@ public class ProbeActivity extends Activity {
             runOnUiThread(() -> {
                 finished=true;
                 if(isFinishing()||isDestroyed())return;
-                text.setText(report);share.setText("Exportar diagnóstico");share.setEnabled(true);
+                setInput(0);pad.setVisibility(View.GONE);text.setText(resultSummary(report));share.setText("LOG");share.setEnabled(true);
                 if(exportPending){exportPending=false;exportLog();}
             });
         },"cars-runtime").start();

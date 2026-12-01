@@ -30,8 +30,8 @@ class UnicornCpu {
  };
  std::map<u32,Scheduled> threads;
  u32 loaded_teb=0,callback_depth=0;
- std::array<X86Handler,5> fast_handlers{};
- std::array<std::uint64_t,5> fast_counts{};
+ std::array<X86Handler,9> fast_handlers{};
+ std::array<std::uint64_t,9> fast_counts{};
  void check_stop(){
   if(rt.window){const auto reason=rt.window->stop_reason();if(reason){std::cerr<<"[STOP] Android lifecycle/thermal request="<<reason<<"\n";throw GuestExit{reason};}}
  }
@@ -40,7 +40,7 @@ class UnicornCpu {
  void report(){
   if(!rt.trace||Clock::now()<next_report)return;
   next_report=Clock::now()+std::chrono::seconds(5);
-  std::cerr<<"[PROGRESS] GetLastError="<<fast_counts[0]<<" SetLastError="<<fast_counts[1]<<" TlsGetValue="<<fast_counts[2]<<" GetTickCount="<<fast_counts[3]<<" timeGetTime="<<fast_counts[4]<<" other_hle="<<normal_calls<<" presents="<<rt.presents<<" heap_blocks="<<rt.heap_blocks.size()<<"\n";
+  std::cerr<<"[PROGRESS] GetLastError="<<fast_counts[0]<<" SetLastError="<<fast_counts[1]<<" TlsGetValue="<<fast_counts[2]<<" GetTickCount="<<fast_counts[3]<<" timeGetTime="<<fast_counts[4]<<" heap_fast="<<(fast_counts[5]+fast_counts[6]+fast_counts[7]+fast_counts[8])<<" other_hle="<<normal_calls<<" presents="<<rt.presents<<" heap_blocks="<<rt.heap_blocks.size()<<"\n";
   for(const auto& [teb,t]:threads)std::fprintf(stderr,"[PROGRESS] tid=%u EIP=0x%08x ESP=0x%08x suspend=%u exited=%u\n",t.object->tid,t.context.eip_atual,t.context.esp,t.object->suspend,unsigned(t.object->signaled));
  }
  void select_teb(u32 teb){
@@ -122,7 +122,7 @@ public:
    check(uc_hook_add(uc,&hook,UC_HOOK_CODE,reinterpret_cast<void*>(&on_api),this,api_first,api_first+api_size-1),"HLE hook");
    check(uc_hook_add(uc,&fault_hook,UC_HOOK_MEM_INVALID,reinterpret_cast<void*>(&on_fault),this,1,0),"fault hook");
    segments(teb);loaded_teb=teb;
-   const std::array<const char*,5> names{"kernel32.dll!getlasterror","kernel32.dll!setlasterror","kernel32.dll!tlsgetvalue","kernel32.dll!gettickcount","winmm.dll!timegettime"};
+   const std::array<const char*,9> names{"kernel32.dll!getlasterror","kernel32.dll!setlasterror","kernel32.dll!tlsgetvalue","kernel32.dll!gettickcount","winmm.dll!timegettime","kernel32.dll!heapalloc","kernel32.dll!heapfree","kernel32.dll!heaprealloc","kernel32.dll!heapsize"};
    for(unsigned i=0;i<names.size();++i)if(auto it=rt.exports.find(names[i]);it!=rt.exports.end())fast_handlers[i]=it->second;
    // HLE handlers execute outside uc_emu_start, allowing nested stdcall
    // callbacks using the same memory and a separate guest stack frame.
@@ -170,7 +170,7 @@ public:
 private:
  void step(X86Context& c,std::size_t budget){
    load(c);
-   // These three HLE handlers only access the current TEB/TLS, stack and EAX.
+   // These vetted HLE handlers only access data heaps, TEB/TLS, stack and EAX.
    // Keep all other x86 registers (including FPU/SSE) resident in Unicorn.
    // Bound the batch so other guest threads retain scheduling opportunities.
    for(unsigned batch=0;;++batch){

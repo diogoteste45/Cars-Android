@@ -1842,7 +1842,7 @@ void SetCursorPos(X86Context& c,std::uint8_t* b){
 void GetKeyboardState(X86Context& c,std::uint8_t* b){
     const auto out=arg(c,b,0);
     if(!valid_buffer(out,256))return file_fail(c,b,87,1);
-    // No Android input events are connected yet; the initial state has no keys pressed.
+    if(rt().window)rt().window->read_keyboard(rt().directinput_keys,rt().keyboard_state);
     std::memcpy(b+out,rt().keyboard_state.data(),256);ret(c,b,1,1);
 }
 void IsIconic(X86Context& c,std::uint8_t* b){
@@ -2020,7 +2020,7 @@ void di_state(X86Context& c,std::uint8_t* b){
     auto& o=di_obj(c,b);const auto size=arg(c,b,1),p=arg(c,b,2);
     if(!o.acquired)return ret(c,b,di_unacquired,3);
     if(size!=o.format_size||!valid_buffer(p,size))return ret(c,b,di_invalid,3);
-    if(o.kind==1)std::memcpy(b+p,rt().directinput_keys.data(),size);
+    if(o.kind==1){if(rt().window)rt().window->read_keyboard(rt().directinput_keys,rt().keyboard_state);std::memcpy(b+p,rt().directinput_keys.data(),size);}
     else std::memset(b+p,0,size); // virtual mouse currently has no physical events
     ret(c,b,0,3);
 }
@@ -2066,6 +2066,7 @@ u32 di_make(unsigned kind){
     cars_store32(rt().base,g,vt);rt().input_objects.emplace(g,Runtime::InputObject{kind});return g;
 }
 #if defined(__ANDROID__) && defined(CARS_ANDROID_AUDIO)
+// Audio bridge needs the indexed heap helpers, defined below.
 #include "hle_dsound_android.inc"
 #else
 // DirectSound is optional until an Android audio backend is installed.

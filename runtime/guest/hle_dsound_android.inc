@@ -42,11 +42,18 @@ struct SoundState {
         std::fill_n(out,size_t(count)*2,0);
         std::unique_lock guard(self.mutex,std::try_to_lock);
         if(!guard.owns_lock()||self.failed.load())return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        // Gather active voices once per callback instead of visiting every
+        // loaded but stopped sample for every output frame.
+        std::array<SoundObject*,1024> active{};size_t voices=0;
+        for(auto& [id,o]:self.objects){
+            (void)id;
+            if(o.buffer&&!o.primary&&o.playing&&!o.pcm.empty()&&voices<active.size())active[voices++]=&o;
+        }
+        if(!voices)return AAUDIO_CALLBACK_RESULT_CONTINUE;
         for(int32_t i=0;i<count;++i){
             float left=0,right=0;
-            for(auto& [id,o]:self.objects){
-                (void)id;
-                if(!o.buffer||o.primary||!o.playing||o.pcm.empty())continue;
+            for(size_t voice=0;voice<voices;++voice){
+                auto& o=*active[voice];if(!o.playing)continue;
                 const auto frames=o.pcm.size()/o.fmt.align();
                 if(o.frame>=frames){
                     if(!o.loop){o.playing=false;o.frame=0;continue;}
@@ -75,7 +82,7 @@ struct SoundState {
         if(AAudio_createStreamBuilder(&builder)!=AAUDIO_OK)return false;
         AAudioStreamBuilder_setDirection(builder,AAUDIO_DIRECTION_OUTPUT);
         AAudioStreamBuilder_setSharingMode(builder,AAUDIO_SHARING_MODE_SHARED);
-        AAudioStreamBuilder_setPerformanceMode(builder,AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+        AAudioStreamBuilder_setPerformanceMode(builder,AAUDIO_PERFORMANCE_MODE_NONE);
         AAudioStreamBuilder_setFormat(builder,AAUDIO_FORMAT_PCM_I16);
         AAudioStreamBuilder_setChannelCount(builder,2);
         AAudioStreamBuilder_setUsage(builder,AAUDIO_USAGE_GAME);
@@ -133,10 +140,16 @@ void ds_query(X86Context& c,std::uint8_t* b){
     ++o.refs;cars_store32(b,out,arg(c,b,0));ret(c,b,0,3);
 }
 void ds_addref(X86Context& c,std::uint8_t* b){std::lock_guard guard(ds_state().mutex);ret(c,b,++ds_obj(c,b).refs,1);}
+void ds_free_shadow(SoundObject& o){
+    if(!o.shadow)return;
+    auto it=rt().heap_blocks.find(o.shadow);
+    if(it!=rt().heap_blocks.end())heap_erase_block(it);
+    o.shadow=0;
+}
 void ds_release(X86Context& c,std::uint8_t* b){
     std::lock_guard guard(ds_state().mutex);u32 g=arg(c,b,0),n=--ds_obj(c,b).refs;
     if(!n){
-        auto parent=ds_obj(c,b).parent;
+        auto parent=ds_obj(c,b).parent;ds_free_shadow(ds_obj(c,b));
         cars_store32(b,g,0);ds_state().objects.erase(g);
         if(parent){auto& p=ds_state().objects.at(parent);p.listener_handle=0;if(!--p.refs){cars_store32(b,parent,0);ds_state().objects.erase(parent);ds_state().master_gain=1;}}
     }ret(c,b,n,1);
@@ -155,7 +168,7 @@ void ds_create_buffer(X86Context& c,std::uint8_t* b){
         if(!ds_format(b,format,o.fmt))return ret(c,b,ds_badformat,4);
         if(!bytes||bytes>4*1024*1024||bytes%o.fmt.align())return ret(c,b,ds_invalid,4);
         size_t used=0;for(auto& [id,v]:ds_state().objects){(void)id;used+=v.pcm.size();}
-        if(used+bytes>32*1024*1024)return ret(c,b,ds_oom,4);
+        if(used+bytes>96*1024*1024){std::cerr<<"[DSOUND] PCM budget exhausted used="<<used<<" request="<<bytes<<"\n";return ret(c,b,ds_oom,4);}
         o.pcm.assign(bytes,o.fmt.bits==8?128:0);o.flags|=8;
     }
     o.frequency=o.fmt.rate;
@@ -175,7 +188,7 @@ void ds_duplicate(X86Context& c,std::uint8_t* b){
     auto it=ds_state().objects.find(arg(c,b,1));
     if(it==ds_state().objects.end()||!it->second.buffer||it->second.primary)return ret(c,b,ds_invalid,3);
     size_t used=0;for(auto& [id,v]:ds_state().objects){(void)id;used+=v.pcm.size();}
-    if(used+it->second.pcm.size()>32*1024*1024)return ret(c,b,ds_oom,3);
+    if(used+it->second.pcm.size()>96*1024*1024)return ret(c,b,ds_oom,3);
     SoundObject o=it->second;o.refs=1;o.playing=false;o.locked=false;o.frame=0;o.shadow=0;
     auto obj=ds_make(std::move(o));if(!obj)return ret(c,b,ds_oom,3);
     cars_store32(b,out,obj);ret(c,b,0,3);
@@ -225,8 +238,17 @@ void ds_lock(X86Context& c,std::uint8_t* b){
     if(off>=o.pcm.size()||!n||n>o.pcm.size()||(flags&~3u))return ret(c,b,ds_invalid,8);
     u32 first=std::min(n,u32(o.pcm.size()-off)),second=n-first;
     if(second&&(!p2||!n2))return ret(c,b,ds_invalid,8);
-    if(!o.shadow)o.shadow=di_alloc(o.pcm.size());
-    if(!o.shadow)return ret(c,b,ds_oom,8);
+    // PCM lock memory is transient, not an immortal allocation in the
+    // 16 MiB COM/graphics arena. Use the coalescing Win32 heap instead.
+    if(!o.shadow){
+        const u32 size=static_cast<u32>(o.pcm.size()),capacity=heap_capacity(size);
+        auto p=heap_has_room(Runtime::process_heap,capacity)?find_heap_gap(capacity):0;
+        if(p){heap_insert_block(p,Runtime::HeapBlock{Runtime::process_heap,capacity,size});o.shadow=p;}
+    }
+    if(!o.shadow){
+        std::cerr<<"[DSOUND] Lock allocation failed bytes="<<o.pcm.size()<<" COM cursor=0x"<<std::hex<<rt().heap<<std::dec<<"\n";
+        return ret(c,b,ds_oom,8);
+    }
     std::memcpy(b+o.shadow+off,o.pcm.data()+off,first);
     if(second)std::memcpy(b+o.shadow,o.pcm.data(),second);
     cars_store32(b,p1,o.shadow+off);cars_store32(b,n1,first);
@@ -237,7 +259,7 @@ void ds_unlock(X86Context& c,std::uint8_t* b){
     std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);u32 p=arg(c,b,1),n=arg(c,b,2),p2=arg(c,b,3),n2=arg(c,b,4);
     if(!o.locked||p!=o.shadow+o.lock_offset||n>o.lock_first||n2>o.lock_second||(n2&&p2!=o.shadow))return ret(c,b,ds_invalid,5);
     std::memcpy(o.pcm.data()+o.lock_offset,b+p,n);if(n2)std::memcpy(o.pcm.data(),b+p2,n2);
-    o.locked=false;ret(c,b,0,5);
+    o.locked=false;ds_free_shadow(o);ret(c,b,0,5);
 }
 void ds_play(X86Context& c,std::uint8_t* b){
     std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);u32 flags=arg(c,b,3);
@@ -309,7 +331,7 @@ void ds_listener_commit(X86Context& c,std::uint8_t* b){
 }
 u32 ds_make(SoundObject o){
     auto& state=ds_state();
-    if(state.objects.size()>=256)return 0;
+    if(state.objects.size()>=1024){std::cerr<<"[DSOUND] object limit reached\n";return 0;}
     auto& vt=o.listener?state.listener_vt:o.buffer?state.buffer_vt:state.factory_vt;
     if(!vt){
         auto h=ds_defaults(std::make_index_sequence<24>{});h[0]=ds_query;h[1]=ds_addref;h[2]=ds_release;

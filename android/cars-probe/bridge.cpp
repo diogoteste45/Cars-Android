@@ -12,7 +12,9 @@
 #include <unistd.h>
 namespace {
 std::mutex runtime_mutex;
-std::atomic<int> requested_stop{0};
+std::atomic<int> requested_stop{0},thermal_status{0};
+std::atomic<uint32_t> input_mask{0};
+std::atomic<uint64_t> presented_frames{0};
 struct Window final : cars::hle::WindowBackend {
     ANativeWindow* native;
     bool live=false;
@@ -23,7 +25,28 @@ struct Window final : cars::hle::WindowBackend {
         live=true;std::cerr<<"[WINDOW] Android surface "<<title<<" requested "<<w<<"x"<<h<<"\n";return native;
     }
     int stop_reason() const override {return requested_stop.load(std::memory_order_acquire);}
-    cars::hle::u32 frame_interval_ms() const override {return 50;}
+    using Clock=std::chrono::steady_clock;
+    uint64_t (*counter)()=nullptr;
+    uint64_t first=0;
+    Clock::time_point deadline{};
+    cars::hle::u32 delay=0;
+    void presented() override {
+        if(counter)presented_frames.store(counter()-first,std::memory_order_relaxed);
+        const auto now=Clock::now();
+        const auto interval=std::chrono::milliseconds(thermal_status.load()>=2?66:33);
+        if(deadline==Clock::time_point{})deadline=now;
+        deadline=std::max(now,deadline+interval);
+        delay=static_cast<cars::hle::u32>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline-now).count());
+    }
+    cars::hle::u32 frame_interval_ms() const override {return delay;}
+    void read_keyboard(std::array<uint8_t,256>& dik,std::array<uint8_t,256>& vk) override {
+        dik.fill(0);vk.fill(0);
+        const auto mask=input_mask.load(std::memory_order_acquire);
+        // Up/down/left/right, D(brake), A(boost), S(drift), Enter, Esc, Tab.
+        constexpr uint8_t scan[]={0xc8,0xd0,0xcb,0xcd,0x20,0x1e,0x1f,0x1c,0x01,0x0f};
+        constexpr uint8_t virt[]={0x26,0x28,0x25,0x27,0x44,0x41,0x53,0x0d,0x1b,0x09};
+        for(unsigned i=0;i<10;++i)if(mask&(1u<<i)){dik[scan[i]]=0x80;vk[virt[i]]=0x80;}
+    }
     void pump() override {if(const int reason=stop_reason())throw cars::hle::GuestExit{reason};}
     void destroy(void*) override {live=false;}
 };
@@ -57,9 +80,15 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_prepareRun(JNIEnv*,jobject){
     std::unique_lock lock(runtime_mutex,std::try_to_lock);
     if(!lock.owns_lock())return JNI_FALSE;
-    requested_stop.store(0,std::memory_order_release);
+    requested_stop.store(0,std::memory_order_release);thermal_status.store(0);input_mask.store(0);presented_frames.store(0);
     return JNI_TRUE;
 }
+extern "C" JNIEXPORT void JNICALL
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_setInput(JNIEnv*,jobject,jint mask){input_mask.store(static_cast<uint32_t>(mask),std::memory_order_release);}
+extern "C" JNIEXPORT void JNICALL
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_setThermal(JNIEnv*,jobject,jint status){thermal_status.store(status,std::memory_order_relaxed);}
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_frameCount(JNIEnv*,jobject){return static_cast<jlong>(presented_frames.load(std::memory_order_relaxed));}
 extern "C" JNIEXPORT void JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_requestStop(JNIEnv*,jobject,jint reason){
     int expected=0;requested_stop.compare_exchange_strong(expected,reason,std::memory_order_acq_rel);
@@ -114,7 +143,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             if(!native)throw std::runtime_error("Android surface unavailable");
             Window window(native);
             if(const int reason=window.stop_reason()){std::cerr<<"[STOP] cancelled before guest start reason="<<reason<<"\n";return env->NewStringUTF("Execution cancelled before guest start");}
-            std::cerr<<"[PACE] guest renderer yields 50 ms after Present; loading thread remains runnable\n";
+            std::cerr<<"[PACE] adaptive renderer target 30 FPS, 15 FPS at moderate thermal status\n";
             const std::string library=libs+"/libdxvk_d3d9.so";
             dxvk.handle=dlopen(library.c_str(),RTLD_NOW|RTLD_LOCAL);
             if(!dxvk.handle)throw std::runtime_error(std::string("DXVK: ")+dlerror());
@@ -127,7 +156,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             if(!set_window||!set_vulkan||!count)throw std::runtime_error("DXVK Android exports missing");
             set_window(native);set_vulkan(proc);
             struct Reset {SetWindow w;SetVulkan v;~Reset(){w(nullptr);v(nullptr);}} reset{set_window,set_vulkan};
-            const auto first=count();
+            const auto first=count();window.counter=count;window.first=first;
             const int rc=cars::hle::run_guest(path.c_str(),library.c_str(),window);
             const auto frames=count()-first;
             std::cerr<<"[GRAPHICS] Vulkan presents="<<frames<<"\n[EXIT] "<<rc<<"\n";
