@@ -137,6 +137,59 @@ replace("src/vulkan/vulkan_presenter.cpp","swapInfo.preTransform           = VK_
 replace("src/d3d9/d3d9_swapchain.cpp","    VkResult status = m_device->waitForSubmission(&m_presentStatus);\n\n    if (status != VK_SUCCESS)","    VkResult status = m_device->waitForSubmission(&m_presentStatus);\n\n    if (status != VK_SUCCESS && status != VK_SUBOPTIMAL_KHR)")
 # Single viewport D3D9 does not require the multiViewport Vulkan feature.
 replace("src/d3d9/d3d9_device.cpp","enabled.core.features.multiViewport = VK_TRUE;","enabled.core.features.multiViewport = supported.core.features.multiViewport;")
+# Android app_process starts in a non-writable cwd. The old state cache
+# attempts create_directories("") after an unsuccessful relative file open.
+# Treat an unavailable cache as optional, not a fatal device error.
+replace("src/util/platform/util_env_linux.cpp",
+    "    return std::filesystem::create_directories(path);",
+    """    if (path.empty()) return false;
+    std::error_code ec;
+    std::filesystem::create_directories(path, ec);
+    return !ec && std::filesystem::is_directory(path, ec) && !ec;""")
+replace("src/dxvk/dxvk_state_cache.cpp",
+    "      file.write(data, size);",
+    """      if (!file) Logger::warn("DXVK: State cache unavailable; continuing without disk cache");
+      else file.write(data, size);""")
+# Diagnose the three stages of CreateDeviceEx. Catch standard exceptions in
+# the same DSO that throws them, instead of crossing independent libc++ ABIs.
+replace("src/d3d9/d3d9_interface.cpp",
+    "      auto dxvkDevice = dxvkAdapter->createDevice(m_instance, D3D9DeviceEx::GetDeviceFeatures(dxvkAdapter));",
+    """      Logger::info("Cars legacy: creating Vulkan device");
+      auto dxvkDevice = dxvkAdapter->createDevice(m_instance, D3D9DeviceEx::GetDeviceFeatures(dxvkAdapter));
+      Logger::info("Cars legacy: creating D3D9 device");""")
+replace("src/d3d9/d3d9_interface.cpp",
+    "      HRESULT hr = device->InitialReset(pPresentationParameters, pFullscreenDisplayMode);",
+    """      Logger::info("Cars legacy: initial reset / swapchain");
+      HRESULT hr = device->InitialReset(pPresentationParameters, pFullscreenDisplayMode);""")
+replace("src/d3d9/d3d9_interface.cpp",
+    """    catch (const DxvkError& e) {
+      Logger::err(e.message());
+      return D3DERR_NOTAVAILABLE;
+    }
+
+    return D3D_OK;
+  }
+
+
+  HRESULT STDMETHODCALLTYPE D3D9InterfaceEx::GetAdapterLUID""",
+    """    catch (const DxvkError& e) {
+      Logger::err(e.message());
+      return D3DERR_NOTAVAILABLE;
+    }
+    catch (const std::exception& e) {
+      Logger::err(str::format("Cars legacy: CreateDevice exception: ", e.what()));
+      return D3DERR_NOTAVAILABLE;
+    }
+    catch (...) {
+      Logger::err("Cars legacy: unknown CreateDevice exception");
+      return D3DERR_NOTAVAILABLE;
+    }
+
+    return D3D_OK;
+  }
+
+
+  HRESULT STDMETHODCALLTYPE D3D9InterfaceEx::GetAdapterLUID""")
 # Keep all other mandatory features; don't claim unsupported BC/clip/depth support.
 build.mkdir(parents=True,exist_ok=True)
 cross = build / "cross.ini"

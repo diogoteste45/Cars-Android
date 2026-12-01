@@ -7,6 +7,9 @@
 #include <cstdlib>
 #include <fstream>
 #include <mutex>
+#include <sys/stat.h>
+#include <cerrno>
+#include <cstring>
 #include <thread>
 #include <condition_variable>
 #include <vector>
@@ -157,6 +160,25 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             for(const char* k:{"CARS_VERIFY","CARS_VERIFY_TRIANGLE","CARS_VERIFY_INDEXED_QUAD","CARS_EXPECT_FRAMES","CARS_EXPECT_MUL"})unsetenv(k);
             setenv("DXVK_WSI_DRIVER","Android",1);setenv("DXVK_LOG_PATH",dir.c_str(),1);
             setenv("DXVK_LOG_LEVEL","info",1);setenv("CARS_DXVK_RELAX",selection=="gen8"?"1":"0",1);
+            // Separate persistent shader state cache per backend/driver.
+            // Do not use the Android process working directory.
+            const auto cache=dir+"/cache-"+graphics+"-"+selection;
+            struct stat cache_stat{};
+            const bool cache_ready=(mkdir(cache.c_str(),0700)==0||errno==EEXIST)
+                &&stat(cache.c_str(),&cache_stat)==0&&S_ISDIR(cache_stat.st_mode)
+                &&access(cache.c_str(),W_OK)==0;
+            if(graphics=="legacy"){
+                if(cache_ready){
+                    setenv("DXVK_STATE_CACHE_PATH",cache.c_str(),1);
+                    setenv("DXVK_STATE_CACHE","1",1);
+                    std::cerr<<"[CACHE] legacy state cache directory="<<cache<<"\n";
+                }else{
+                    setenv("DXVK_STATE_CACHE","0",1);
+                    std::cerr<<"[CACHE] unavailable; legacy disk state cache disabled\n";
+                }
+            }else{
+                unsetenv("DXVK_STATE_CACHE");unsetenv("DXVK_STATE_CACHE_PATH");
+            }
             std::cerr<<"[GRAPHICS] DXVK Native Vulkan; driver="<<selection<<" experimental_quirks="<<(selection=="gen8")<<"\n";
             Library tools,vulkan,dxvk;
             if(driver.empty())vulkan.handle=dlopen("libvulkan.so",RTLD_NOW|RTLD_LOCAL);
@@ -216,6 +238,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             append_file(dir+"/vulkan.jsonl","VULKAN DIAGNOSTICS");
             append_file(dir+"/cars_d3d9.log","DXVK LOG");
             append_file(dir+"/d3d9.log","LEGACY DXVK LOG");
+            append_file(dir+"/app_process64_d3d9.log","LEGACY DXVK PROCESS LOG");
             return env->NewStringUTF(("Exit "+std::to_string(rc)+"; Vulkan frames "+std::to_string(frames)).c_str());
         }catch(const std::exception& e){
             std::cerr<<"[ERRO] "<<e.what()<<"\n";
