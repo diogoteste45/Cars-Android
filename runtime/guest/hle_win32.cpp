@@ -62,6 +62,12 @@ void GetVersionExA(X86Context& c, std::uint8_t* b) {
     if (rt().trace) std::cerr << "[CARS] GetVersionExA: Windows XP SP3, estrutura=" << size << '\n';
     ret(c, b, 1, 1);
 }
+void SetUnhandledExceptionFilter(X86Context& c, std::uint8_t* b) {
+    // Register the process-wide guest callback and return its previous address.
+    // Actual SEH delivery is a separate milestone; do not claim host exceptions are handled.
+    const auto previous = rt().unhandled_exception_filter.exchange(arg(c, b, 0), std::memory_order_acq_rel);
+    ret(c, b, previous, 1);
+}
 void GetLastError(X86Context& c, std::uint8_t* b) {
     ret(c, b, cars_load32(b, cars_fs_base(c) + 0x34), 0);
 }

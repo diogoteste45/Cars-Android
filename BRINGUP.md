@@ -43,3 +43,7 @@ a ABI e o alinhamento foram conferidos localmente. Não foi testado em aparelho.
 O x87 continua indisponível no ARM64 e a sonda não renderiza o jogo; não representa
 um marco de jogabilidade. Os testes locais do recompilador passaram (4/4 CTest,
 24.816 estados Unicorn e 16 stores x87 contra CPU nativa).
+
+## 2026-12-01: CRT após renomeação
+
+Sondagem privada [46622581312](https://github.com/diogoteste45/Cars-Android/actions/runs/46622581312) avançou por 0x6964A6 e 0x6989A5 (0/16 bytes divergentes) e parou em SetUnhandledExceptionFilter. Este patch persiste ambos os destinos, implementa o registro atômico do filtro com retorno do anterior, sem entrega de exceções SEH, e corrige o oráculo CPUID para preservar os 12 bytes originais. Validação do novo patch pendente.

@@ -69,3 +69,11 @@ A cobertura ainda é parcial: faltam instruções inteiras, saltos para fora da 
 Na Fase 2, o gerador também traduz `ADC` e `SBB` com destino em registrador de 8, 16 ou 32 bits, e `CMOVcc` com destino de 16 ou 32 bits. As condições de `CMOVcc` reutilizam as expressões dos saltos. O operando de memória é lido mesmo quando a condição é falsa, conforme o manual IA-32 da Intel.
 
 Referências de arquitetura: [RunnerRecompiled](https://github.com/singlemate/RunnerRecompiled) e [SwARc](https://github.com/JTM-rootstorm/SwARc).
+
+## Referências de arquitetura e licenças
+
+- [Toby Tomkinson — Skyrim_Android](https://github.com/ttom795/Skyrim_Android): Vulkan 1.1/DXVK Native 1.9.2b, ordenação ARM, fallback de formatos, seleção de pasta, diagnóstico e builds limitados por RAM. A [licença](https://github.com/ttom795/Skyrim_Android/blob/main/LICENSE.md) restringe binários e componentes proprietários; somente ideias documentadas são usadas, sem copiar código ou APK.
+- [VinTeRuS — mafia2-re](https://github.com/VinTeRuS/mafia2-re): host Win32/D3D9, FFmpeg somente Bink, difftest e input automatizado. Sem licença independente na raiz; respeitamos os termos do README. Nenhum código desse port foi incorporado neste patch. CarsRecomp mantém implementação própria, não comercial e sem paywall.
+- DXVK e SDL2: preservar os avisos zlib originais; FFmpeg: observar a licença da configuração efetivamente utilizada. Não distribuir arquivos ou fontes gerados do jogo. APKs de diagnóstico com código recompilado ficam estritamente privados.
+
+Ordem de aceitação: primeiro frame Linux x64, depois ARM64; no Android Vulkan 1.1 será o caminho principal após adaptação e testes (sistema e Turnip), DXVK 3.1.1 experimental. Meta final: menu, corrida, controles, 10 min sem crash e FPS registrado. Nenhuma dessas metas de jogabilidade foi atingida ainda.

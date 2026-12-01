@@ -107,8 +107,7 @@ print("JMP em memória conferido contra Unicorn")
 # A identidade CPUID é a do perfil virtual do CARS, independente da CPU usada pelo Unicorn.
 cpu = subprocess.check_output([sys.argv[1], "--cpu"], text=True).splitlines()
 esperado = [
-    (1, int.from_bytes(b"CARSR", "little"), int.from_bytes(b"pCPU", "little"),
-     int.from_bytes(b"ecom", "little"), 1, 1, 36),
+    (1, 0x52444644, 0x55504370, 0x6d6f6365, 1, 1, 36),
     (0x600, 0, 0, (1 << 4) | (1 << 15), 1, 1, 36),
     (0x80000000, 0, 0, 0, 1, 1, 36),
     (0, 0, 0, 0, 1, 1, 36),

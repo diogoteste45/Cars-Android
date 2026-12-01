@@ -255,7 +255,7 @@ inline void cars_cpuid(X86Context& c) {
  c.eax=c.ebx=c.ecx=c.edx=0;
  if(leaf==0) {
   c.eax=1;
-  c.ebx=0x52444644u; c.edx=0x6d6f6365u; c.ecx=0x55504370u; // CarsRecompCPU
+  c.ebx=0x52444644u; c.edx=0x6d6f6365u; c.ecx=0x55504370u; // stable 12-byte guest vendor identity; independent of project branding
  } else if(leaf==1) {
   c.eax=0x00000600u;
   c.edx=(1u<<4)|(1u<<15); // TSC e CMOV

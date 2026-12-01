@@ -70,6 +70,10 @@ int main() {
             set(0, 0x11000);
             cars_store32(b, 0x11000, 156);
             expected = 1;
+        } else if(key.ends_with("!setunhandledexceptionfilter")) {
+            runtime.unhandled_exception_filter.store(0x401000);
+            set(0, 0x402000);
+            expected = 0x401000;
         } else if(key.ends_with("!getlasterror")) {
             cars_store32(b, ctx.fs_base + 0x34, 23);
             expected = 23;
@@ -291,6 +295,12 @@ int main() {
         if(key.ends_with("!getmodulefilenamea"))
             assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), runtime.image_name.c_str()) == 0);
         if(key.ends_with("!getstartupinfoa")) assert(cars_load32(b, 0x11000) == 68);
+        if(key.ends_with("!setunhandledexceptionfilter")) {
+            assert(runtime.unhandled_exception_filter.load() == 0x402000);
+            ctx.esp = 64; cars_store32(b, 64, 0x12345678); cars_store32(b, 68, 0);
+            runtime.exports.at(key)(ctx, b);
+            assert(ctx.eax == 0x402000 && ctx.esp == 72 && runtime.unhandled_exception_filter.load() == 0);
+        }
         if(key.ends_with("!setlasterror")) assert(cars_load32(b, ctx.fs_base + 0x34) == 29);
         if(key.ends_with("!getversionexa")) assert(cars_load32(b, 0x11000 + 12) == 2600);
         if(key.ends_with("!getprocaddress")) assert(cars_lookup(ctx, ctx.eax) == runtime.exports.at("kernel32.dll!getmodulehandlea"));

@@ -10,6 +10,7 @@
 #include <memory>
 #include <filesystem>
 #include <mutex>
+#include <atomic>
 #include <bitset>
 #include <chrono>
 #include <array>
@@ -76,6 +77,7 @@ struct Runtime {
     std::map<std::string, std::string> environment{
         {"SYSTEMROOT", "C:\\WINDOWS"}, {"WINDIR", "C:\\WINDOWS"}};
     std::unordered_map<u32, bool> environment_blocks;
+    std::atomic<u32> unhandled_exception_filter{0}; // guest address; dispatch not implemented yet
     std::mutex tls_mutex;
     std::bitset<64> tls_slots;
     std::unordered_set<u32> tls_tebs;
