@@ -235,7 +235,7 @@ extern "C" void __imp__sub_00401390(X86Context&, std::uint8_t*);
 static int testar_x87() {
  std::array<std::uint8_t,256> mem{};
  for(const auto [first,second,third,reference] : std::array<std::array<double,4>,3>{{
-     {{6.0,2.0,10.0,4.0}},{{3.0,2.0,0.0,0.0}},{{8.0,4.0,9.0,0.0}}}}) {
+     {{4.0,2.0,10.0,4.0}},{{9.0,2.0,0.0,0.0}},{{16.0,4.0,9.0,0.0}}}}) {
   X86Context ctx{};
   ctx.esp=32; ctx.ebx=96; ctx.eax=0xabcdef00;
   const auto init=[&](unsigned off,double value) {

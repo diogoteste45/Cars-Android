@@ -150,10 +150,10 @@ print("Continuação entre blocos conferida contra Unicorn")
 # x87 no host x64: compara double armazenado, status após FCOMP e pilha.
 import struct
 from unicorn.x86_const import UC_X86_REG_FPCW, UC_X86_REG_FPSW, UC_X86_REG_FPTAG
-codigo_x87 = bytes.fromhex("dd03dc7308dc4b08dc6b10dd5b18dd4318dc5b20dfe0")
+codigo_x87 = bytes.fromhex("dd03d9fadc7308dc4b08dc6b10dd5b18dd4318dc5b20dfe0")
 uc.mem_write(0x401390, codigo_x87)
 esperado = []
-for samples in ((6., 2., 10., 4.), (3., 2., 0., 0.), (8., 4., 9., 0.)):
+for samples in ((4., 2., 10., 4.), (9., 2., 0., 0.), (16., 4., 9., 0.)):
     uc.reg_write(UC_X86_REG_FPCW, 0x037f)
     uc.reg_write(UC_X86_REG_FPSW, 0)
     uc.reg_write(UC_X86_REG_FPTAG, 0xffff)
@@ -167,4 +167,4 @@ obtido = [list(map(int, line.split())) for line in subprocess.check_output(
     [sys.argv[1], "--x87"], text=True).splitlines()]
 if obtido != esperado:
     raise SystemExit(f"x87 divergiu: esperado={esperado}; obtido={obtido}")
-print("FLD, FSTP, aritmética em memória, FCOMP e FNSTSW conferidos contra Unicorn")
+print("FLD, FSQRT, FSTP, aritmética em memória, FCOMP e FNSTSW conferidos contra Unicorn")

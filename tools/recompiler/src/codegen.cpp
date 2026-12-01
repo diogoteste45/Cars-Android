@@ -408,6 +408,21 @@ inline void cars_x87_binary(X86Context& c,unsigned dst,long double source,CarsX8
  c.x87_status=std::uint16_t((c.x87_status & ~0x0200u)|(flags & 0x0200u));
  cars_x87_set(c,dst,value);
 }
+inline void cars_x87_sqrt(X86Context& c) {
+ CarsX87Host host(c);
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+ const long double input=cars_x87_get(c,0);
+ long double result{};
+ std::uint16_t flags{};
+ __asm__ volatile("fldt %2; fsqrt; fnstsw %1; fstpt %0"
+                  : "=m"(result), "=am"(flags) : "m"(input) : "st");
+ cars_x87_raise(c,flags);
+ c.x87_status=std::uint16_t((c.x87_status & ~0x0200u)|(flags & 0x0200u));
+ cars_x87_set(c,0,result);
+#else
+ x86_trap(c,c.eip_atual,"FSQRT x87 de 80 bits indisponível");
+#endif
+}
 inline void cars_x87_compare(X86Context& c,long double right) {
  const auto left=cars_x87_get(c,0);
  c.x87_status&=~0x4700u;
@@ -825,6 +840,8 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
         <<part->shift<<"u) & "<<mask<<"u);";
     }
     out<<" }\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_FSQRT && ins.operand_count_visible==0) {
+    out<<"  cars_x87_sqrt(ctx);\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_FNINIT) {
     out<<"  ctx.x87_top=ctx.x87_used=0; ctx.x87_status=0; ctx.x87_control=0x037f;\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_FNCLEX) {
