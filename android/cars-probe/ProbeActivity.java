@@ -28,7 +28,22 @@ public class ProbeActivity extends Activity {
         }
         return directory.getAbsolutePath();
     }
-    private boolean started=false;
+    private native void requestStop(int reason);
+    private boolean started=false,finished=false,exportPending=false;
+    private android.os.PowerManager power;
+    private android.os.PowerManager.OnThermalStatusChangedListener thermalListener;
+    private void exportLog(){
+        File log=new File(getFilesDir(),"cars-startup.txt");
+        if(!log.isFile()){Toast.makeText(this,"Diagnóstico ainda não disponível",Toast.LENGTH_SHORT).show();return;}
+        Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("text/plain");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"cars-startup.txt");
+        startActivityForResult(i,28);
+    }
+    @Override protected void onStop(){if(started&&!finished)requestStop(21);super.onStop();}
+    @Override protected void onDestroy(){
+        if(started&&!finished)requestStop(21);
+        if(power!=null&&thermalListener!=null)power.removeThermalStatusListener(thermalListener);
+        super.onDestroy();
+    }
     private static String summarize(File log) throws IOException {
         ArrayDeque<String> errors=new ArrayDeque<>(), files=new ArrayDeque<>(), tail=new ArrayDeque<>();
         long calls=0;
@@ -67,19 +82,29 @@ public class ProbeActivity extends Activity {
         super.onCreate(b);
         getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN,android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
         LinearLayout panel=new LinearLayout(this); panel.setOrientation(1); panel.setPadding(24,32,24,24);
-        TextView title=new TextView(this); title.setText("Cars v0.30 • DXVK Vulkan ARM64"); title.setTextSize(23); panel.addView(title);
+        TextView title=new TextView(this); title.setText("Cars v0.31 • DXVK Vulkan ARM64"); title.setTextSize(23); panel.addView(title);
         SurfaceView surface=new SurfaceView(this);
         panel.addView(surface,new LinearLayout.LayoutParams(-1,0,3));
         TextView text=new TextView(this); text.setTextIsSelectable(true);
         ScrollView scroll=new ScrollView(this); scroll.addView(text); panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        Button share=new Button(this); share.setText("Compartilhar diagnóstico atual"); share.setEnabled(true); panel.addView(share); setContentView(panel);
+        Button share=new Button(this); share.setText("Parar e exportar diagnóstico"); share.setEnabled(true); panel.addView(share); setContentView(panel);
         share.setOnClickListener(v -> {
-            File log=new File(getFilesDir(),"cars-startup.txt");
-            if(!log.isFile()){Toast.makeText(this,"Diagnóstico ainda não disponível",Toast.LENGTH_SHORT).show();return;}
-            Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("text/plain");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"cars-startup.txt");
-            startActivityForResult(i,28);
+            if(finished){exportLog();return;}
+            exportPending=true;requestStop(22);share.setEnabled(false);
+            text.setText("Encerrando o runtime para exportar o diagnóstico sem perder a superfície Vulkan.");
         });
-        text.setText("Executando o início do Cars em ARM64…\n\nVocê pode exportar o diagnóstico enquanto o jogo está executando.");
+        power=(android.os.PowerManager)getSystemService(POWER_SERVICE);
+        thermalListener=status->{
+            if(status>=android.os.PowerManager.THERMAL_STATUS_SEVERE&&!finished){
+                requestStop(23);
+                text.setText("Proteção térmica: encerrando execução.");
+            }
+        };
+        if(power!=null){
+            power.addThermalStatusListener(getMainExecutor(),thermalListener);
+            if(power.getCurrentThermalStatus()>=android.os.PowerManager.THERMAL_STATUS_SEVERE)requestStop(23);
+        }
+        text.setText("Executando o início do Cars em ARM64…\n\nLimite de renderização: até 20 FPS. Proteção térmica ativa.");
         surface.getHolder().addCallback(new SurfaceHolder.Callback(){
             public void surfaceCreated(SurfaceHolder holder){
                 if(started)return;
@@ -89,7 +114,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.30 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.31 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");
@@ -100,11 +125,16 @@ public class ProbeActivity extends Activity {
             catch(Throwable e) {result="Falha ao executar sonda: "+e;}
             final String report="Cars Android — teste de inicialização\n"+android.os.Build.MODEL+" / Android "+android.os.Build.VERSION.RELEASE+"\n\n"+result;
 
-            runOnUiThread(() -> {text.setText(report);share.setEnabled(true);});
+            runOnUiThread(() -> {
+                finished=true;
+                if(isFinishing()||isDestroyed())return;
+                text.setText(report);share.setText("Exportar diagnóstico");share.setEnabled(true);
+                if(exportPending){exportPending=false;exportLog();}
+            });
         },"cars-runtime").start();
             }
             public void surfaceChanged(SurfaceHolder h,int f,int w,int height){}
-            public void surfaceDestroyed(SurfaceHolder h){}
+            public void surfaceDestroyed(SurfaceHolder h){if(started&&!finished)requestStop(21);}
         });
     }
 }

@@ -360,6 +360,7 @@ void dev_present(X86Context& c, std::uint8_t* b) {
                          px & 0xFFFFFF, triangle & 0xFFFFFF);
         ++r.verified;
     }
+    if(r.window)if(const auto stop=r.window->stop_reason())throw GuestExit{stop};
     const HRESULT hr = dev->Present(src_g ? &s : nullptr, dst_g ? &d : nullptr, static_cast<HWND>(native_hwnd(wnd_g)), nullptr);
     if (FAILED(hr)) throw std::runtime_error("Present falhou: HRESULT 0x" + hx(static_cast<u32>(hr)));
     ++r.presents;
@@ -369,6 +370,12 @@ void dev_present(X86Context& c, std::uint8_t* b) {
         r.window->pump();
     }
     ret(c, b, static_cast<u32>(hr), 5);
+    // Yield only the guest renderer, not the entire host executor, so the
+    // asset-loading guest thread can continue while the renderer is paced.
+    if(r.window&&r.sleep_thread&&!r.verify){
+        const auto interval=r.window->frame_interval_ms();
+        if(interval)r.sleep_thread(c,interval);
+    }
 }
 
 // O PoC usa exclusivamente vértices pré-transformados com cor difusa.

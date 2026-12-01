@@ -12,6 +12,7 @@
 #include <unistd.h>
 namespace {
 std::mutex runtime_mutex;
+std::atomic<int> requested_stop{0};
 struct Window final : cars::hle::WindowBackend {
     ANativeWindow* native;
     bool live=false;
@@ -21,7 +22,9 @@ struct Window final : cars::hle::WindowBackend {
         if(live)throw std::runtime_error("Only one Android guest window supported");
         live=true;std::cerr<<"[WINDOW] Android surface "<<title<<" requested "<<w<<"x"<<h<<"\n";return native;
     }
-    void pump() override {}
+    int stop_reason() const override {return requested_stop.load(std::memory_order_acquire);}
+    cars::hle::u32 frame_interval_ms() const override {return 50;}
+    void pump() override {if(const int reason=stop_reason())throw cars::hle::GuestExit{reason};}
     void destroy(void*) override {live=false;}
 };
 struct Library {
@@ -50,6 +53,10 @@ void append_file(const std::string& path,const char* label){
     std::string line;while(std::getline(file,line))std::cerr<<line<<"\n";
 }
 }
+extern "C" JNIEXPORT void JNICALL
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_requestStop(JNIEnv*,jobject,jint reason){
+    int expected=0;requested_stop.compare_exchange_strong(expected,reason,std::memory_order_acq_rel);
+}
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject,jstring input,jstring logfile,jobject surface,jstring libdir,jstring driverdir,jstring mode,jstring diagdir) {
     std::lock_guard guard(runtime_mutex);
@@ -57,6 +64,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
         auto path=utf(env,input),dir=utf(env,diagdir),libs=utf(env,libdir),driver=utf(env,driverdir),selection=utf(env,mode);
         Log capture(utf(env,logfile));
         try{
+            if(const int reason=requested_stop.load()){std::cerr<<"[STOP] cancelled before start reason="<<reason<<"\n";return env->NewStringUTF("Execution cancelled before start");}
             setenv("CARS_TRACE","1",1);setenv("CARS_CPU_UNICORN","1",1);
             for(const char* k:{"CARS_VERIFY","CARS_VERIFY_TRIANGLE","CARS_VERIFY_INDEXED_QUAD","CARS_EXPECT_FRAMES","CARS_EXPECT_MUL"})unsetenv(k);
             setenv("DXVK_WSI_DRIVER","Android",1);setenv("DXVK_LOG_PATH",dir.c_str(),1);
@@ -98,6 +106,8 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             auto* native=ANativeWindow_fromSurface(env,surface);
             if(!native)throw std::runtime_error("Android surface unavailable");
             Window window(native);
+            if(const int reason=window.stop_reason()){std::cerr<<"[STOP] cancelled before guest start reason="<<reason<<"\n";return env->NewStringUTF("Execution cancelled before guest start");}
+            std::cerr<<"[PACE] guest renderer yields 50 ms after Present; loading thread remains runnable\n";
             const std::string library=libs+"/libdxvk_d3d9.so";
             dxvk.handle=dlopen(library.c_str(),RTLD_NOW|RTLD_LOCAL);
             if(!dxvk.handle)throw std::runtime_error(std::string("DXVK: ")+dlerror());

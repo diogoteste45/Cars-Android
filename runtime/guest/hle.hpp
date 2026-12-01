@@ -34,6 +34,8 @@ struct WindowBackend {                                // única fronteira com SD
     virtual void* create(const char* title, int x, int y, int w, int h) = 0;  // HWND nativo do DXVK Native
     virtual void pump() = 0;
     virtual void presented() {}
+    virtual int stop_reason() const { return 0; }
+    virtual u32 frame_interval_ms() const { return 0; }
     virtual void destroy(void* native) = 0;
 };
 
