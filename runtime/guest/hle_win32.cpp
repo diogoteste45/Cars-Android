@@ -872,6 +872,40 @@ void GetFullPathNameA(X86Context& c,std::uint8_t* b){
     ret(c,b,needed-1,4);
 }
 
+// FILETIME is an unsigned count of 100 ns intervals since 1601-01-01 UTC.
+// Convert using the host's timezone rules for the supplied timestamp, not now.
+constexpr std::uint64_t filetime_second=10000000ull, filetime_epoch=11644473600ull;
+bool decode_filetime(std::uint8_t* b,u32 address,std::uint64_t& ticks,std::time_t& seconds){
+    if(!valid_buffer(address,8))return false;
+    ticks=(std::uint64_t(cars_load32(b,address+4))<<32)|cars_load32(b,address);
+    if(ticks>=0x8000000000000000ull)return false;
+    const auto unix_sec=static_cast<std::int64_t>(ticks/filetime_second)-static_cast<std::int64_t>(filetime_epoch);
+    if(unix_sec<std::numeric_limits<std::time_t>::min()||unix_sec>std::numeric_limits<std::time_t>::max())return false;
+    seconds=static_cast<std::time_t>(unix_sec);return true;
+}
+void FileTimeToLocalFileTime(X86Context& c,std::uint8_t* b){
+    const auto in=arg(c,b,0),out=arg(c,b,1);
+    std::uint64_t ticks;std::time_t seconds;
+    if(!valid_buffer(out,8)||!decode_filetime(b,in,ticks,seconds))return file_fail(c,b,87,2);
+    std::tm local{};
+    if(!localtime_r(&seconds,&local))return file_fail(c,b,87,2);
+    const auto offset=static_cast<std::int64_t>(local.tm_gmtoff)*static_cast<std::int64_t>(filetime_second);
+    if(offset<0&&ticks<static_cast<std::uint64_t>(-offset))return file_fail(c,b,87,2);
+    const auto converted=offset<0?ticks-static_cast<std::uint64_t>(-offset):ticks+static_cast<std::uint64_t>(offset);
+    if(converted>=0x8000000000000000ull)return file_fail(c,b,87,2);
+    store_u64(b,out,converted);ret(c,b,1,2);
+}
+void FileTimeToSystemTime(X86Context& c,std::uint8_t* b){
+    const auto in=arg(c,b,0),out=arg(c,b,1);
+    std::uint64_t ticks;std::time_t seconds;std::tm utc{};
+    if(!valid_buffer(out,16)||!decode_filetime(b,in,ticks,seconds)||!gmtime_r(&seconds,&utc))return file_fail(c,b,87,2);
+    const auto year=utc.tm_year+1900;
+    if(year<1601||year>30827)return file_fail(c,b,87,2);
+    const u32 fields[]={u32(year),u32(utc.tm_mon+1),u32(utc.tm_wday),u32(utc.tm_mday),u32(utc.tm_hour),u32(utc.tm_min),u32(utc.tm_sec),u32((ticks%filetime_second)/10000)};
+    for(unsigned i=0;i<8;++i)cars_store_n(b,out+i*2,fields[i],2);
+    ret(c,b,1,2);
+}
+
 bool file_match(std::string pattern,std::string name){
     pattern=lower(pattern);name=lower(name);if(pattern=="*.*")pattern="*";
     std::size_t p=0,n=0,star=std::string::npos,retry=0;

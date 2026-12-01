@@ -70,6 +70,8 @@ int main() {
             expected=0xffffffffu;
         } else if(key.ends_with("!closehandle")||key.ends_with("!findclose")||key.ends_with("!findnextfilea")||key.ends_with("!readfile")||key.ends_with("!writefile")||key.ends_with("!flushfilebuffers")||key.ends_with("!setendoffile")||key.ends_with("!getfullpathnamea")) {
             expected=0;
+        } else if(key.ends_with("!filetimetolocalfiletime")||key.ends_with("!filetimetosystemtime")) {
+            expected=0; // null buffers rejected; valid dates tested below
         } else if(key.ends_with("!createwindowexa")) {
             std::memcpy(b + 0x11000, "STATIC", 7);
             set(1, 0x11000);
@@ -367,6 +369,20 @@ int main() {
     assert(invoke("flushfilebuffers",{file})==1);assert(invoke("closehandle",{file})==1);
     {std::ifstream f(runtime.game_root/"Demo.DAT",std::ios::binary);std::string val;f>>val;assert(val=="aZcd");}
     std::filesystem::remove_all(runtime.game_root);runtime.game_root=old_root;
+    // Unix epoch + 123 ms: 1970-01-01 Thursday, 00:00:00.123 UTC.
+    const auto oldtz=std::getenv("TZ");const std::string tz=oldtz?oldtz:"";const bool hadtz=oldtz!=nullptr;
+    const std::uint64_t epoch=116444736001230000ull;
+    cars_store32(b,0x11000,u32(epoch));cars_store32(b,0x11004,u32(epoch>>32));
+    assert(invoke("filetimetosystemtime",{0x11000,0x11100})==1);
+    const unsigned fields[]={1970,1,4,1,0,0,0,123};
+    for(unsigned i=0;i<8;++i)assert(cars_load_n(b,0x11100+2*i,2)==fields[i]);
+    setenv("TZ","UTC3",1);tzset();
+    assert(invoke("filetimetolocalfiletime",{0x11000,0x11100})==1);
+    const auto expected_local=epoch-3ull*3600*10000000;
+    assert(cars_load32(b,0x11100)==u32(expected_local)&&cars_load32(b,0x11104)==u32(expected_local>>32));
+    if(hadtz)setenv("TZ",tz.c_str(),1);else unsetenv("TZ");tzset();
+    cars_store32(b,0x11004,0x80000000u);
+    assert(invoke("filetimetosystemtime",{0x11000,0x11100})==0&&cars_load32(b,ctx.fs_base+0x34)==87);
     unsigned signatures = 0;
     for (const auto& abi : import_abi) {
         ++signatures;
