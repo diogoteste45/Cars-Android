@@ -207,6 +207,10 @@ int main() {
     CHECK(cars_load32(b,cap+180)==123);
     // D3DPRESENT_PARAMETERS de 32 bits no convidado (56 bytes), igual ao montado pelo PE de teste
     const u32 pp = 0x002FF000, outp = 0x002FF100;
+    cars_store32(b,outp,0xdeadbeef);
+    CHECK(query(16,{d3d,0,1,hwnd,0x20,0,outp})==static_cast<u32>(D3DERR_INVALIDCALL));
+    CHECK(cars_load32(b,outp)==0);
+    CHECK(query(16,{d3d,0,1,hwnd,0x20,pp,0})==static_cast<u32>(D3DERR_INVALIDCALL));
     const u32 f[14] = {640, 480, 22, 1, 0, 0, 1, hwnd, 1, 0, 0, 0, 0, 0}; for (int i = 0; i < 14; ++i) cars_store32(b, pp + 4 * i, f[i]);
     CHECK(call_stdcall(c, b, cars_load32(b, vt + 0x40), {d3d, 0, 1, hwnd, 0x20, pp, outp}, RET) == 0);   // CreateDevice
     CHECK(mock->adapter == 0 && mock->type == D3DDEVTYPE_HAL && mock->flags == 0x20 && mock->focus == &win.dummy);

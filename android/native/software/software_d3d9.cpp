@@ -5,6 +5,8 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
+#include <new>
 #include <stdexcept>
 #include <vector>
 
@@ -178,7 +180,7 @@ struct Factory final : IDirect3D9 {
     }
     HRESULT CheckDeviceType(UINT adapter,D3DDEVTYPE type,D3DFORMAT display,D3DFORMAT back,BOOL windowed) override {
         if(adapter)return D3DERR_INVALIDCALL;
-        return type==D3DDEVTYPE_HAL&&windowed&&display==D3DFMT_X8R8G8B8&&(back==display||back==D3DFMT_UNKNOWN)?S_OK:D3DERR_NOTAVAILABLE;
+        return type==D3DDEVTYPE_HAL&&display==D3DFMT_X8R8G8B8&&(back==display||(windowed&&back==D3DFMT_UNKNOWN))?S_OK:D3DERR_NOTAVAILABLE;
     }
     HRESULT CheckDeviceFormat(UINT adapter,D3DDEVTYPE type,D3DFORMAT display,DWORD usage,D3DRESOURCETYPE resource,D3DFORMAT check) override {
         if(adapter)return D3DERR_INVALIDCALL;
@@ -187,7 +189,7 @@ struct Factory final : IDirect3D9 {
     }
     HRESULT CheckDeviceMultiSampleType(UINT adapter,D3DDEVTYPE type,D3DFORMAT format,BOOL windowed,D3DMULTISAMPLE_TYPE sample,DWORD* levels) override {
         if(adapter)return D3DERR_INVALIDCALL;
-        if(type!=D3DDEVTYPE_HAL||format!=D3DFMT_X8R8G8B8||!windowed||sample!=D3DMULTISAMPLE_NONE)return D3DERR_NOTAVAILABLE;
+        if(type!=D3DDEVTYPE_HAL||format!=D3DFMT_X8R8G8B8||sample!=D3DMULTISAMPLE_NONE)return D3DERR_NOTAVAILABLE;
         if(levels)*levels=1;return S_OK;
     }
     HRESULT CheckDepthStencilMatch(UINT adapter,D3DDEVTYPE,D3DFORMAT,D3DFORMAT,D3DFORMAT) override {
@@ -205,13 +207,31 @@ struct Factory final : IDirect3D9 {
     }
     HRESULT CreateDevice(UINT adapter, D3DDEVTYPE type, HWND, DWORD,
                          D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out) override {
-        if(!pp||!out)return D3DERR_INVALIDCALL;
+        auto reject=[](const char* reason,HRESULT hr){
+            std::fprintf(stderr,"[SOFTWARE D3D9] CreateDevice rejected: %s\n",reason);return hr;
+        };
+        if(!out)return reject("null output",D3DERR_INVALIDCALL);
+        *out=nullptr;
+        if(!pp||adapter)return reject("invalid parameters or adapter",D3DERR_INVALIDCALL);
+        if(type!=D3DDEVTYPE_HAL)return reject("device type",D3DERR_NOTAVAILABLE);
+        if(pp->EnableAutoDepthStencil)return reject("automatic depth/stencil is not implemented",D3DERR_NOTAVAILABLE);
         if(pp->Windowed&&pp->BackBufferFormat==D3DFMT_UNKNOWN)pp->BackBufferFormat=D3DFMT_X8R8G8B8;
-        if (adapter || type != D3DDEVTYPE_HAL || !pp->Windowed || pp->EnableAutoDepthStencil ||
-            pp->BackBufferFormat != D3DFMT_X8R8G8B8 || pp->MultiSampleType != D3DMULTISAMPLE_NONE ||
-            !pp->BackBufferWidth || !pp->BackBufferHeight ||
-            pp->BackBufferWidth > 2048 || pp->BackBufferHeight > 2048) return invalid;
-        *out = new Device(pp->BackBufferWidth, pp->BackBufferHeight);
+        if(pp->BackBufferFormat!=D3DFMT_X8R8G8B8)return reject("backbuffer format",D3DERR_NOTAVAILABLE);
+        if(pp->MultiSampleType!=D3DMULTISAMPLE_NONE||pp->MultiSampleQuality)return reject("multisampling",D3DERR_NOTAVAILABLE);
+        if(pp->SwapEffect!=D3DSWAPEFFECT_DISCARD||pp->BackBufferCount>1)return reject("swap effect or backbuffer count",D3DERR_NOTAVAILABLE);
+        if(!pp->BackBufferWidth||!pp->BackBufferHeight||pp->BackBufferWidth>2048||pp->BackBufferHeight>2048)
+            return reject("backbuffer dimensions",D3DERR_INVALIDCALL);
+        // Android owns the surface. Fullscreen is a logical guest mode; the
+        // identical XRGB buffer is presented to that surface without a host mode switch.
+        if(!pp->Windowed){
+            bool supported=false;
+            for(const auto& mode:modes)if(mode.Width==pp->BackBufferWidth&&mode.Height==pp->BackBufferHeight&&(!pp->FullScreen_RefreshRateInHz||mode.RefreshRate==pp->FullScreen_RefreshRateInHz))supported=true;
+            if(!supported)return reject("fullscreen display mode",D3DERR_NOTAVAILABLE);
+        }
+        try{*out=new Device(pp->BackBufferWidth,pp->BackBufferHeight);}
+        catch(const std::bad_alloc&){return reject("out of memory",static_cast<HRESULT>(0x8007000eu));}
+        pp->BackBufferCount=1;
+        std::fprintf(stderr,"[SOFTWARE D3D9] Created logical %s XRGB backbuffer %ux%u\n",pp->Windowed?"windowed":"fullscreen",pp->BackBufferWidth,pp->BackBufferHeight);
         return S_OK;
     }
 };

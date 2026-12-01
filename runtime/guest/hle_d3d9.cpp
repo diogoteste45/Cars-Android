@@ -220,8 +220,13 @@ void d3d9_create_device(X86Context& c, std::uint8_t* b) {
     auto* d3d = static_cast<IDirect3D9*>(object(arg(c, b, 0), ComObject::D3D9).real);
     const UINT adapter = arg(c, b, 1); const auto type = static_cast<D3DDEVTYPE>(arg(c, b, 2));
     const u32 focus = arg(c, b, 3); const DWORD flags = arg(c, b, 4); const u32 pp_g = arg(c, b, 5), out_g = arg(c, b, 6);
-    if (!pp_g || !out_g) { ret(c, b, static_cast<u32>(D3DERR_INVALIDCALL), 7); return; }
+    const auto valid=[&](u32 p,std::size_t n){return p&&std::uint64_t(p)+n<=0x100000000ull&&(!rt().mapped||rt().mapped(p,n));};
+    if(!valid(out_g,4)){if(rt().trace)std::fprintf(stderr,"[D3D9] CreateDevice invalid output pointer\n");ret(c,b,static_cast<u32>(D3DERR_INVALIDCALL),7);return;}
+    cars_store32(b,out_g,0);
+    if(!valid(pp_g,sizeof(GuestPresentParams))){if(rt().trace)std::fprintf(stderr,"[D3D9] CreateDevice invalid present parameters\n");ret(c,b,static_cast<u32>(D3DERR_INVALIDCALL),7);return;}
     GuestPresentParams g{}; read_guest(b, pp_g, &g, sizeof g);
+    if(rt().trace)std::fprintf(stderr,"[D3D9] CreateDevice request adapter=%u type=%u focus=0x%08X behavior=0x%08X size=%ux%u fmt=%u count=%u msaa=%u quality=%u swap=%u hwnd=0x%08X windowed=%u depth=%u depthfmt=%u flags=0x%08X refresh=%u interval=0x%08X\n",
+        adapter,static_cast<u32>(type),focus,flags,g.BackBufferWidth,g.BackBufferHeight,g.BackBufferFormat,g.BackBufferCount,g.MultiSampleType,g.MultiSampleQuality,g.SwapEffect,g.hDeviceWindow,g.Windowed,g.EnableAutoDepthStencil,g.AutoDepthStencilFormat,g.Flags,g.FullScreen_RefreshRateInHz,g.PresentationInterval);
     D3DPRESENT_PARAMETERS h{};
     h.BackBufferWidth = g.BackBufferWidth; h.BackBufferHeight = g.BackBufferHeight;
     h.BackBufferFormat = static_cast<D3DFORMAT>(g.BackBufferFormat); h.BackBufferCount = g.BackBufferCount;
@@ -232,7 +237,9 @@ void d3d9_create_device(X86Context& c, std::uint8_t* b) {
     h.AutoDepthStencilFormat = static_cast<D3DFORMAT>(g.AutoDepthStencilFormat); h.Flags = g.Flags;
     h.FullScreen_RefreshRateInHz = g.FullScreen_RefreshRateInHz; h.PresentationInterval = g.PresentationInterval;
     IDirect3DDevice9* dev = nullptr;
-    const HRESULT hr = d3d->CreateDevice(adapter, type, static_cast<HWND>(native_hwnd(focus)), flags, &h, &dev);
+    HRESULT hr = d3d->CreateDevice(adapter, type, static_cast<HWND>(native_hwnd(focus)), flags, &h, &dev);
+    if(SUCCEEDED(hr)&&!dev)hr=D3DERR_INVALIDCALL;
+    if(rt().trace)std::fprintf(stderr,"[D3D9] CreateDevice result hr=0x%08X device=%s\n",static_cast<u32>(hr),dev?"created":"null");
     if (SUCCEEDED(hr) && dev) {
         g.BackBufferWidth = h.BackBufferWidth; g.BackBufferHeight = h.BackBufferHeight;       // D3D9 devolve valores resolvidos
         g.BackBufferFormat = h.BackBufferFormat; g.BackBufferCount = h.BackBufferCount;
