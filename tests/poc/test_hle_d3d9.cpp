@@ -91,12 +91,13 @@ struct MockDevice : IDirect3DDevice9 {
     ULONG AddRef() override { return ++ref; }
     ULONG Release() override { ULONG r = --ref; if (!r) delete this; return r; }
 #define S(n) HRESULT p##n() override { return -1; }
-    S(3) S(4) S(5) S(6) S(7) S(8) S(9) S(10) S(11) S(12) S(13) S(14) S(15) S(16) S(19) S(20) S(21) S(22) S(23) S(24) S(25) S(28) S(29) S(30) S(31) S(33) S(34) S(35) S(37) S(38) S(39) S(40)
+    S(3) S(4) S(5) S(6) S(8) S(9) S(10) S(11) S(12) S(13) S(14) S(15) S(16) S(19) S(20) S(21) S(22) S(23) S(24) S(25) S(28) S(29) S(30) S(31) S(33) S(34) S(35) S(37) S(38) S(39) S(40)
     S(44) S(45) S(46) S(47) S(48) S(49) S(50) S(51) S(52) S(53) S(54) S(55) S(56) S(58) S(59) S(60) S(61) S(62) S(63) S(64) S(65) S(66) S(67) S(68) S(69) S(70) S(71) S(72) S(73) S(74) S(75) S(76) S(77) S(78) S(79) S(80)
     S(84) S(85) S(86) S(87) S(88)
     HRESULT DrawPrimitiveUP(unsigned, UINT, const void*, UINT) override { return -1; }
     HRESULT SetFVF(DWORD) override { return -1; }
     HRESULT Present(const RECT*, const RECT*, HWND w, const void*) override { ++presents; present_wnd = w; return 0; }
+    HRESULT GetDeviceCaps(D3DCAPS9* out) override { if(!out)return D3DERR_INVALIDCALL;*out={};out->DeviceType=D3DDEVTYPE_HAL;out->MaxStreams=4;return S_OK; }
     HRESULT GetBackBuffer(UINT, UINT, D3DBACKBUFFER_TYPE, IDirect3DSurface9** o) override { auto* s = new MockSurface; s->px.assign(64, back); *o = s; return 0; }
     HRESULT GetRenderTargetData(IDirect3DSurface9* a, IDirect3DSurface9* b) override { static_cast<MockSurface*>(b)->px = static_cast<MockSurface*>(a)->px; return 0; }
     HRESULT CreateOffscreenPlainSurface(UINT w, UINT h, D3DFORMAT, D3DPOOL, IDirect3DSurface9** o, void*) override { auto* s = new MockSurface; s->w = w; s->h = h; s->px.assign(w * h, 0); *o = s; return 0; }
@@ -111,7 +112,12 @@ struct MockD3D9 : IDirect3D9 {
     HRESULT QueryInterface(const void*, void**) override { return -1; }
     ULONG AddRef() override { return ++ref; }
     ULONG Release() override { ULONG r = --ref; if (!r) delete this; return r; }
-    S(3) UINT GetAdapterCount() override { return 1; } S(14) S(15)
+    S(3) UINT GetAdapterCount() override { return 1; } S(15)
+    HRESULT GetDeviceCaps(UINT a,D3DDEVTYPE t,D3DCAPS9* out) override {
+        if(a||!out)return D3DERR_INVALIDCALL;
+        if(t!=D3DDEVTYPE_HAL)return D3DERR_NOTAVAILABLE;
+        *out={};out->DeviceType=t;out->MaxPrimitiveCount=123;out->MaxStreams=4;return S_OK;
+    }
     HRESULT GetAdapterIdentifier(UINT a,DWORD,D3DADAPTER_IDENTIFIER9* o) override {
         if(a||!o)return D3DERR_INVALIDCALL;
         *o={};std::strcpy(o->Description,"Test adapter");
@@ -191,6 +197,14 @@ int main() {
     CHECK(query(11,{d3d,0,1,22,1,0,mode})==0&&cars_load32(b,mode)==1);
     CHECK(query(12,{d3d,0,1,22,22,75})==static_cast<u32>(D3DERR_NOTAVAILABLE));
     CHECK(query(13,{d3d,0,1,22,22})==static_cast<u32>(D3DERR_NOTAVAILABLE));
+    const u32 cap=0x002fe500;
+    std::memset(b+cap,0xcd,308);
+    CHECK(query(14,{d3d,0,1,cap})==0);
+    CHECK(cars_load32(b,cap)==1&&cars_load32(b,cap+176)==123&&cars_load32(b,cap+184)==4);
+    CHECK(cars_load32(b,cap+304)==0xcdcdcdcd);
+    CHECK(query(14,{d3d,1,1,cap})==static_cast<u32>(D3DERR_INVALIDCALL));
+    CHECK(query(14,{d3d,0,1,0})==static_cast<u32>(D3DERR_INVALIDCALL));
+    CHECK(cars_load32(b,cap+176)==123);
     // D3DPRESENT_PARAMETERS de 32 bits no convidado (56 bytes), igual ao montado pelo PE de teste
     const u32 pp = 0x002FF000, outp = 0x002FF100;
     const u32 f[14] = {640, 480, 22, 1, 0, 0, 1, hwnd, 1, 0, 0, 0, 0, 0}; for (int i = 0; i < 14; ++i) cars_store32(b, pp + 4 * i, f[i]);
@@ -201,6 +215,9 @@ int main() {
     CHECK(sizeof(D3DPRESENT_PARAMETERS) == 64 && sizeof(u32) * 14 == 56);                              // host x64 != guest x86: por isso a conversão é campo a campo
     const u32 dev = cars_load32(b, outp); CHECK(dev != 0 && cars_load32(b, pp + 28) == hwnd);           // hDeviceWindow permanece o handle convidado
     const u32 dvt = cars_load32(b, dev); CHECK(dvt == rt.vtbl_dev && vt == rt.vtbl_d3d9);
+    CHECK(call_stdcall(c,b,cars_load32(b,dvt+7*4),{dev,cap},RET)==0);
+    CHECK(cars_load32(b,cap+184)==4&&cars_load32(b,cap+304)==0xcdcdcdcd);
+    CHECK(call_stdcall(c,b,cars_load32(b,dvt+7*4),{dev,0},RET)==static_cast<u32>(D3DERR_INVALIDCALL));
     for (unsigned i = 0; i < 120; ++i) {                                                                // mesmo laço do PE de teste
         const u32 color = 0xFF000000u | ((i * 2) << 16) | (255u - i * 2);
         CHECK(call_stdcall(c, b, cars_load32(b, dvt + 0xAC), {dev, 0, 0, 1, color, 0x3F800000, 0}, RET) == 0);

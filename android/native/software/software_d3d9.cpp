@@ -15,6 +15,18 @@ constexpr DWORD vertex_format = D3DFVF_XYZRHW | D3DFVF_DIFFUSE;
 thread_local Present present_frame = nullptr;
 thread_local void* present_context = nullptr;
 
+// Advertise only implemented features of this diagnostic software backend.
+D3DCAPS9 software_caps(){
+    D3DCAPS9 c{};
+    c.DeviceType=D3DDEVTYPE_HAL;
+    c.AdapterOrdinal=0;
+    c.NumberOfAdaptersInGroup=1;
+    c.NumSimultaneousRTs=1;
+    c.MaxPrimitiveCount=1;
+    c.MaxVertexIndex=2;
+    return c;
+}
+
 struct Vertex { float x, y, z, rhw; std::uint32_t color; };
 static_assert(sizeof(Vertex) == 20);
 
@@ -53,6 +65,10 @@ struct Device final : IDirect3DDevice9 {
     ULONG AddRef() override { return ++refs; }
     ULONG Release() override { const auto n = --refs; if (!n) delete this; return n; }
 
+    HRESULT GetDeviceCaps(D3DCAPS9* out) override {
+        if(!out)return D3DERR_INVALIDCALL;
+        *out=software_caps();return S_OK;
+    }
     HRESULT Clear(DWORD count, const D3DRECT*, DWORD flags, D3DCOLOR color, float, DWORD) override {
         if (count || flags != D3DCLEAR_TARGET) return invalid;
         std::fill(back->pixels.begin(), back->pixels.end(), color);
@@ -181,6 +197,11 @@ struct Factory final : IDirect3D9 {
         if(adapter)return D3DERR_INVALIDCALL;
         // StretchRect/format conversion is not implemented.
         (void)type;(void)src;(void)dst;return D3DERR_NOTAVAILABLE;
+    }
+    HRESULT GetDeviceCaps(UINT adapter,D3DDEVTYPE type,D3DCAPS9* out) override {
+        if(adapter||!out)return D3DERR_INVALIDCALL;
+        if(type!=D3DDEVTYPE_HAL)return D3DERR_NOTAVAILABLE;
+        *out=software_caps();return S_OK;
     }
     HRESULT CreateDevice(UINT adapter, D3DDEVTYPE type, HWND, DWORD,
                          D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out) override {

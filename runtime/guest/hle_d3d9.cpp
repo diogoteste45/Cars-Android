@@ -2,6 +2,7 @@
 #include <d3d9.h>
 #include <array>
 #include <cctype>
+#include <cstddef>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -185,6 +186,32 @@ void check_depth(X86Context& c,std::uint8_t* b){
 void check_conversion(X86Context& c,std::uint8_t* b){
     auto* f=factory(c,b,"IDirect3D9::CheckDeviceFormatConversion");
     ret(c,b,static_cast<u32>(f->CheckDeviceFormatConversion(arg(c,b,1),dtype(c,b),fmt(c,b,3),fmt(c,b,4))),5);
+}
+
+// D3DCAPS9 has only 32-bit scalar fields and nested 32-bit scalar structs.
+static_assert(sizeof(D3DCAPS9)==304, "D3DCAPS9 PE32 ABI");
+static_assert(offsetof(D3DCAPS9,MaxPrimitiveCount)==176 && offsetof(D3DCAPS9,MaxStreams)==184);
+void adapter_caps(X86Context& c,std::uint8_t* b){
+    auto* f=factory(c,b,"IDirect3D9::GetDeviceCaps");
+    const auto out=arg(c,b,3);
+    if(!output_ok(out,sizeof(D3DCAPS9)))return ret(c,b,static_cast<u32>(D3DERR_INVALIDCALL),4);
+    D3DCAPS9 caps{};
+    const auto hr=f->GetDeviceCaps(arg(c,b,1),dtype(c,b),&caps);
+    if(SUCCEEDED(hr)){
+        write_guest(b,out,&caps,sizeof(caps));
+        if(rt().trace)std::fprintf(stderr,"[D3D9] caps textures=%ux%u streams=%u VS=%08x PS=%08x\n",static_cast<unsigned>(caps.MaxTextureWidth),static_cast<unsigned>(caps.MaxTextureHeight),static_cast<unsigned>(caps.MaxStreams),static_cast<unsigned>(caps.VertexShaderVersion),static_cast<unsigned>(caps.PixelShaderVersion));
+    }
+    ret(c,b,static_cast<u32>(hr),4);
+}
+void device_caps(X86Context& c,std::uint8_t* b){
+    enter(c,"IDirect3DDevice9::GetDeviceCaps");
+    auto* d=static_cast<IDirect3DDevice9*>(object(arg(c,b,0),ComObject::Device).real);
+    const auto out=arg(c,b,1);
+    if(!output_ok(out,sizeof(D3DCAPS9)))return ret(c,b,static_cast<u32>(D3DERR_INVALIDCALL),2);
+    D3DCAPS9 caps{};
+    const auto hr=d->GetDeviceCaps(&caps);
+    if(SUCCEEDED(hr))write_guest(b,out,&caps,sizeof(caps));
+    ret(c,b,static_cast<u32>(hr),2);
 }
 
 // ---- IDirect3D9::CreateDevice(this, Adapter, DeviceType, hFocusWindow, BehaviorFlags, pPP, ppDevice)  [7 dwords]
@@ -539,6 +566,8 @@ void check_layout() {
         {vslot(&IDirect3D9::CheckDeviceMultiSampleType),11,"CheckDeviceMultiSampleType"},
         {vslot(&IDirect3D9::CheckDepthStencilMatch),12,"CheckDepthStencilMatch"},
         {vslot(&IDirect3D9::CheckDeviceFormatConversion),13,"CheckDeviceFormatConversion"},
+        {vslot(&IDirect3D9::GetDeviceCaps),14,"GetDeviceCaps"},
+        {vslot(&IDirect3DDevice9::GetDeviceCaps),7,"Device::GetDeviceCaps"},
         {vslot(&IDirect3D9::CreateDevice), 16, "IDirect3D9::CreateDevice"},
         {vslot(&IDirect3DDevice9::Release), 2, "IDirect3DDevice9::Release"}, {vslot(&IDirect3DDevice9::Present), 17, "Present"},
         {vslot(&IDirect3DDevice9::GetBackBuffer), 18, "GetBackBuffer"}, {vslot(&IDirect3DDevice9::BeginScene), 41, "BeginScene"},
@@ -575,9 +604,9 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     auto d3d = traps<0>(std::make_integer_sequence<unsigned, 17>{});
     d3d[1] = &com_addref; d3d[2] = &com_release; d3d[16] = &d3d9_create_device; d3d[4]=&d3d9_adapter_count;
     d3d[5]=&adapter_identifier;d3d[6]=&adapter_modes;d3d[7]=&adapter_enum;d3d[8]=&adapter_current;
-    d3d[9]=&check_type;d3d[10]=&check_format;d3d[11]=&check_samples;d3d[12]=&check_depth;d3d[13]=&check_conversion;
+    d3d[9]=&check_type;d3d[10]=&check_format;d3d[11]=&check_samples;d3d[12]=&check_depth;d3d[13]=&check_conversion;d3d[14]=&adapter_caps;
     auto dev = traps<1>(std::make_integer_sequence<unsigned, 119>{});
-    dev[1] = &com_addref; dev[2] = &com_release; dev[17] = &dev_present;
+    dev[1] = &com_addref; dev[2] = &com_release; dev[17] = &dev_present; dev[7]=&device_caps;
     dev[41] = &dev_begin_scene; dev[42] = &dev_end_scene; dev[43] = &dev_clear;
     dev[83] = &dev_draw_primitive_up; dev[89] = &dev_set_fvf;
     dev[26] = &dev_create_vertex_buffer; dev[57] = &dev_set_render_state;

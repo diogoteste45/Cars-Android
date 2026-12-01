@@ -28,6 +28,18 @@ enum D3DRESOURCETYPE { D3DRTYPE_SURFACE=1, D3DRTYPE_TEXTURE=3 };
 enum D3DMULTISAMPLE_TYPE { D3DMULTISAMPLE_NONE = 0 };
 enum D3DSWAPEFFECT { D3DSWAPEFFECT_DISCARD = 1 };
 enum D3DDEVTYPE { D3DDEVTYPE_HAL = 1 };
+struct D3DCAPS9 {
+    D3DDEVTYPE DeviceType; UINT AdapterOrdinal;
+    DWORD reserved0[20];
+    DWORD MaxTextureWidth, MaxTextureHeight;
+    DWORD reserved1[20];
+    DWORD MaxPrimitiveCount, MaxVertexIndex, MaxStreams, MaxStreamStride;
+    DWORD VertexShaderVersion, MaxVertexShaderConst, PixelShaderVersion;
+    DWORD reserved2[9];
+    DWORD NumberOfAdaptersInGroup, DeclTypes, NumSimultaneousRTs;
+    DWORD reserved3[13];
+};
+static_assert(sizeof(D3DCAPS9)==304);
 enum D3DBACKBUFFER_TYPE { D3DBACKBUFFER_TYPE_MONO = 0 };
 enum D3DPOOL { D3DPOOL_DEFAULT = 0, D3DPOOL_SYSTEMMEM = 2 };
 struct D3DPRESENT_PARAMETERS {
@@ -68,11 +80,11 @@ struct IDirect3D9 : IUnknown {
     virtual HRESULT CheckDeviceMultiSampleType(UINT,D3DDEVTYPE,D3DFORMAT,BOOL,D3DMULTISAMPLE_TYPE,DWORD*) { return D3DERR_NOTAVAILABLE; }
     virtual HRESULT CheckDepthStencilMatch(UINT,D3DDEVTYPE,D3DFORMAT,D3DFORMAT,D3DFORMAT) { return D3DERR_NOTAVAILABLE; }
     virtual HRESULT CheckDeviceFormatConversion(UINT,D3DDEVTYPE,D3DFORMAT,D3DFORMAT) { return D3DERR_NOTAVAILABLE; }
-    P(14) P(15)
+    virtual HRESULT GetDeviceCaps(UINT,D3DDEVTYPE,D3DCAPS9*) { return D3DERR_NOTAVAILABLE; } P(15)
     virtual HRESULT CreateDevice(UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*, IDirect3DDevice9**) = 0;
 };
 struct IDirect3DDevice9 : IUnknown {
-    P(3) P(4) P(5) P(6) P(7) P(8) P(9) P(10) P(11) P(12) P(13) P(14) P(15) P(16)
+    P(3) P(4) P(5) P(6) virtual HRESULT GetDeviceCaps(D3DCAPS9*) { return D3DERR_NOTAVAILABLE; } P(8) P(9) P(10) P(11) P(12) P(13) P(14) P(15) P(16)
     virtual HRESULT Present(const RECT*, const RECT*, HWND, const void*) = 0;                                   // 17
     virtual HRESULT GetBackBuffer(UINT, UINT, D3DBACKBUFFER_TYPE, IDirect3DSurface9**) = 0;                     // 18
     P(19) P(20) P(21) P(22) P(23) P(24) P(25)
