@@ -22,3 +22,6 @@ Use the existing modern DXVK payload from a trusted build environment. Invoke an
 
 ## Scheduler milestone
 Implemented stackful, serialized AOT guest threads via parked host threads; separate guest TEB/stack, real suspend state, yield at Sleep/Wait/Present, logical critical-section ownership. Synthetic smoke tests cover suspend, wake, shared memory and exit code. This does not implement instruction preemption, priority scheduling, or complete Windows semantics; compute-only loops can starve other threads. Device gameplay still unverified.
+
+## Legacy DXVK implementation
+Pinned original 1.9.2b source c8dc91f (zlib, mirror misyltoad/dxvk-native), reproducible Android WSI adaptation in android/third_party/build_legacy_dxvk.py. Uses actual ANativeWindow, selected Vulkan procedure loader and successful present count; no SDL window impersonation. CI builds legacy independently and only packages it if it compiles and exports the required symbols, then marks the dual milestone failed if legacy fails. No claim of Vulkan device compatibility until tested. The old backend still requires supported texture and shader features; Vulkan 1.1 alone is not sufficient. Reference research: LEGO Batman Android and NFSU2/NFSMW ports; no game code copied.

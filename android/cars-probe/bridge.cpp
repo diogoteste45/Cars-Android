@@ -171,6 +171,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             std::cerr<<"[GRAPHICS] Vulkan presents="<<frames<<"\n[EXIT] "<<rc<<"\n";
             append_file(dir+"/vulkan.jsonl","VULKAN DIAGNOSTICS");
             append_file(dir+"/cars_d3d9.log","DXVK LOG");
+            append_file(dir+"/d3d9.log","LEGACY DXVK LOG");
             return env->NewStringUTF(("Exit "+std::to_string(rc)+"; Vulkan frames "+std::to_string(frames)).c_str());
         }catch(const std::exception& e){
             std::cerr<<"[ERRO] "<<e.what()<<"\n";
