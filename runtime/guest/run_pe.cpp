@@ -152,7 +152,10 @@ void trace_api(const X86Context& ctx, std::uint32_t target) {
     const auto& labels = cars::hle::g_rt->api_labels;
     const auto it = labels.find(target);
     if (it == labels.end()) return;
-    std::cerr << "[API] " << it->second;
+    auto& r=*cars::hle::g_rt;
+    auto count=++r.api_trace_counts[target];
+    if(!std::getenv("CARS_TRACE_FULL")&&count>8&&(count&(count-1)))return;
+    std::cerr << "[API] " << it->second << " count="<<count<<" tid="<<cars_load32(r.base,ctx.fs_base+0x24);
     log_registers(ctx);
 }
 void missing_import(X86Context& ctx, std::uint8_t* base) {

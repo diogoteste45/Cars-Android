@@ -9,7 +9,8 @@ struct SoundFormat {
     u32 align()const{return channels*(bits/8);}
 };
 struct SoundObject {
-    bool buffer=false,primary=false,playing=false,loop=false,locked=false;
+    bool buffer=false,primary=false,playing=false,loop=false,locked=false,listener=false;
+    u32 parent=0,listener_handle=0;
     u32 refs=1,flags=0,shadow=0,lock_offset=0,lock_first=0,lock_second=0,cooperative=1,frequency=44100;
     SoundFormat fmt;
     std::vector<std::uint8_t> pcm;
@@ -27,7 +28,11 @@ struct SoundState {
     std::map<u32,SoundObject> objects;
     AAudioStream* stream=nullptr;
     std::atomic<bool> failed{false};
-    u32 factory_vt=0,buffer_vt=0,rate=48000;
+    u32 factory_vt=0,buffer_vt=0,listener_vt=0,rate=48000;
+    // DS3DLISTENER: position, velocity, front, top, distance, rolloff, doppler.
+    std::array<float,15> listener_params{0,0,0,0,0,0,0,0,1,0,1,0,1,1,1};
+    std::array<float,15> listener_pending=listener_params;
+    float master_gain=1;
     ~SoundState(){
         if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);}
     }
@@ -57,8 +62,8 @@ struct SoundState {
                 left+=sample(0)*o.left;right+=sample(o.fmt.channels-1)*o.right;
                 o.frame+=double(o.frequency)/self.rate;
             }
-            out[2*i]=static_cast<int16_t>(std::clamp(left,-32768.f,32767.f));
-            out[2*i+1]=static_cast<int16_t>(std::clamp(right,-32768.f,32767.f));
+            out[2*i]=static_cast<int16_t>(std::clamp(left*self.master_gain,-32768.f,32767.f));
+            out[2*i+1]=static_cast<int16_t>(std::clamp(right*self.master_gain,-32768.f,32767.f));
         }
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
@@ -109,6 +114,20 @@ void ds_query(X86Context& c,std::uint8_t* b){
     constexpr InputGuid factory8={0x93,0x7e,0x0a,0xc5,0x95,0xf3,0x34,0x48,0x9e,0xf6,0x7f,0xa9,0x9d,0xe5,9,0x66};
     constexpr InputGuid buffer={0x85,0xfa,0x9a,0x27,0x81,0x49,0xce,0x11,0xa5,0x21,0,0x20,0xaf,0x0b,0xe5,0x60};
     constexpr InputGuid buffer8={0x49,0xa4,0x25,0x68,0x24,0x75,0x82,0x4d,0x92,0x0f,0x50,0xe3,0x6a,0xb3,0xab,0x1e};
+    constexpr InputGuid listener={0x84,0xfa,0x9a,0x27,0x81,0x49,0xce,0x11,0xa5,0x21,0,0x20,0xaf,0x0b,0xe5,0x60};
+    if(o.listener){
+        if(di_guid(b,id,listener)){++o.refs;cars_store32(b,out,arg(c,b,0));return ret(c,b,0,3);}
+        if(di_guid(b,id,di_iunknown)||di_guid(b,id,buffer)){++ds_state().objects.at(o.parent).refs;cars_store32(b,out,o.parent);return ret(c,b,0,3);}
+        return ret(c,b,ds_nointerface,3);
+    }
+    if(o.primary&&(o.flags&0x10)&&di_guid(b,id,listener)){
+        if(!o.listener_handle){
+            SoundObject alias;alias.listener=true;alias.parent=arg(c,b,0);
+            auto g=ds_make(std::move(alias));if(!g)return ret(c,b,ds_oom,3);
+            o.listener_handle=g;++o.refs;
+        }else ++ds_state().objects.at(o.listener_handle).refs;
+        cars_store32(b,out,o.listener_handle);return ret(c,b,0,3);
+    }
     if(!di_guid(b,id,di_iunknown)&&!(o.buffer?(di_guid(b,id,buffer)||(!o.primary&&di_guid(b,id,buffer8))):(di_guid(b,id,factory)||di_guid(b,id,factory8))))
         return ret(c,b,ds_nointerface,3);
     ++o.refs;cars_store32(b,out,arg(c,b,0));ret(c,b,0,3);
@@ -116,7 +135,11 @@ void ds_query(X86Context& c,std::uint8_t* b){
 void ds_addref(X86Context& c,std::uint8_t* b){std::lock_guard guard(ds_state().mutex);ret(c,b,++ds_obj(c,b).refs,1);}
 void ds_release(X86Context& c,std::uint8_t* b){
     std::lock_guard guard(ds_state().mutex);u32 g=arg(c,b,0),n=--ds_obj(c,b).refs;
-    if(!n){cars_store32(b,g,0);ds_state().objects.erase(g);}ret(c,b,n,1);
+    if(!n){
+        auto parent=ds_obj(c,b).parent;
+        cars_store32(b,g,0);ds_state().objects.erase(g);
+        if(parent){auto& p=ds_state().objects.at(parent);p.listener_handle=0;if(!--p.refs){cars_store32(b,parent,0);ds_state().objects.erase(parent);ds_state().master_gain=1;}}
+    }ret(c,b,n,1);
 }
 void ds_create_buffer(X86Context& c,std::uint8_t* b){
     std::lock_guard guard(ds_state().mutex);auto desc=arg(c,b,1),out=arg(c,b,2);
@@ -126,7 +149,7 @@ void ds_create_buffer(X86Context& c,std::uint8_t* b){
     SoundObject o;o.buffer=true;o.flags=cars_load32(b,desc+4);o.primary=(o.flags&1)!=0;
     u32 bytes=cars_load32(b,desc+8),format=cars_load32(b,desc+16);
     std::cerr<<"[DSOUND] CreateSoundBuffer request flags=0x"<<std::hex<<o.flags<<std::dec<<" bytes="<<bytes<<" format=0x"<<std::hex<<format<<std::dec<<"\n";
-    if(o.flags&(4|0x10|0x200))return ret(c,b,ds_unsupported,4); // no hardware/3D/FX
+    if((o.flags&(4|0x200))||(!o.primary&&(o.flags&0x10)))return ret(c,b,ds_unsupported,4); // hardware/secondary 3D/FX remain unsupported
     if(o.primary){if(bytes||format)return ret(c,b,ds_invalid,4);}
     else{
         if(!ds_format(b,format,o.fmt))return ret(c,b,ds_badformat,4);
@@ -239,22 +262,66 @@ template<unsigned which>void ds_set_value(X86Context& c,std::uint8_t* b){
     if constexpr(which==0){if(v<-10000||v>0)return ret(c,b,ds_invalid,2);o.volume=v;}
     if constexpr(which==1){if(v<-10000||v>10000)return ret(c,b,ds_invalid,2);o.pan=v;}
     if constexpr(which==2){if(v==0)v=o.fmt.rate;if(v<100||v>200000)return ret(c,b,ds_invalid,2);o.frequency=v;}
-    o.gains();ret(c,b,0,2);
+    o.gains();if(o.primary&&which==0)ds_state().master_gain=std::pow(10.f,o.volume/2000.f);ret(c,b,0,2);
 }
 void ds_stop(X86Context& c,std::uint8_t* b){std::lock_guard guard(ds_state().mutex);ds_obj(c,b).playing=false;ret(c,b,0,1);}
 void ds_restore(X86Context& c,std::uint8_t* b){ret(c,b,ds_state().failed.load()?ds_lost:0,1);}
+// Listener COM settings are validated and retained, including deferred updates.
+// Spatialized secondary buffers remain explicitly unsupported; no fake 3D playback.
+template<unsigned off,unsigned count>void ds_listener_get(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto p=arg(c,b,1);
+    if(!valid_buffer(p,count*4))return ret(c,b,ds_invalid,2);
+    std::memcpy(b+p,ds_state().listener_params.data()+off,count*4);ret(c,b,0,2);
+}
+void ds_listener_all(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto p=arg(c,b,1);
+    if(!valid_buffer(p,64)||cars_load32(b,p)!=64)return ret(c,b,ds_invalid,2);
+    std::memcpy(b+p+4,ds_state().listener_params.data(),60);ret(c,b,0,2);
+}
+void ds_listener_orientation(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto f=arg(c,b,1),t=arg(c,b,2);
+    if(!valid_buffer(f,12)||!valid_buffer(t,12))return ret(c,b,ds_invalid,3);
+    std::memcpy(b+f,ds_state().listener_params.data()+6,12);std::memcpy(b+t,ds_state().listener_params.data()+9,12);ret(c,b,0,3);
+}
+bool ds_listener_valid(const std::array<float,15>& p){
+    for(auto f:p)if(!std::isfinite(f))return false;
+    return p[12]>0&&p[13]>=0&&p[13]<=10&&p[14]>=0&&p[14]<=10;
+}
+template<unsigned off,unsigned count>void ds_listener_set(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto apply=arg(c,b,count+1);
+    if(apply>1)return ret(c,b,ds_invalid,count+2);
+    auto p=apply?ds_state().listener_pending:ds_state().listener_params;
+    for(unsigned i=0;i<count;++i){u32 raw=arg(c,b,1+i);std::memcpy(&p[off+i],&raw,4);}
+    if(!ds_listener_valid(p))return ret(c,b,ds_invalid,count+2);
+    if(!apply)ds_state().listener_params=p;
+    for(unsigned i=0;i<count;++i)ds_state().listener_pending[off+i]=p[off+i];
+    ret(c,b,0,count+2);
+}
+void ds_listener_setall(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto addr=arg(c,b,1),apply=arg(c,b,2);
+    if(!valid_buffer(addr,64)||cars_load32(b,addr)!=64||apply>1)return ret(c,b,ds_invalid,3);
+    std::array<float,15> p;std::memcpy(p.data(),b+addr+4,60);
+    if(!ds_listener_valid(p))return ret(c,b,ds_invalid,3);
+    ds_state().listener_pending=p;if(!apply)ds_state().listener_params=p;ret(c,b,0,3);
+}
+void ds_listener_commit(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);ds_state().listener_params=ds_state().listener_pending;ret(c,b,0,1);
+}
 u32 ds_make(SoundObject o){
     auto& state=ds_state();
     if(state.objects.size()>=256)return 0;
-    auto& vt=o.buffer?state.buffer_vt:state.factory_vt;
+    auto& vt=o.listener?state.listener_vt:o.buffer?state.buffer_vt:state.factory_vt;
     if(!vt){
         auto h=ds_defaults(std::make_index_sequence<24>{});h[0]=ds_query;h[1]=ds_addref;h[2]=ds_release;
-        if(o.buffer){
+        if(o.listener){
+            h[3]=ds_listener_all;h[4]=ds_listener_get<12,1>;h[5]=ds_listener_get<14,1>;h[6]=ds_listener_orientation;h[7]=ds_listener_get<0,3>;h[8]=ds_listener_get<13,1>;h[9]=ds_listener_get<3,3>;
+            h[10]=ds_listener_setall;h[11]=ds_listener_set<12,1>;h[12]=ds_listener_set<14,1>;h[13]=ds_listener_set<6,6>;h[14]=ds_listener_set<0,3>;h[15]=ds_listener_set<13,1>;h[16]=ds_listener_set<3,3>;h[17]=ds_listener_commit;
+        }else if(o.buffer){
             h[3]=ds_buf_caps;h[4]=ds_position;h[5]=ds_get_format;h[6]=ds_get_value<0>;h[7]=ds_get_value<1>;h[8]=ds_get_value<2>;h[9]=ds_get_value<3>;
             h[10]=ds_buf_already;h[11]=ds_lock;h[12]=ds_play;h[13]=ds_set_position;h[14]=ds_set_format;h[15]=ds_set_value<0>;h[16]=ds_set_value<1>;h[17]=ds_set_value<2>;h[18]=ds_stop;h[19]=ds_unlock;h[20]=ds_restore;
         }else{h[3]=ds_create_buffer;h[4]=ds_caps;h[5]=ds_duplicate;h[6]=ds_cooperative;h[7]=ds_compact;h[8]=ds_get_speaker;h[9]=ds_set_speaker;h[10]=ds_already;h[11]=ds_certify;}
-        unsigned count=o.buffer?24:12;vt=di_alloc(count*4);if(!vt)return 0;
-        for(unsigned i=0;i<count;++i){auto t=alloc_thunk(rt(),h[i]);cars_store32(rt().base,vt+4*i,t);if(rt().trace)rt().api_labels[t]=std::string(o.buffer?"IDirectSoundBuffer8":"IDirectSound8")+" slot "+std::to_string(i);}
+        unsigned count=o.listener?18:o.buffer?24:12;vt=di_alloc(count*4);if(!vt)return 0;
+        for(unsigned i=0;i<count;++i){auto t=alloc_thunk(rt(),h[i]);cars_store32(rt().base,vt+4*i,t);if(rt().trace)rt().api_labels[t]=std::string(o.listener?"IDirectSound3DListener":o.buffer?"IDirectSoundBuffer8":"IDirectSound8")+" slot "+std::to_string(i);}
     }
     auto g=di_alloc(4);if(!g)return 0;cars_store32(rt().base,g,vt);state.objects.emplace(g,std::move(o));return g;
 }

@@ -30,6 +30,16 @@ class UnicornCpu {
  };
  std::map<u32,Scheduled> threads;
  u32 loaded_teb=0,callback_depth=0;
+ std::array<X86Handler,3> fast_handlers{};
+ std::array<std::uint64_t,3> fast_counts{};
+ std::uint64_t normal_calls=0;
+ Clock::time_point next_report=Clock::now()+std::chrono::seconds(5);
+ void report(){
+  if(!rt.trace||Clock::now()<next_report)return;
+  next_report=Clock::now()+std::chrono::seconds(5);
+  std::cerr<<"[PROGRESS] GetLastError="<<fast_counts[0]<<" SetLastError="<<fast_counts[1]<<" TlsGetValue="<<fast_counts[2]<<" other_hle="<<normal_calls<<" presents="<<rt.presents<<" heap_blocks="<<rt.heap_blocks.size()<<"\n";
+  for(const auto& [teb,t]:threads)std::fprintf(stderr,"[PROGRESS] tid=%u EIP=0x%08x ESP=0x%08x suspend=%u exited=%u\n",t.object->tid,t.context.eip_atual,t.context.esp,t.object->suspend,unsigned(t.object->signaled));
+ }
  void select_teb(u32 teb){
   if(loaded_teb==teb)return;
   auto d=desc(teb,0xfff,0x93,4);
@@ -109,6 +119,8 @@ public:
    check(uc_hook_add(uc,&hook,UC_HOOK_CODE,reinterpret_cast<void*>(&on_api),this,api_first,api_first+api_size-1),"HLE hook");
    check(uc_hook_add(uc,&fault_hook,UC_HOOK_MEM_INVALID,reinterpret_cast<void*>(&on_fault),this,1,0),"fault hook");
    segments(teb);loaded_teb=teb;
+   const std::array<const char*,3> names{"kernel32.dll!getlasterror","kernel32.dll!setlasterror","kernel32.dll!tlsgetvalue"};
+   for(unsigned i=0;i<names.size();++i)if(auto it=rt.exports.find(names[i]);it!=rt.exports.end())fast_handlers[i]=it->second;
    // HLE handlers execute outside uc_emu_start, allowing nested stdcall
    // callbacks using the same memory and a separate guest stack frame.
    rt.guest_callback=[this](X86Context& outer,u32 entry,std::span<const u32> args)->u32{
@@ -154,8 +166,28 @@ public:
 private:
  void step(X86Context& c,std::size_t budget){
    load(c);
+   // These three HLE handlers only access the current TEB/TLS, stack and EAX.
+   // Keep all other x86 registers (including FPU/SSE) resident in Unicorn.
+   // Bound the batch so other guest threads retain scheduling opportunities.
+   for(unsigned batch=0;;++batch){
    stop=0;bad_access=false;
-   const auto result=uc_emu_start(uc,c.eip_atual,end,0,budget);save(c);
+   const auto result=uc_emu_start(uc,c.eip_atual,end,0,budget);
+   if(result==UC_ERR_OK&&stop&&stop<rt.thunk&&!((stop-api_first)&15)){
+    auto h=cars_lookup(c,stop);
+    if(h){
+     auto it=std::find(fast_handlers.begin(),fast_handlers.end(),h);
+     if(it!=fast_handlers.end()){
+      auto i=std::size_t(it-fast_handlers.begin());++fast_counts[i];
+      rd(UC_X86_REG_ESP,c.esp);rd(UC_X86_REG_EAX,c.eax);c.eip_atual=stop;c.indirect_target=stop;
+      h(c,gs.base);
+      wr(UC_X86_REG_EAX,c.eax);wr(UC_X86_REG_ESP,c.esp);wr(UC_X86_REG_EIP,c.eip_atual);
+      // No executable PE pages were written by these handlers.
+      if(batch>=31||c.eip_atual==end){save(c);return;}
+      continue;
+     }
+    }
+   }
+   save(c);
    if(c.eip_atual==end)return;
    if(result!=UC_ERR_OK){
     if(bad_access)std::fprintf(stderr,"[MEM-FAULT] EIP=0x%08x addr=0x%llx size=%d type=%d\n",c.eip_atual,static_cast<unsigned long long>(bad_addr),bad_size,int(bad_type));
@@ -165,10 +197,12 @@ private:
    if(!stop)return;
    if(stop>=rt.thunk||((stop-api_first)&15))throw std::runtime_error("Unicorn HLE address not registered");
    auto h=cars_lookup(c,stop);if(!h)throw std::runtime_error("Unicorn HLE handler missing");
-   c.indirect_target=stop;if(c.observe_icall)c.observe_icall(c,stop);
+   ++normal_calls;c.indirect_target=stop;if(c.observe_icall)c.observe_icall(c,stop);
    h(c,gs.base);
    // HLE may write shared memory; invalidate translations before returning.
    check(uc_ctl_remove_cache(uc,rt.image_base,std::uint64_t(rt.image_base)+rt.image_size),"cache invalidate");
+   return;
+   }
  }
 public:
  void run(X86Context& c,u32 entry){
@@ -176,6 +210,7 @@ public:
   auto& main=threads[main_teb];main.context=c;main.context.eip_atual=entry;
   main.object=std::make_shared<Runtime::SyncObject>();main.object->tid=cars_load32(gs.base,main_teb+0x24);
   while(!main.object->signaled){
+   report();
    bool runnable=false;auto now=Clock::now();auto next=Clock::time_point::max();
    for(auto& [teb,t]:threads){
     if(t.object->signaled||t.object->suspend)continue;
