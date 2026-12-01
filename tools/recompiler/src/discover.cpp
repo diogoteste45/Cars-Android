@@ -11,7 +11,7 @@ bool padding(std::span<const u8> bytes) {
 }
 bool suspect(ZydisMnemonic m) {
     switch(m) {
-        case ZYDIS_MNEMONIC_IN: case ZYDIS_MNEMONIC_OUT:
+        case ZYDIS_MNEMONIC_IN: case ZYDIS_MNEMONIC_OUT: case ZYDIS_MNEMONIC_INSB: case ZYDIS_MNEMONIC_INSW: case ZYDIS_MNEMONIC_INSD: case ZYDIS_MNEMONIC_OUTSB: case ZYDIS_MNEMONIC_OUTSW: case ZYDIS_MNEMONIC_OUTSD:
         case ZYDIS_MNEMONIC_INTO: case ZYDIS_MNEMONIC_CLI:
         case ZYDIS_MNEMONIC_ARPL: case ZYDIS_MNEMONIC_BOUND:
         case ZYDIS_MNEMONIC_INT1: case ZYDIS_MNEMONIC_AAM: case ZYDIS_MNEMONIC_LES: return true;
@@ -41,7 +41,7 @@ Analysis discover(const Pe& pe,const Config& c) {
     for(auto a:c.functions_va) seed(a,"toml_va",true);
     for(auto r:c.functions_rva) { if(auto a=pe.va(r)) seed(*a,"toml_rva",true); else result.warnings.push_back("RVA manual fora da imagem: "+hex(r)); }
     if(c.scan_relocations) for(auto r:pe.relocations) if(auto a=pe.read32(r)) seed(*a,"relocation_HIGHLOW");
-    auto ascii_pointer=[](u32 va){for(unsigned i=0;i<4;++i){auto ch=(va>>(8*i))&255u;if(ch<32||ch>126)return false;}return true;};
+    auto ascii_pointer=[](u32 va){unsigned count=0;for(unsigned i=0;i<4;++i){auto ch=(va>>(8*i))&255u;if(ch>=32&&ch<=126)++count;else if(ch!=0)return false;}return count>=3;};
     auto boundary=[&](u32 va){auto b=pe.code_view(va);auto prev=va?pe.code_view(va-1):std::span<const u8>{};return (b.size()>=3&&b[0]==0x55&&((b[1]==0x8b&&b[2]==0xec)||(b[1]==0x89&&b[2]==0xe5)))||(!prev.empty()&&(prev[0]==0xcc||prev[0]==0xc3));};
     for(const auto& s:pe.sections) {
         if(c.scan_all_pointer_tables || (c.scan_rdata && s.name==".rdata")) {
@@ -86,7 +86,7 @@ Analysis discover(const Pe& pe,const Config& c) {
     while((!pending.empty() || !vtables.empty()) && result.complete) {
         if(pending.empty()) { auto [va,source]=vtables.front(); vtables.pop_front(); auto prev=decoded_lengths.upper_bound(va); if(prev!=decoded_lengths.begin()){--prev;if(prev->first<va && u64(prev->first)+prev->second>va){result.rdata_candidates.push_back({va,"pointer_rejected","meio de instrucao "+hex(prev->first)});continue;}} seed(va,source); if(pending.empty()) continue; }
         u32 start=pending.front(); pending.pop_front(); auto& fn=result.functions.at(start); std::deque<u32> blocks{start};
-        const bool weak = fn.sources.size()==1 && (fn.sources.contains("rdata_pointer") || fn.sources.begin()->starts_with("section_pointer:"));
+        const bool weak = fn.sources.size()==1 && (fn.sources.contains("rdata_pointer") || fn.sources.contains("absolute_thunk") || fn.sources.begin()->starts_with("section_pointer:"));
         bool cut_function=false;
         while(!blocks.empty() && result.complete && !cut_function) {
             u32 a=blocks.front(); blocks.pop_front();

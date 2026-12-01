@@ -278,7 +278,7 @@ static int testar_x87_table() {
   cars_x87_push(c,cars_x87_from_double(std::bit_cast<double>(y)));cars_x87_push(c,cars_x87_from_double(std::bit_cast<double>(x)));
   std::array<std::uint8_t,256> mem{};
   cars_store32(mem.data(),128,std::uint32_t(data));cars_store32(mem.data(),132,std::uint32_t(data>>32));
-  auto fn=cars_lookup(c,form<49?0x401a40u+form*16u:0x405800u+(form-49)*16u);if(!fn)return 99;
+  auto fn=cars_lookup(c,form<49?0x401a40u+form*16u:0x405a00u+(form-49)*16u);if(!fn)return 99;
   try{fn(c,mem.data());}catch(const std::exception& e){std::cerr<<form<<": "<<e.what()<<'\n';return 98;}
   const auto count=std::popcount(c.x87_used);
   std::cout<<c.eax<<' '<<(cars_flags(c)&0x8d5u)<<' '<<cars_x87_status(c)<<' '<<c.x87_control<<' '<<count<<' '<<(std::uint64_t(cars_load32(mem.data(),128))|(std::uint64_t(cars_load32(mem.data(),132))<<32));
@@ -294,7 +294,7 @@ static int testar_alu_table(){
   X86Context c;c.dispatch=&dispatch;c.esp=32;c.ebx=128;c.eax=eax;c.ecx=ecx;c.edx=edx;
   cars_set_status_flags(c,flags);c.of=(flags>>11)&1;
   std::array<std::uint8_t,256> mem{};cars_store32(mem.data(),128,data);
-  auto fn=cars_lookup(c,0x401d60u+form*16u);if(!fn)return 99;
+  auto fn=cars_lookup(c,form<36?0x401d60u+form*16u:0x405c00u+(form-36)*16u);if(!fn)return 99;
   std::uint32_t fault=0;
   try{fn(c,mem.data());}catch(const CarsGuestFault& e){fault=e.code;}catch(const std::exception& e){std::cerr<<form<<": "<<e.what()<<'\n';return 98;}
   std::cout<<fault<<' '<<c.eax<<' '<<c.ecx<<' '<<c.edx<<' '<<(cars_flags(c)&0x8d5u)<<' '<<cars_load32(mem.data(),128)<<'\n';
@@ -311,7 +311,7 @@ static int testar_x87_golden(){
   cars_set_status_flags(c,flags);c.of=(flags>>11)&1;
   c.x87[top]=cars_x87_from_raw(xs,static_cast<std::uint16_t>(xe));c.x87[(top+1)&7]=cars_x87_from_raw(ys,static_cast<std::uint16_t>(ye));
   std::array<std::uint8_t,256> mem{};cars_store32(mem.data(),128,std::uint32_t(data));cars_store32(mem.data(),132,std::uint32_t(data>>32));
-  auto fn=cars_lookup(c,form<49?0x401a40u+form*16u:0x405800u+(form-49)*16u);if(!fn)return 99;
+  auto fn=cars_lookup(c,form<49?0x401a40u+form*16u:0x405a00u+(form-49)*16u);if(!fn)return 99;
   try{fn(c,mem.data());}catch(const std::exception&){std::cout<<"TRAP "<<form<<'\n';continue;}
   std::cout<<c.eax<<' '<<(cars_flags(c)&0x8d5u)<<' '<<cars_x87_status(c)<<' '<<c.x87_control<<' '<<unsigned(c.x87_used)<<' '<<(std::uint64_t(cars_load32(mem.data(),128))|(std::uint64_t(cars_load32(mem.data(),132))<<32));
   for(unsigned i=0;i<8;++i){auto index=(c.x87_top+i)&7;if(!(c.x87_used&(1u<<index)))continue;const auto raw=cars_x87_raw(c.x87[index]);std::cout<<' '<<raw.sig<<' '<<raw.exp;}

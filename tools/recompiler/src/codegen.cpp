@@ -155,6 +155,9 @@ bool emit_sse(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDe
   std::string v;if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)v=std::to_string(ops[1].imm.value.u&255)+"u";else{auto src=load(16);if(src.empty())return false;v="cars_vec_qword("+src+",0)";}
   out<<"  cars_sse_shift_qword(ctx.xmm["<<d<<"],"<<v<<","<<(m=="psrlq"?"true":"false")<<");\n";return true;
  }
+ if((m=="cmpps"||m=="cmpss"||m=="cmppd")&&ins.operand_count_visible==3&&ops[2].type==ZYDIS_OPERAND_TYPE_IMMEDIATE){
+  auto v=load(m=="cmpss"?4:16);if(v.empty())return false;out<<"  cars_sse_cmpmask(ctx,"<<d<<"u,"<<v<<","<<(m=="cmppd"?2:m=="cmpss"?1:0)<<"u,"<<unsigned(ops[2].imm.value.u&7)<<"u);\n";return true;
+ }
  if(m=="comiss"||m=="ucomiss") {
   auto v=load(4);if(v.empty())return false;
   out<<"  cars_sse_compare(ctx,ctx.xmm["<<d<<"],"<<v<<","<<(m=="comiss"?"true":"false")<<");\n";return true;
@@ -232,6 +235,17 @@ bool emit_alu_extra(std::ostream& out,const ZydisDecodedInstruction& ins,const Z
    if(auto r=subreg(op.reg.value)){const u32 mask=((1u<<r->width)-1u)<<r->shift;out<<"ctx."<<r->base<<" = (ctx."<<r->base<<" & "<<~mask<<"u) | (("<<value<<" << "<<r->shift<<"u) & "<<mask<<"u); ";return true;}
   }if(auto a=mem_address(ins,op)){out<<"cars_store_n(base,"<<*a<<","<<value<<","<<op.size/8<<"u); ";return true;}return false;
  };
+ if((m=="bt"||m=="bts"||m=="btr"||m=="btc")&&n==2&&(ops[0].size==16||ops[0].size==32)){
+  if(ins.attributes&ZYDIS_ATTRIB_HAS_LOCK)return false; // LOCK bit operations need a separately validated atomic path.
+  const unsigned w=ops[0].size;auto bit=read(ops[1]);if(bit.empty())return false;
+  const unsigned kind=m=="bt"?0:m=="bts"?1:m=="btr"?2:3;
+  if(ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY){
+   auto a=mem_address(ins,ops[0]);if(!a)return false;
+   out<<"  cars_bit_mem(ctx,base,"<<*a<<","<<bit<<","<<w<<"u,"<<kind<<"u,"<<(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE?"true":"false")<<");\n";return true;
+  }
+  auto v=read(ops[0]);if(v.empty()||ops[0].type!=ZYDIS_OPERAND_TYPE_REGISTER)return false;
+  out<<"  {const auto value=cars_bit_op(ctx,"<<v<<","<<bit<<","<<w<<"u,"<<kind<<"u); ";if(kind)write(ops[0],"value");out<<"}\n";return true;
+ }
  if((m=="imul"||m=="mul"||m=="idiv"||m=="div") && n>=1 && (ops[0].size==8||ops[0].size==16||ops[0].size==32)){
   const auto w=ops[0].size;
   auto v=read(ops[0]);if(v.empty())return false;
@@ -290,6 +304,7 @@ struct X86Dispatch { std::vector<std::pair<std::uint32_t,std::uint64_t>> executa
 struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){};
                     void (*observe_missing)(const X86Context&, const std::uint8_t*, std::uint32_t){};
                     void (*observe_return)(const X86Context&, std::uint32_t, std::uint32_t){};
+                    void (*observe_slot_change)(const X86Context&,std::uint32_t,std::uint32_t,std::uint32_t){};
                     std::array<std::array<std::uint32_t,4>,8> xmm{};
                     std::uint32_t mxcsr{0x1f80};
                     std::array<CarsX87Value,8> x87{};
@@ -913,6 +928,21 @@ inline void cars_x87_examine(X86Context& c){
  c.x87_status=std::uint16_t((c.x87_status&~0x4700u)|bits);
 }
 
+
+inline std::uint32_t cars_bit_op(X86Context& c,std::uint32_t value,std::uint32_t index,unsigned width,unsigned kind){
+ const auto mask=std::uint32_t(1)<<(index&(width-1));c.cf=(value&mask)!=0;
+ switch(kind){case 1:return value|mask;case 2:return value&~mask;case 3:return value^mask;default:return value;}
+}
+inline void cars_bit_mem(X86Context& c,std::uint8_t* b,std::uint32_t address,std::uint32_t bit,unsigned w,unsigned kind,bool immediate){
+ if(!immediate){
+  const auto index=w==16?std::int32_t(std::bit_cast<std::int16_t>(std::uint16_t(bit))):std::bit_cast<std::int32_t>(bit);
+  auto word=index/static_cast<std::int32_t>(w);if(index<0&&index%static_cast<std::int32_t>(w))--word;
+  address+=std::uint32_t(std::int64_t(word)*(w/8));
+ }
+ const auto result=cars_bit_op(c,cars_load_n(b,address,w/8),bit,w,kind);
+ if(kind)cars_store_n(b,address,result,w/8);
+}
+
 using CarsVec=std::array<std::uint32_t,4>;
 inline CarsVec cars_vec_load(X86Context& c,const std::uint8_t* b,std::uint32_t a,unsigned n,bool aligned) {
  if(aligned && (a&15u)) x86_trap(c,c.eip_atual,"SSE acesso desalinhado");
@@ -1017,6 +1047,41 @@ inline std::uint64_t cars_soft_sse64(CarsSseSoft& sf,std::uint64_t a,std::uint64
  }return sf.output(v.v);
 }
 #endif
+
+
+inline void cars_sse_cmpmask(X86Context& c,unsigned slot,CarsVec b,unsigned kind,unsigned pred){
+ auto& d=c.xmm[slot];pred&=7;
+#if defined(__x86_64__) || defined(_M_X64)
+ CarsSseHost host(c);CarsVec result{};
+ const auto x=std::bit_cast<__m128>(d),y=std::bit_cast<__m128>(b);
+ const auto xd=std::bit_cast<__m128d>(d),yd=std::bit_cast<__m128d>(b);
+#define CARS_CMP(N) case N: if(kind==2)result=std::bit_cast<CarsVec>(_mm_cmp_pd(xd,yd,N));else if(kind==1)result=std::bit_cast<CarsVec>(_mm_cmp_ss(x,y,N));else result=std::bit_cast<CarsVec>(_mm_cmp_ps(x,y,N));break
+ // SSE2 named predicates are used rather than AVX-only generic intrinsics.
+#undef CARS_CMP
+#define CARS_CMP(N,NAME) case N: if(kind==2)result=std::bit_cast<CarsVec>(_mm_cmp##NAME##_pd(xd,yd));else if(kind==1)result=std::bit_cast<CarsVec>(_mm_cmp##NAME##_ss(x,y));else result=std::bit_cast<CarsVec>(_mm_cmp##NAME##_ps(x,y));break
+ switch(pred){CARS_CMP(0,eq);CARS_CMP(1,lt);CARS_CMP(2,le);CARS_CMP(3,unord);CARS_CMP(4,neq);CARS_CMP(5,nlt);CARS_CMP(6,nle);CARS_CMP(7,ord);}
+#undef CARS_CMP
+ host.finish();d=result;
+#elif defined(CARS_SOFTFLOAT)
+ CarsSseSoft host(c);CarsVec result=d;
+ const bool signal=pred==1||pred==2||pred==5||pred==6;
+ auto evaluate=[&](bool nan,bool eq,bool lt){switch(pred){case 0:return !nan&&eq;case 1:return !nan&&lt;case 2:return !nan&&(lt||eq);case 3:return nan;case 4:return nan||!eq;case 5:return nan||!lt;case 6:return nan||!(lt||eq);default:return !nan;}};
+ if(kind==2){for(unsigned i=0;i<2;++i){
+  auto a=cars_vec_qword(d,i),v=cars_vec_qword(b,i);const bool nan=cars_sse_nan(a)||cars_sse_nan(v);
+  float64_t x{host.input(a,!nan)},y{host.input(v,!nan)};
+  if(nan&&(signal||f64_isSignalingNaN(x)||f64_isSignalingNaN(y)))softfloat_exceptionFlags|=softfloat_flag_invalid;
+  bool yes=evaluate(nan,!nan&&f64_eq(x,y),!nan&&f64_lt_quiet(x,y));cars_vec_put_qword(result,i,yes?~std::uint64_t(0):0);
+ }}else for(unsigned i=0;i<(kind==1?1u:4u);++i){
+  auto a=d[i],v=b[i];const bool nan=cars_sse_nan(a)||cars_sse_nan(v);
+  float32_t x{host.input(a,!nan)},y{host.input(v,!nan)};
+  if(nan&&(signal||f32_isSignalingNaN(x)||f32_isSignalingNaN(y)))softfloat_exceptionFlags|=softfloat_flag_invalid;
+  result[i]=evaluate(nan,!nan&&f32_eq(x,y),!nan&&f32_lt_quiet(x,y))?0xffffffffu:0u;
+ }
+ host.finish();d=result;
+#else
+ x86_trap(c,c.eip_atual,"SSE CMP backend indisponivel");
+#endif
+}
 
 inline std::uint32_t cars_sse_to_int(X86Context& c,CarsVec b,bool dbl,bool trunc) {
 #if defined(__x86_64__) || defined(_M_X64)
@@ -1146,6 +1211,7 @@ inline void cars_string(X86Context& c, std::uint8_t* base, StringOp op, unsigned
 }
 inline void cars_store32(std::uint8_t* base,std::uint32_t a,std::uint32_t v) {for(unsigned i=0;i<4;++i) base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
 inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {return std::uint32_t(base[a]) | (std::uint32_t(base[std::uint32_t(a+1)])<<8) | (std::uint32_t(base[std::uint32_t(a+2)])<<16) | (std::uint32_t(base[std::uint32_t(a+3)])<<24);}
+inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,std::uint32_t slot,std::uint32_t initial){auto actual=cars_load32(base,slot);if(actual!=initial&&c.observe_slot_change)c.observe_slot_change(c,slot,initial,actual);return actual;}
 )CARS";
  for(const auto& [va,unused]:a.functions) { (void)unused; h<<"extern \"C\" void __imp__sub_"<<symbol(va)<<"(X86Context&, std::uint8_t*);\n"; }
  h<<"inline void cars_registrar_funcoes(X86Dispatch& d) {\n";
@@ -1652,7 +1718,7 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
       jumps<<hex(start)<<'\t'<<hex(ip)<<'\t'<<reason<<'\t'<<known<<'\t'<<assembly<<'\n';
       out<<"  ctx.indirect_target = ";
       if(op.type==ZYDIS_OPERAND_TYPE_REGISTER && reg(op.reg.value))out<<"ctx."<<reg(op.reg.value);
-      else if(addr && op.size==32)out<<"cars_load32(base,"<<*addr<<")";
+      else if(addr && op.size==32){if(absolute){auto rv=pe.rva(slot);auto initial=rv?pe.read32(*rv):std::optional<u32>{};if(initial)out<<"cars_indirect_slot(ctx,base,"<<*addr<<","<<*initial<<"u)";else out<<"cars_load32(base,"<<*addr<<")";}else out<<"cars_load32(base,"<<*addr<<")";}
       else out<<"0u";
       out<<";\n";
       if(guarded){

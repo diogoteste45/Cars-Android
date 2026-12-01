@@ -29,7 +29,7 @@ def generate_inputs(family):
     rng=random.Random(0x61087)
     edges=[0,1,0xffffffff,0x80000000,0x7fffffff,0x8000,0x7fff,0xff,0x80,0x7f]
     bitwise=set("movss movaps movups movd movq movsd movdqa movdqu movlps movhps xorps andps orps andnps pxor paddd unpcklps shufps movapd movupd movlpd movhpd andpd orpd xorpd andnpd pcmpeqd pmovmskb psubd paddb psubb pcmpeqb pcmpeqw unpcklpd unpckhpd psrlq psllq pshufd pextrw pinsrw".split())
-    doubles=set("addsd subsd mulsd divsd cvtsd2ss cvttsd2si addpd subpd mulpd divpd".split())
+    doubles=set("addsd subsd mulsd divsd cvtsd2ss cvttsd2si addpd subpd mulpd divpd cmppd".split())
     scalar_edge=[0,0x80000000,0x00000001,0x007fffff,0x00800000,0x7f800000,0xff800000,0x7fc00001,0x7f800001,0x4f000000,0xcf000000,0x7f7fffff]
     double_edge=[0,0x8000000000000000,1,0xfffffffffffff,0x10000000000000,0x7ff0000000000000,0xfff0000000000000,0x7ff8000000000001,0x7ff0000000000001,0x41e0000000000000,0xc1e0000000000000,0x7fefffffffffffff]
     ext_edges=[(0,0),(0,0x8000),(1,0),(1,0x8000),(0x8000000000000000,0x3fff),(0x8000000000000000,0xbfff),(0x8000000000000000,0x7fff),(0x8000000000000000,0xffff),(0xc000000000000001,0x7fff),(0x8000000000000001,0x7fff),(0xffffffffffffffff,0x7ffe),(0x8000000000000000,1)]
@@ -51,6 +51,9 @@ def generate_inputs(family):
                 fm=MASK
                 if name.startswith("imul") or name=="mul":fm=0x801
                 elif name in {"div","idiv"}:fm=0
+                elif name in {"bt","bts","btr","btc"}:
+                    fm=0x41
+                    if code[-1]==3:c&=width-1 # keep the tested memory word inside the compared region
                 elif name in {"shld","shrd"}:
                     if code[-1]==0xc8:
                         raw=[0,1,31,32,33,63,64,255][j%8] if j<32 else rng.randrange(256)

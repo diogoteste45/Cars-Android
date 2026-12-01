@@ -119,6 +119,9 @@ void trace_missing(const X86Context& ctx, const std::uint8_t* base, std::uint32_
     }
     std::cerr << ", fora das seções executáveis do PE\n";
 }
+void trace_slot_change(const X86Context& ctx,std::uint32_t slot,std::uint32_t initial,std::uint32_t actual){
+    std::cerr<<"[THUNK-MUTADO] EIP=0x"<<std::hex<<ctx.eip_atual<<" slot=0x"<<slot<<" PE=0x"<<initial<<" atual=0x"<<actual<<std::dec<<'\n';
+}
 void trace_return(const X86Context& ctx, std::uint32_t callsite, std::uint32_t expected) {
     std::cerr << "[CARS] RET de CALL em 0x" << std::hex << callsite << " esperava 0x" << expected
               << " mas seguiu para 0x" << ctx.eip_atual << " (ESP=0x" << ctx.esp << ')'
@@ -253,6 +256,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         if (rt.trace) {
             ctx.observe_icall = &trace_api;
             ctx.observe_missing = &trace_missing;
+            ctx.observe_slot_change = &trace_slot_change;
             ctx.observe_return = &trace_return;
         }
         constexpr u32 sentinel = 0x7EFF0000;

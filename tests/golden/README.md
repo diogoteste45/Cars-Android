@@ -8,3 +8,5 @@ The x86-64 reference executes the exact instruction bytes from the three fixture
 - Generation: python3 tests/native_vectors.py generate tests/golden
 - Replay: python3 tests/native_vectors.py replay tests/golden --runner build/codegen_run
 - Do not regenerate golden files on ARM. Only trusted x64 generation can update them. The CI publishes a read-only copy and attempts a normal, non-force commit only for an explicit [native-golden] push to the private development branch.
+
+BT/BTS/BTR/BTC: CF and preserved ZF mask 0x41; other arithmetic flags undefined. Register bit offsets wrap; memory register offsets use signed indexing. LOCK-prefixed forms remain unsupported. CMPPS/CMPSS/CMPPD: all eight predicates and unchanged EFLAGS, MXCSR checked.

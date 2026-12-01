@@ -26,7 +26,7 @@ std::string section_label(const std::string& name) {
 }
 
 struct SectionEvidence {
-    u64 decoded = 0, absolute_writes = 0, write_from_same = 0, dynamic_writers = 0;
+    u64 decoded = 0, decoded_bytes = 0, thunk_slots = 0, absolute_writes = 0, write_from_same = 0, dynamic_writers = 0;
     std::map<std::size_t, u64> callers;
     std::vector<std::pair<u32, u32>> examples;
 };
@@ -57,6 +57,10 @@ void section_evidence(std::ostream& out, const Pe& pe, const Analysis& a) {
             ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
             if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, bytes.data(), bytes.size(), &ins, ops))) continue;
             ++evidence[source].decoded;
+            evidence[source].decoded_bytes+=ins.length;
+            if((ins.meta.category==ZYDIS_CATEGORY_CALL||ins.mnemonic==ZYDIS_MNEMONIC_JMP)&&ins.operand_count_visible&&ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY&&ops[0].mem.base==ZYDIS_REGISTER_NONE&&ops[0].mem.index==ZYDIS_REGISTER_NONE){
+                ZyanU64 slot=0;if(ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],va,&slot))&&slot<=0xffffffffu){auto rv=pe.rva(static_cast<u32>(slot));if(rv){auto target=pe.read32(*rv);if(target){auto dest=section_at(*target);if(dest<evidence.size()&&pe.sections[dest].executable())++evidence[dest].thunk_slots;}}}
+            }
             if (ins.meta.category == ZYDIS_CATEGORY_CALL && ins.operand_count_visible &&
                 ops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].imm.is_relative) {
                 ZyanU64 target = 0;
@@ -105,7 +109,7 @@ void section_evidence(std::ostream& out, const Pe& pe, const Analysis& a) {
         out << ",\"virtual_size\":" << section.virtual_size << ",\"raw_size\":" << section.raw_size
             << ",\"characteristics\":" << section.characteristics
             << ",\"entry\":" << (section_at(u64{pe.image_base} + pe.entry_rva) == i ? "true" : "false")
-            << ",\"decoded_sites\":" << info.decoded << ",\"dynamic_write_sites\":" << info.dynamic_writers
+            << ",\"decoded_sites\":" << info.decoded << ",\"decoded_bytes_sum\":" << info.decoded_bytes << ",\"absolute_thunk_sites_targeting_section\":" << info.thunk_slots << ",\"dynamic_write_sites\":" << info.dynamic_writers
             << ",\"absolute_writes_to_executable\":" << info.absolute_writes
             << ",\"absolute_writes_from_same_section\":" << info.write_from_same << ",\"callers\":[";
         bool first = true;
