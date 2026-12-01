@@ -25,6 +25,7 @@
 namespace cars::hle {
 using u32 = std::uint32_t;
 
+struct GuestThreadExit { u32 code; };
 struct GuestExit { int code; };                       // ExitProcess / fechar janela
 
 struct WindowBackend {                                // única fronteira com SDL2 (ou GLFW/SDL3)
@@ -106,7 +107,17 @@ struct Runtime {
     std::map<std::string,std::map<std::string,RegistryValue>> registry_keys;
     std::map<u32,RegistryHandle> registry_handles;
     u32 next_registry_handle=0x79000000;
-    struct SyncObject {bool event=false,manual=false,signaled=false;u32 owner=0,depth=0;};
+    struct SyncObject {
+        bool event=false,manual=false,signaled=false;
+        u32 owner=0,depth=0;
+        bool thread=false;
+        u32 tid=0,suspend=0,exit_code=259;
+        int priority=0;
+    };
+    u32 next_tid=12;
+    std::function<void(X86Context&,u32,u32,u32,u32,u32,std::shared_ptr<SyncObject>)> spawn_thread;
+    std::function<bool(X86Context&,u32)> defer_wait;
+    std::function<void(X86Context&,u32)> sleep_thread;
     std::mutex sync_mutex;
     std::condition_variable sync_cv;
     std::map<u32,std::shared_ptr<SyncObject>> sync_handles;

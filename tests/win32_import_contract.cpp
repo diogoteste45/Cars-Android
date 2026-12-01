@@ -67,7 +67,11 @@ int main() {
         const auto set = [&](unsigned i, u32 value) { cars_store32(b, 68 + 4 * i, value); };
         const std::string key = lower(name);
         u32 expected = 0;
-        if(key.ends_with("!findfirstfilea")||key.ends_with("!createfilea")||key.ends_with("!createfilew")||key.ends_with("!getfilesize")||key.ends_with("!setfilepointer")) {
+        if(key.ends_with("!exitthread")){
+            bool caught=false;try{runtime.exports.at(key)(ctx,b);}catch(const std::runtime_error&){caught=true;}assert(caught);return;
+        }else if(key.ends_with("!resumethread")||key.ends_with("!suspendthread")){expected=0xffffffffu;
+        }else if(key.ends_with("!createthread")||key.ends_with("!getexitcodethread")||key.ends_with("!setthreadpriority")){expected=0;
+        }else if(key.ends_with("!findfirstfilea")||key.ends_with("!createfilea")||key.ends_with("!createfilew")||key.ends_with("!getfilesize")||key.ends_with("!setfilepointer")) {
             expected=0xffffffffu;
         } else if(key.ends_with("!closehandle")||key.ends_with("!findclose")||key.ends_with("!findnextfilea")||key.ends_with("!readfile")||key.ends_with("!writefile")||key.ends_with("!flushfilebuffers")||key.ends_with("!setendoffile")||key.ends_with("!getfullpathnamea")) {
             expected=0;

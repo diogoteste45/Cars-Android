@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <thread>
 
 namespace cars::hle {
 class UnicornCpu {
@@ -19,6 +20,30 @@ class UnicornCpu {
  static constexpr u32 api_first=0x7f000000,api_size=0x100000;
  static constexpr u32 gdt=0x7de00000;
  static constexpr std::size_t quantum=100000;
+ using Clock=std::chrono::steady_clock;
+ struct Scheduled {
+  X86Context context{};
+  std::shared_ptr<Runtime::SyncObject> object;
+  u32 block=0,wait_pc=0;
+  Clock::time_point wake{},deadline{};
+ };
+ std::map<u32,Scheduled> threads;
+ u32 loaded_teb=0,callback_depth=0;
+ void select_teb(u32 teb){
+  if(loaded_teb==teb)return;
+  auto d=desc(teb,0xfff,0x93,4);
+  check(uc_mem_write(uc,gdt+24,&d,sizeof(d)),"thread FS descriptor");
+  const u32 fs=24;wr(UC_X86_REG_FS,fs);loaded_teb=teb;
+ }
+ Scheduled& scheduled(X86Context& c){return threads.at(c.fs_base);}
+ void finish(Scheduled& t,u32 code){
+  t.object->exit_code=code;t.object->signaled=true;
+  // Keep reserved stack until process teardown, avoiding reuse while other
+  // guest code might still be reading it. TLS is no longer active.
+  rt.tls_tebs.erase(t.context.fs_base);
+  std::cerr<<"[THREAD] exit tid="<<t.object->tid<<" code="<<code<<"\n";
+ }
+
  void check(uc_err err,const char* op){if(err!=UC_ERR_OK)throw std::runtime_error(std::string("Unicorn ")+op+": "+uc_strerror(err));}
  template<class T> void wr(int reg,const T& v){check(uc_reg_write(uc,reg,&v),"reg_write");}
  template<class T> void rd(int reg,T& v){check(uc_reg_read(uc,reg,&v),"reg_read");}
@@ -41,6 +66,7 @@ class UnicornCpu {
   const u32 code=8,data=16,fs=24;wr(UC_X86_REG_CS,code);wr(UC_X86_REG_DS,data);wr(UC_X86_REG_ES,data);wr(UC_X86_REG_SS,data);wr(UC_X86_REG_FS,fs);
  }
  void load(X86Context& c){
+  select_teb(c.fs_base);
   wr(UC_X86_REG_EAX,c.eax);wr(UC_X86_REG_EBX,c.ebx);wr(UC_X86_REG_ECX,c.ecx);wr(UC_X86_REG_EDX,c.edx);
   wr(UC_X86_REG_ESI,c.esi);wr(UC_X86_REG_EDI,c.edi);wr(UC_X86_REG_EBP,c.ebp);wr(UC_X86_REG_ESP,c.esp);
   const auto flags=cars_flags(c);wr(UC_X86_REG_EFLAGS,flags);
@@ -81,7 +107,7 @@ public:
    check(uc_mem_map(uc,api_first,api_size,UC_PROT_READ|UC_PROT_EXEC),"HLE map");
    check(uc_hook_add(uc,&hook,UC_HOOK_CODE,reinterpret_cast<void*>(&on_api),this,api_first,api_first+api_size-1),"HLE hook");
    check(uc_hook_add(uc,&fault_hook,UC_HOOK_MEM_INVALID,reinterpret_cast<void*>(&on_fault),this,1,0),"fault hook");
-   segments(teb);
+   segments(teb);loaded_teb=teb;
    // HLE handlers execute outside uc_emu_start, allowing nested stdcall
    // callbacks using the same memory and a separate guest stack frame.
    rt.guest_callback=[this](X86Context& outer,u32 entry,std::span<const u32> args)->u32{
@@ -93,34 +119,84 @@ public:
     auto nested=outer;nested.esp-=static_cast<u32>(bytes);
     cars_store32(gs.base,nested.esp,end);
     for(unsigned i=0;i<args.size();++i)cars_store32(gs.base,nested.esp+4+4*i,args[i]);
-    run(nested,entry);
+    nested.eip_atual=entry;++callback_depth;
+    try{while(nested.eip_atual!=end)step(nested,quantum);}
+    catch(...){--callback_depth;throw;}
+    --callback_depth;
     if(nested.esp!=outer.esp)throw std::runtime_error("Guest callback stdcall stack imbalance");
     return nested.eax;
    };
+   rt.spawn_thread=[this](X86Context& parent,u32 entry,u32 param,u32 teb,u32 top,u32 block,std::shared_ptr<Runtime::SyncObject> obj){
+    Scheduled t;t.context.dispatch=rt.table;t.context.fs_base=teb;t.context.esp=top-8;t.context.eip_atual=entry;
+    t.context.observe_icall=parent.observe_icall;t.context.observe_missing=parent.observe_missing;
+    t.context.observe_slot_change=parent.observe_slot_change;t.context.observe_return=parent.observe_return;
+    t.context.observe_thunk=parent.observe_thunk;
+    cars_store32(gs.base,top-8,end);cars_store32(gs.base,top-4,param);
+    t.object=std::move(obj);t.block=block;threads.emplace(teb,std::move(t));
+   };
+   rt.defer_wait=[this](X86Context& c,u32 ms){
+    if(callback_depth)throw std::runtime_error("Blocking guest callback not supported");
+    auto& t=scheduled(c);auto now=Clock::now();
+    if(t.wait_pc!=c.eip_atual){
+     t.wait_pc=c.eip_atual;t.deadline=ms==0xffffffffu?Clock::time_point::max():now+std::chrono::milliseconds(ms);
+    }
+    if(now>=t.deadline){t.wait_pc=0;return true;}
+    t.wake=std::min(t.deadline,now+std::chrono::milliseconds(1));return false;
+   };
+   rt.sleep_thread=[this](X86Context& c,u32 ms){
+    if(callback_depth){std::this_thread::sleep_for(std::chrono::milliseconds(ms));return;}
+    auto& t=scheduled(c);t.wake=ms==0xffffffffu?Clock::time_point::max():Clock::now()+std::chrono::milliseconds(ms);
+   };
   }catch(...){uc_close(uc);uc=nullptr;throw;}
  }
- ~UnicornCpu(){rt.guest_callback={};if(uc)uc_close(uc);}
- void run(X86Context& c,u32 entry){
-  c.eip_atual=entry;load(c);unsigned calls=0;
-  while(c.eip_atual!=end){
+ ~UnicornCpu(){rt.guest_callback={};rt.spawn_thread={};rt.defer_wait={};rt.sleep_thread={};if(uc)uc_close(uc);}
+private:
+ void step(X86Context& c,std::size_t budget){
+   load(c);
    stop=0;bad_access=false;
-   const auto result=uc_emu_start(uc,c.eip_atual,end,0,quantum);save(c);
-   if(c.eip_atual==end)break;
+   const auto result=uc_emu_start(uc,c.eip_atual,end,0,budget);save(c);
+   if(c.eip_atual==end)return;
    if(result!=UC_ERR_OK){
     if(bad_access)std::fprintf(stderr,"[MEM-FAULT] EIP=0x%08x addr=0x%llx size=%d type=%d\n",c.eip_atual,static_cast<unsigned long long>(bad_addr),bad_size,int(bad_type));
     if(gs.mapped(c.esp,32)){std::fprintf(stderr,"[STACK]");for(unsigned i=0;i<8;++i)std::fprintf(stderr," %08x",cars_load32(gs.base,c.esp+4*i));std::fprintf(stderr,"\n");}
     throw std::runtime_error(std::string("Unicorn guest fault EIP=")+std::to_string(c.eip_atual)+": "+uc_strerror(result));
    }
-   if(!stop)continue;
+   if(!stop)return;
    if(stop>=rt.thunk||((stop-api_first)&15))throw std::runtime_error("Unicorn HLE address not registered");
    auto h=cars_lookup(c,stop);if(!h)throw std::runtime_error("Unicorn HLE handler missing");
    c.indirect_target=stop;if(c.observe_icall)c.observe_icall(c,stop);
    h(c,gs.base);
    // HLE may write shared memory; invalidate translations before returning.
    check(uc_ctl_remove_cache(uc,rt.image_base,std::uint64_t(rt.image_base)+rt.image_size),"cache invalidate");
-   if(++calls%1000==0)std::fprintf(stderr,"[UNICORN] HLE calls=%u EIP=0x%08x\n",calls,c.eip_atual);
-   load(c);
+ }
+public:
+ void run(X86Context& c,u32 entry){
+  const u32 main_teb=c.fs_base;
+  auto& main=threads[main_teb];main.context=c;main.context.eip_atual=entry;
+  main.object=std::make_shared<Runtime::SyncObject>();main.object->tid=cars_load32(gs.base,main_teb+0x24);
+  while(!main.object->signaled){
+   bool runnable=false;auto now=Clock::now();auto next=Clock::time_point::max();
+   for(auto& [teb,t]:threads){
+    if(t.object->signaled||t.object->suspend)continue;
+    if(t.wake>now){next=std::min(next,t.wake);continue;}
+    runnable=true;
+    const auto budget=std::size_t(std::clamp(100000+t.object->priority*15000,25000,175000));
+    for(unsigned n=0;n<16&&!t.object->signaled&&!t.object->suspend;++n){
+     auto& x=t.context;
+     try{step(x,budget);}
+     catch(const GuestThreadExit& e){finish(t,e.code);break;}
+     if(x.eip_atual==end){finish(t,x.eax);break;}
+     if(t.wait_pc&&x.eip_atual!=t.wait_pc)t.wait_pc=0;
+     if(t.wake>Clock::now())break;
+    }
+    if(main.object->signaled)break;
+   }
+   if(!runnable){
+    if(next==Clock::time_point::max())throw std::runtime_error("All guest threads suspended or sleeping indefinitely");
+    std::this_thread::sleep_until(next);
+   }
   }
+  c=main.context;
  }
 };
 }

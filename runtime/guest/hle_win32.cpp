@@ -79,7 +79,9 @@ void CreateWindowExA(X86Context& c,std::uint8_t* b){
     ret(c,b,g,12);
 }
 void Sleep(X86Context& c, std::uint8_t* b) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(arg(c, b, 0)));
+    const auto ms=arg(c,b,0);
+    if(rt().sleep_thread){ret(c,b,0,1);rt().sleep_thread(c,ms);return;}
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     if (rt().window) rt().window->pump();
     ret(c, b, 0, 1);
 }
@@ -383,6 +385,9 @@ void EnterCriticalSection(X86Context& c, std::uint8_t* b) {
     const auto address = arg(c, b, 0);
     const auto owner = cars_load32(b, cars_fs_base(c) + 0x24);
     auto section = critical_at(address);
+    if(rt().defer_wait&&section->depth&&section->owner!=owner){
+        rt().defer_wait(c,0xffffffffu);return;
+    }
     section->mutex.lock();
     section->owner = owner;
     ++section->depth;
@@ -1246,7 +1251,7 @@ void ReleaseMutex(X86Context& c,std::uint8_t* b){
 void event_state(X86Context& c,std::uint8_t* b,bool signaled){
     std::lock_guard lock(rt().sync_mutex);
     const auto it=rt().sync_handles.find(arg(c,b,0));
-    if(it==rt().sync_handles.end()||!it->second->event)return file_fail(c,b,6,1);
+    if(it==rt().sync_handles.end()||!it->second->event||it->second->thread)return file_fail(c,b,6,1);
     it->second->signaled=signaled;if(signaled)rt().sync_cv.notify_all();ret(c,b,1,1);
 }
 void SetEvent(X86Context& c,std::uint8_t* b){event_state(c,b,true);}
@@ -1271,6 +1276,10 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
     auto available=[&]{return all?std::all_of(objects.begin(),objects.end(),ready):std::any_of(objects.begin(),objects.end(),ready);};
     if(!available()){
         if(!timeout)return ret(c,b,258,argc);
+        if(rt().defer_wait){
+            if(rt().defer_wait(c,timeout))return ret(c,b,258,argc);
+            return; // retry this HLE entry when the scheduler resumes the thread
+        }
         if(timeout==0xffffffffu)throw std::runtime_error("Infinite wait on unsignaled object: guest thread scheduler required");
         if(!rt().sync_cv.wait_for(lock,std::chrono::milliseconds(timeout),available))return ret(c,b,258,argc);
     }
@@ -1278,6 +1287,70 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
     if(all){for(auto& o:objects)acquire(o);return ret(c,b,0,argc);}
     for(u32 i=0;i<count;++i)if(ready(objects[i])){acquire(objects[i]);return ret(c,b,i,argc);}
     return file_fail(c,b,6,argc,0xffffffffu);
+}
+// All x86 threads share one guest address space; the Unicorn executor
+// time-slices separate register files, stacks, TEBs, and TLS.
+void CreateThread(X86Context& c,std::uint8_t* b){
+    auto entry=arg(c,b,2),param=arg(c,b,3),flags=arg(c,b,4),out=arg(c,b,5);
+    if(!rt().spawn_thread)return file_fail(c,b,120,6);
+    if((out&&!valid_buffer(out,4))||(flags&~0x10004u))return file_fail(c,b,87,6);
+    bool executable=false;
+    for(const auto& sec:rt().code_regions)if(entry>=sec.first&&entry<sec.end){executable=true;break;}
+    if(!executable)return file_fail(c,b,87,6);
+    const auto requested=arg(c,b,1);
+    if(requested>4*1024*1024)return file_fail(c,b,8,6);
+    const u32 stack=std::max(1024u*1024u,(requested+4095u)&~4095u);
+    const u32 bytes=stack+8192;
+    const auto capacity=heap_capacity(bytes);
+    auto block=heap_has_room(Runtime::process_heap,capacity)?find_heap_gap(capacity):0;
+    if(!block||!valid_buffer(block,bytes))return file_fail(c,b,8,6);
+    rt().heap_blocks.emplace(block,Runtime::HeapBlock{Runtime::process_heap,capacity,bytes});
+    const u32 teb=(block+4095)&~4095u,limit=teb+4096,top=limit+stack;
+    std::memset(b+teb,0,4096);
+    auto obj=std::make_shared<Runtime::SyncObject>();obj->thread=true;obj->event=true;obj->manual=true;obj->tid=rt().next_tid;rt().next_tid+=4;obj->suspend=(flags&4)?1:0;
+    cars_store32(b,teb,0xffffffffu);cars_store32(b,teb+4,top);cars_store32(b,teb+8,limit);
+    cars_store32(b,teb+0x18,teb);cars_store32(b,teb+0x20,cars_load32(b,cars_fs_base(c)+0x20));
+    cars_store32(b,teb+0x24,obj->tid);cars_store32(b,teb+0x30,cars_load32(b,cars_fs_base(c)+0x30));
+    rt().tls_tebs.insert(teb);
+    try{rt().spawn_thread(c,entry,param,teb,top,block,obj);}
+    catch(...){rt().tls_tebs.erase(teb);rt().heap_blocks.erase(block);throw;}
+    const auto handle=rt().next_sync_handle++;rt().sync_handles.emplace(handle,obj);
+    if(out)cars_store32(b,out,obj->tid);
+    std::cerr<<"[THREAD] created tid="<<obj->tid<<" entry=0x"<<std::hex<<entry<<" param=0x"<<param<<" teb=0x"<<teb<<std::dec<<" suspended="<<obj->suspend<<"\n";
+    ret(c,b,handle,6);
+}
+void ExitThread(X86Context& c,std::uint8_t* b){
+    if(!rt().spawn_thread)throw std::runtime_error("ExitThread: no guest scheduler");
+    throw GuestThreadExit{arg(c,b,0)};
+}
+std::shared_ptr<Runtime::SyncObject> thread_handle(u32 handle){
+    auto i=rt().sync_handles.find(handle);
+    return i!=rt().sync_handles.end()&&i->second->thread?i->second:nullptr;
+}
+void GetExitCodeThread(X86Context& c,std::uint8_t* b){
+    auto out=arg(c,b,1),h=arg(c,b,0);
+    if(!valid_buffer(out,4))return file_fail(c,b,87,2);
+    auto obj=thread_handle(h);
+    if(!obj&&h!=0xfffffffeu)return file_fail(c,b,6,2);
+    cars_store32(b,out,obj?obj->exit_code:259);ret(c,b,1,2);
+}
+void ResumeThread(X86Context& c,std::uint8_t* b){
+    auto obj=thread_handle(arg(c,b,0));
+    if(!obj||obj->signaled)return file_fail(c,b,6,1,0xffffffffu);
+    auto old=obj->suspend;if(old)--obj->suspend;ret(c,b,old,1);
+}
+void SuspendThread(X86Context& c,std::uint8_t* b){
+    auto obj=thread_handle(arg(c,b,0));
+    if(!obj||obj->signaled)return file_fail(c,b,6,1,0xffffffffu);
+    if(obj->suspend>=127)return file_fail(c,b,87,1,0xffffffffu);
+    ret(c,b,obj->suspend++,1);
+}
+void SetThreadPriority(X86Context& c,std::uint8_t* b){
+    const auto h=arg(c,b,0);int p=static_cast<int>(arg(c,b,1));
+    if(p!=-15&&p!=-2&&p!=-1&&p!=0&&p!=1&&p!=2&&p!=15)return file_fail(c,b,87,2);
+    auto obj=thread_handle(h);
+    if(!obj||obj->signaled)return file_fail(c,b,6,2);
+    obj->priority=p;ret(c,b,1,2);
 }
 void WaitForSingleObject(X86Context& c,std::uint8_t* b){wait_objects(c,b,false);}
 void WaitForMultipleObjects(X86Context& c,std::uint8_t* b){wait_objects(c,b,true);}

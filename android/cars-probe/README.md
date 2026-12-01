@@ -50,3 +50,6 @@ The v0.23 phone log confirms two Vulkan Presents after a black Clear, successful
 
 ## v0.25 Android audio
 v0.24 on device stopped after DSERR_NODRIVER with Unsupported sound configuration. Android now opens a real shared stereo PCM16 AAudio stream and exposes DirectSound8/Buffer COM methods for mono/stereo PCM8/16 buffers, lock/unlock, playback, loop, position, frequency, gain and pan. Callback reads only host-owned PCM. Unsupported 3D, FX, hardware allocation, notifications and primary direct-write mode remain incomplete. No audio playback or Cars menu confirmed on device yet. Linux synthetic no-driver test remains unchanged.
+
+## v0.26: cooperative guest threads
+v0.25 device log confirms AAudio start=0 and DirectSound8 factory; first unresolved import CreateThread. Single Unicorn engine now time-slices actual x86 thread contexts with separate TEB/TLS and bounded stacks. Waits retry their HLE call, sleep yields, critical sections check guest ownership, thread handles signal on return/ExitThread. Priority adjusts instruction quantum. No host-parallel guest execution, SEH, blocking nested callbacks, full Windows scheduling, or real menu validated yet. Audio buffer requests now log before validation.

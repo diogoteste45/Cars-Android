@@ -125,6 +125,7 @@ void ds_create_buffer(X86Context& c,std::uint8_t* b){
     if(!valid_buffer(desc,20)||(cars_load32(b,desc)!=20&&cars_load32(b,desc)!=36))return ret(c,b,ds_invalid,4);
     SoundObject o;o.buffer=true;o.flags=cars_load32(b,desc+4);o.primary=(o.flags&1)!=0;
     u32 bytes=cars_load32(b,desc+8),format=cars_load32(b,desc+16);
+    std::cerr<<"[DSOUND] CreateSoundBuffer request flags=0x"<<std::hex<<o.flags<<std::dec<<" bytes="<<bytes<<" format=0x"<<std::hex<<format<<std::dec<<"\n";
     if(o.flags&(4|0x10|0x200))return ret(c,b,ds_unsupported,4); // no hardware/3D/FX
     if(o.primary){if(bytes||format)return ret(c,b,ds_invalid,4);}
     else{

@@ -24,6 +24,24 @@ int main(){try{
  if(rt.guest_callback(c,code+128,args)!=42||c.esp!=0x200ff0)throw std::runtime_error("callback ABI mismatch");
  cpu.run(c,code);
  if(c.eax!=84||c.eip_atual!=sentinel||c.esp!=0x200ff4)throw std::runtime_error("synthetic return mismatch");
+ // Two independently scheduled x86 stacks and FS descriptors.
+ mem.base[code+256]=0x64;mem.base[code+257]=0xa1;
+ const std::uint8_t worker[]={0x64,0xa1,0x40,0,0,0,0xa3,0x80,0x00,0x10,0x00,0xc2,4,0};
+ std::memcpy(mem.base+code+256,worker,sizeof(worker));
+ // Worker uses an already mapped separate TEB and shares only this test stack
+ // after the first program has returned. Main starts a fresh short program.
+ cars_store32(mem.base,teb+0x140,73);
+ auto done=std::make_shared<Runtime::SyncObject>();
+ done->thread=true;done->tid=12;
+ // A separate TEB at 0x100100 remains inside the mapped test page.
+ rt.spawn_thread(c,code+256,0,teb+0x100,0x200800,0,done);
+ // Main performs a short API call; round-robin may finish main first, so
+ // verify the worker via a second program which yields until its flag.
+ const std::uint8_t main2[]={0xa1,0x80,0x00,0x10,0x00,0x85,0xc0,0x74,0xf7,0xc3};
+ std::memcpy(mem.base+code+320,main2,sizeof(main2));
+ c.esp=0x200ff0;cars_store32(mem.base,c.esp,sentinel);
+ cpu.run(c,code+320);
+ if(c.eax!=73||!done->signaled||done->exit_code!=73)throw std::runtime_error("worker TLS/FS/exit mismatch");
  std::cout<<"[UNICORN] synthetic PE32 CPU/HLE smoke passed\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
