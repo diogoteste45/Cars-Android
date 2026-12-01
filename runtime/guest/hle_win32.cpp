@@ -458,6 +458,13 @@ void EnterCriticalSection(X86Context& c, std::uint8_t* b) {
     const auto address = arg(c, b, 0);
     const auto owner = cars_load32(b, cars_fs_base(c) + 0x24);
     auto section = critical_at(address);
+    if(rt().aot_cooperative){
+        while(section->depth&&section->owner!=owner)rt().sleep_thread(c,1);
+        section->owner=owner;++section->depth;
+        cars_store32(b,address+4,section->depth-1);
+        cars_store32(b,address+8,section->depth);cars_store32(b,address+12,owner);
+        return ret(c,b,0,1);
+    }
     if(rt().defer_wait&&section->depth&&section->owner!=owner){
         rt().defer_wait(c,0xffffffffu);return;
     }
@@ -472,6 +479,13 @@ void EnterCriticalSection(X86Context& c, std::uint8_t* b) {
 void LeaveCriticalSection(X86Context& c, std::uint8_t* b) {
     const auto address = arg(c, b, 0);
     auto section = critical_at(address);
+    if(rt().aot_cooperative){
+        if(!section->depth||section->owner!=cars_load32(b,cars_fs_base(c)+0x24))
+            throw std::runtime_error("LeaveCriticalSection without guest ownership");
+        if(!--section->depth)section->owner=0;
+        cars_store32(b,address+4,section->depth-1);cars_store32(b,address+8,section->depth);cars_store32(b,address+12,section->owner);
+        return ret(c,b,0,1);
+    }
     std::unique_lock guard(section->mutex, std::try_to_lock);
     if (!guard || !section->depth || section->owner != cars_load32(b, cars_fs_base(c) + 0x24))
         throw std::runtime_error("LeaveCriticalSection sem posse da seção");
@@ -1349,12 +1363,20 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
     auto available=[&]{return all?std::all_of(objects.begin(),objects.end(),ready):std::any_of(objects.begin(),objects.end(),ready);};
     if(!available()){
         if(!timeout)return ret(c,b,258,argc);
-        if(rt().defer_wait){
+        if(rt().aot_cooperative){
+            using Clock=std::chrono::steady_clock;
+            const auto deadline=timeout==0xffffffffu?Clock::time_point::max():Clock::now()+std::chrono::milliseconds(timeout);
+            while(!available()){
+                if(Clock::now()>=deadline)return ret(c,b,258,argc);
+                lock.unlock();rt().sleep_thread(c,1);lock.lock();
+            }
+        }else if(rt().defer_wait){
             if(rt().defer_wait(c,timeout))return ret(c,b,258,argc);
             return; // retry this HLE entry when the scheduler resumes the thread
+        }else{
+            if(timeout==0xffffffffu)throw std::runtime_error("Infinite wait on unsignaled object: guest thread scheduler required");
+            if(!rt().sync_cv.wait_for(lock,std::chrono::milliseconds(timeout),available))return ret(c,b,258,argc);
         }
-        if(timeout==0xffffffffu)throw std::runtime_error("Infinite wait on unsignaled object: guest thread scheduler required");
-        if(!rt().sync_cv.wait_for(lock,std::chrono::milliseconds(timeout),available))return ret(c,b,258,argc);
     }
     auto acquire=[&](auto& o){if(o->event){if(!o->manual)o->signaled=false;}else{o->owner=tid;++o->depth;}};
     if(all){for(auto& o:objects)acquire(o);return ret(c,b,0,argc);}

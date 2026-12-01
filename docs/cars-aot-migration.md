@@ -19,3 +19,6 @@ Decision: Cars first, AOT only for the real game, keep existing DFDRecomp, dual 
 
 ## Local private build
 Use the existing modern DXVK payload from a trusted build environment. Invoke android/cars-probe/build.py with --aot --private-game --config configs/cars-bringup.toml, --exe pointing outside the repository, --out outside the repository, and the SDK/NDK/graphics paths. Do not upload resulting APK or generated code. See --help.
+
+## Scheduler milestone
+Implemented stackful, serialized AOT guest threads via parked host threads; separate guest TEB/stack, real suspend state, yield at Sleep/Wait/Present, logical critical-section ownership. Synthetic smoke tests cover suspend, wake, shared memory and exit code. This does not implement instruction preemption, priority scheduling, or complete Windows semantics; compute-only loops can starve other threads. Device gameplay still unverified.

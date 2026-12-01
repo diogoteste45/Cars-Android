@@ -1,6 +1,7 @@
 // cars_poc_run <jogo.exe> <libdxvk_d3d9.so>: mapeia o PE32 no espaço convidado, liga as importações ao dispatch e executa o entry recompilado.
 #include "hle.hpp"
 #include "seh.hpp"
+#include "aot_scheduler.hpp"
 #ifdef CARS_HAS_UNICORN
 #include "unicorn_cpu.hpp"
 #endif
@@ -352,11 +353,9 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
 #endif
             {
             std::cerr<<"[AOT] Generated CPU functions; no emulation\n";
-            entry(ctx, rt.base);
-            while (ctx.eip_atual != sentinel){
-                if(int reason=window.stop_reason())throw GuestExit{reason};
-                x86_icall(ctx, rt.base, ctx.eip_atual);
-            }
+            ctx.eip_atual=pe.image_base+pe.entry_rva;
+            AotScheduler scheduler(rt,ctx,sentinel);
+            scheduler.run(ctx);
             }
             code = static_cast<int>(ctx.eax);
         } catch (const hle::GuestExit& e) { code = e.code; }
