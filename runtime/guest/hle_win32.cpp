@@ -2271,6 +2271,25 @@ void InterlockedExchange(X86Context& c, std::uint8_t* b) {
     const auto old = cars_atomic_update(c, b, arg(c, b, 0), 4, [value](u32) { return value; });
     ret(c, b, old, 2);
 }
+// Bink is optional in this diagnostic build. Implement only the failure
+// contract for opening movies/audio; do not fabricate a BINK structure or
+// claim a decoder exists. Frame operations on nonexistent handles remain traps.
+// The original game must handle BinkOpen returning nullptr for this to work.
+void BinkSetSoundSystemUnavailable(X86Context& c,std::uint8_t* b){
+    std::cerr<<"[BINK] Cinematic audio backend unavailable; BinkSetSoundSystem returns failure\n";
+    ret(c,b,0,2);
+}
+void BinkOpenDirectSoundUnavailable(X86Context& c,std::uint8_t* b){
+    ret(c,b,0,1);
+}
+void BinkOpenUnavailable(X86Context& c,std::uint8_t* b){
+    std::cerr<<"[BINK] Video decoder unavailable; BinkOpen returns NULL flags=0x"<<std::hex<<arg(c,b,1)<<std::dec<<"\n";
+    ret(c,b,0,2);
+}
+void BinkCloseUnavailable(X86Context& c,std::uint8_t* b){
+    if(arg(c,b,0))throw std::runtime_error("BinkClose: no valid Bink handle exists");
+    ret(c,b,0,1);
+}
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {
@@ -2280,5 +2299,9 @@ void init_win32(ImportTable& t) {
 #undef CARS_IMPORT
     // dsound.dll exports DirectSoundCreate8 at ordinal 11.
     t["dsound.dll!#11"] = &DirectSoundCreate8;
+    t["binkw32.dll!_binksetsoundsystem@8"]=&BinkSetSoundSystemUnavailable;
+    t["binkw32.dll!_binkopendirectsound@4"]=&BinkOpenDirectSoundUnavailable;
+    t["binkw32.dll!_binkopen@8"]=&BinkOpenUnavailable;
+    t["binkw32.dll!_binkclose@4"]=&BinkCloseUnavailable;
 }
 }  // namespace cars::hle

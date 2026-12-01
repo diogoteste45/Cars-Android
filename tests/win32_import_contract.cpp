@@ -714,6 +714,25 @@ int main() {
         assert(invoke("closehandle",{handle})==1);
         runtime.threads_by_tid.clear();
     }
+    // Optional movie backend: explicit failure and stdcall ABI, no fake handles.
+    {
+        auto bink=[&](const char* name,std::initializer_list<u32> args){
+            ctx.esp=64;ctx.ebx=0xabcdef12;ctx.esi=0x12345678;
+            cars_store32(b,64,0x12345678);
+            unsigned i=0;for(auto v:args)cars_store32(b,68+4*i++,v);
+            runtime.exports.at(std::string("binkw32.dll!")+name)(ctx,b);
+            assert(ctx.esp==68+4*args.size()&&ctx.eip_atual==0x12345678);
+            assert(ctx.ebx==0xabcdef12&&ctx.esi==0x12345678);
+            return ctx.eax;
+        };
+        assert(bink("_binksetsoundsystem@8",{0x1234,0x5678})==0);
+        assert(bink("_binkopendirectsound@4",{0x5678})==0);
+        assert(bink("_binkopen@8",{0x11000,0})==0);
+        assert(bink("_binkclose@4",{0})==0);
+        bool caught=false;
+        try{bink("_binkclose@4",{1});}catch(const std::runtime_error&){caught=true;}
+        assert(caught);
+    }
     unsigned signatures = 0;
     for (const auto& abi : import_abi) {
         ++signatures;
