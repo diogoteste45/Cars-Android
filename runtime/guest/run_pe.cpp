@@ -225,12 +225,19 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         rt.command_line = rt.heap;
         std::memcpy(rt.base + rt.command_line, command_line.c_str(), command_line.size() + 1);
         rt.heap += static_cast<u32>((command_line.size() + 16) & ~std::size_t{15});
-        const bool emulate=std::getenv("CARS_CPU_UNICORN")!=nullptr;
+        const bool emulate=
+#ifdef CARS_UNICORN_ONLY
+            true;
+#else
+            std::getenv("CARS_CPU_UNICORN")!=nullptr;
+#endif
 #ifndef CARS_HAS_UNICORN
         if(emulate)throw std::runtime_error("Runner compilado sem Unicorn");
 #endif
         auto table = std::make_unique<X86Dispatch>();          // 8 MiB: fora da pilha do host
-        if(!emulate)cars_registrar_funcoes(*table);                         // funções geradas, por endereço x86
+#ifndef CARS_UNICORN_ONLY
+        if(!emulate)cars_registrar_funcoes(*table);
+#endif                         // funções geradas, por endereço x86
         rt.table = table.get();
 
         rt.window = &window;

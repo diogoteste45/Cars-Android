@@ -245,9 +245,12 @@ def analyse(args, work, output):
             build = work / "runtime"
             config = command(["cmake", "-S", ROOT / "runtime", "-B", build,
                               "-DCARS_BUILD_POC_RUN=ON", f"-DCARS_GENERATED_DIR={generated}",
-                              f"-DCARS_DXVK_NATIVE_INCLUDE_DIRS={args.dxvk_includes}", "-DCARS_ENABLE_UNICORN="+("ON" if os.environ.get("CARS_CPU_UNICORN") else "OFF")], execute_log, args.timeout)
+                              f"-DCARS_DXVK_NATIVE_INCLUDE_DIRS={args.dxvk_includes}", "-DCARS_ENABLE_UNICORN="+("ON" if os.environ.get("CARS_CPU_UNICORN") else "OFF"), "-DCARS_UNICORN_ONLY="+("ON" if os.environ.get("CARS_CPU_UNICORN") else "OFF")], execute_log, args.timeout)
             result = config or command(["cmake", "--build", build, "--target", "cars_poc_run", "--parallel", str(args.jobs)],
                                        execute_log, args.timeout)
+            if not result and os.environ.get("CARS_CPU_UNICORN"):
+                result = command(["cmake","--build",build,"--target","cars_unicorn_smoke","--parallel",str(args.jobs)],execute_log,args.timeout)
+                if not result:result=command([build/"cars_unicorn_smoke"],execute_log,args.timeout)
             if not result:
                 env = {**os.environ, "CARS_TRACE": "1"}
                 runner = [build / "cars_poc_run", args.exe.resolve(), args.dxvk_library.resolve()]

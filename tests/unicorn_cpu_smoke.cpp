@@ -1,0 +1,23 @@
+#include "unicorn_cpu.hpp"
+#include <iostream>
+using namespace cars::hle;
+static void sample_api(X86Context& c,std::uint8_t* b){
+ if(cars_load32(b,c.esp+4)!=42||c.eax!=42)throw std::runtime_error("synthetic call registers/stack mismatch");
+ c.eax=84;c.eip_atual=cars_load32(b,c.esp);c.esp+=8;
+}
+int main(){try{
+ GuestSpace mem;mem.map_rw(0x400000,4096);mem.map_rw(0x200000,4096);mem.map_rw(0x100000,4096);
+ constexpr u32 code=0x400000,teb=0x100000,api=0x7f000000,sentinel=0x7eff0000;
+ // MOV EAX,FS:[0x18]; MOV EAX,[EAX+0x40]; PUSH EAX; MOV EDX,api; CALL EDX; RET
+ const std::uint8_t instructions[]={0x64,0xa1,0x18,0,0,0,0x8b,0x40,0x40,0x50,0xba,0,0,0,0x7f,0xff,0xd2,0xc3};
+ std::memcpy(mem.base+code,instructions,sizeof(instructions));
+ cars_store32(mem.base,teb+0x18,teb);cars_store32(mem.base,teb+0x40,42);
+ Runtime rt;rt.base=mem.base;rt.image_base=code;rt.image_size=4096;rt.thunk=api+16;
+ rt.code_regions.push_back({".text",code,code+4096,{mem.base+code,4096}});
+ X86Dispatch dispatch;cars_register(dispatch,api,&sample_api);rt.table=&dispatch;
+ X86Context c;c.dispatch=&dispatch;c.fs_base=teb;c.esp=0x200ff0;cars_store32(mem.base,c.esp,sentinel);
+ UnicornCpu cpu(rt,mem,teb,sentinel);cpu.run(c,code);
+ if(c.eax!=84||c.eip_atual!=sentinel||c.esp!=0x200ff4)throw std::runtime_error("synthetic return mismatch");
+ std::cout<<"[UNICORN] synthetic PE32 CPU/HLE smoke passed\n";return 0;
+ }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}
