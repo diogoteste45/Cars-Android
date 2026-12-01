@@ -8,6 +8,7 @@
 #include <cstring>
 #include <limits>
 #include <thread>
+#include <iostream>
 
 namespace cars::hle {
 class UnicornCpu {
