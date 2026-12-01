@@ -165,6 +165,7 @@ static u32 call_stdcall(X86Context& c, std::uint8_t* b, u32 target, std::initial
 int main() {
     GuestSpace gs; Runtime rt; rt.base = gs.base; rt.text_begin = 0x401000; rt.text_end = 0x4011C0;   // call-site 0x40100A dentro da faixa
     gs.map_rw(0x00200000, 0x100000); gs.map_rw(rt.heap, rt.heap_end - rt.heap); gs.map_rw(0x00401000, 0x3000);
+    rt.mapped=[&](u32 a,std::size_t n){return gs.mapped(a,n);};
     auto table = std::make_unique<X86Dispatch>(); rt.table = table.get();
     FakeWindow win; rt.window = &win; rt.verify = true; rt.expect_mul = 2;
     MockD3D9* mock = nullptr;

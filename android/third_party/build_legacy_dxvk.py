@@ -54,11 +54,17 @@ replace("src/vulkan/vulkan_loader.cpp",
   extern "C" __attribute__((visibility("default"))) void cars_dxvk_set_vulkan_proc(PFN_vkGetInstanceProcAddr p) { proc = p ? p : vkGetInstanceProcAddr; }
   extern "C" PFN_vkGetInstanceProcAddr cars_legacy_proc() { return proc; }
   static PFN_vkVoidFunction GetInstanceProcAddr(VkInstance instance,const char* name) {return proc(instance,name);}""")
-# Vulkan native header shipped by this old snapshot has no Android declarations.
-# Use the NDK's Khronos header, retaining its copyright notice.
+# Match the bundled Vulkan core header (VK_HEADER_VERSION 182).
+# NDK r28's Android header uses VkFormatFeatureFlags2 (Vulkan 1.3),
+# which does not exist in the pinned 1.2.182 core header.
 bin_dir = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin"
-headers = bin_dir.parent / "sysroot/usr/include/vulkan"
-shutil.copy2(headers / "vulkan_android.h", src / "include/vulkan/vulkan_android.h")
+compat = pathlib.Path(__file__).resolve().parent / "vulkan-1.2.182"
+core = (src / "include/vulkan/vulkan_core.h").read_text()
+if not any(line.split() == ["#define", "VK_HEADER_VERSION", "182"] for line in core.splitlines()):
+    raise SystemExit("Unexpected bundled Vulkan header version")
+shutil.copy2(compat / "vulkan_android.h", src / "include/vulkan/vulkan_android.h")
+# Give the legacy ELF a distinct SONAME, not only a different filename.
+replace("src/d3d9/meson.build", "shared_library(so_prefix+'d3d9'+dll_ext", "shared_library(so_prefix+'d3d9_legacy'+dll_ext")
 write("src/dxvk/platform/dxvk_android_exts.cpp",'''// Cars Android WSI adaptation (altered DXVK Native).
 #include "../dxvk_platform_exts.h"
 namespace dxvk {
@@ -153,7 +159,10 @@ run("git","-C",src,"diff","--check")
 run("meson","setup",build/"native",src,"--cross-file",cross,"--buildtype=release",
     "-Ddxvk_native_force=true","-Ddxvk_native_wsi=android","-Denable_dxgi=false","-Denable_d3d10=false","-Denable_d3d11=false")
 run("ninja","-C",build/"native","-j",a.jobs)
-lib=build/"native/src/d3d9/libdxvk_d3d9.so"
+lib=build/"native/src/d3d9/libdxvk_d3d9_legacy.so"
+dynamic=subprocess.check_output([str(bin_dir/"llvm-readelf"),"-d",str(lib)],text=True)
+if "(SONAME)" not in dynamic or "[libdxvk_d3d9_legacy.so]" not in dynamic:
+    raise SystemExit("Unexpected legacy ELF SONAME")
 symbols=subprocess.check_output([str(bin_dir/"llvm-nm"),"-D","--defined-only",str(lib)],text=True)
 for name in ("Direct3DCreate9","dxvk_android_set_window","cars_dxvk_set_vulkan_proc","cars_dxvk_present_count"):
     if not any(line.split() and line.split()[-1]==name for line in symbols.splitlines()):
@@ -167,5 +176,6 @@ run(bin_dir/"llvm-strip","--strip-unneeded",dest)
 a.assets.mkdir(parents=True,exist_ok=True)
 shutil.copy2(src/"LICENSE",a.assets/"LICENSE-DXVK-LEGACY.txt")
 shutil.copy2(src/"include/vulkan/vulkan_android.h",a.assets/"DXVK-LEGACY-vulkan_android.h")
+shutil.copy2(compat/"LICENSE.txt",a.assets/"LICENSE-VULKAN-HEADERS-1.2.182.txt")
 (a.assets/"DXVK-LEGACY-SOURCE.txt").write_text("DXVK Native 1.9.2b (altered Android WSI build), upstream Philip Rebohle/Joshua Ashton: "+PIN+"\nMirror: https://github.com/misyltoad/dxvk-native/tree/"+PIN+"\nReproducible changes: android/third_party/build_legacy_dxvk.py in Cars-Android.\n")
 print(dest)

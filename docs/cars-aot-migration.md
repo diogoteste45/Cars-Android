@@ -25,3 +25,6 @@ Implemented stackful, serialized AOT guest threads via parked host threads; sepa
 
 ## Legacy DXVK implementation
 Pinned original 1.9.2b source c8dc91f (zlib, mirror misyltoad/dxvk-native), reproducible Android WSI adaptation in android/third_party/build_legacy_dxvk.py. Uses actual ANativeWindow, selected Vulkan procedure loader and successful present count; no SDL window impersonation. CI builds legacy independently and only packages it if it compiles and exports the required symbols, then marks the dual milestone failed if legacy fails. No claim of Vulkan device compatibility until tested. The old backend still requires supported texture and shader features; Vulkan 1.1 alone is not sufficient. Reference research: LEGO Batman Android and NFSU2/NFSMW ports; no game code copied.
+
+## Legacy build regression
+CI run 46751793074 compiled and audited the AOT fixture successfully, but legacy DXVK compilation stopped at the incompatible NDK Vulkan Android header (VkFormatFeatureFlags2). Use the exact Khronos Vulkan-Headers v1.2.182 Android header matching the bundled core, preserve Apache-2.0 license, and give the legacy ELF a distinct SONAME verified by llvm-readelf. Mock D3D9 CreateWindowExA test now installs the GuestSpace mapping callback before validating guest strings. Both corrections require new CI results; x87 remains pending.
