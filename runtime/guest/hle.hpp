@@ -60,7 +60,7 @@ struct GuestSpace {                                   // base + endereço_convid
 };
 
 struct ComObject {
-    enum Kind : std::uint8_t { D3D9, Device, VertexBuffer, IndexBuffer, Texture, Surface, VertexDeclaration, VertexShader, PixelShader } kind;
+    enum Kind : std::uint8_t { D3D9, Device, VertexBuffer, IndexBuffer, Texture, Surface, VertexDeclaration, VertexShader, PixelShader, Query } kind;
     void* real;
     unsigned guest_refs = 1;
     u32 size = 0, shadow = 0, usage = 0;
@@ -177,7 +177,7 @@ struct Runtime {
     bool quit_pending=false;u32 quit_message=0;
     std::unordered_map<u32, ComObject> com;
     u32 vtbl_d3d9 = 0, vtbl_dev = 0, vtbl_vb = 0, vtbl_ib = 0;
-    std::array<u32,5> vtbl_extra{};
+    std::array<u32,6> vtbl_extra{};
     struct CodeRegion {
         std::string name;
         u32 first, end;
@@ -197,6 +197,7 @@ struct Runtime {
     std::uint32_t thunk_frame=0;
     // key: phase (0 CRT, 1 application), present interval, EIP, slot
     std::map<std::array<u32,4>,std::uint64_t> thunk_counts;
+    std::map<std::string,std::uint64_t> d3d_trace_counts;
     unsigned presents = 0, verified = 0; u32 last_color = 0;
 };
 extern Runtime* g_rt;

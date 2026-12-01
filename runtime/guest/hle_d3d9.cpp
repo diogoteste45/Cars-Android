@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstring>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <utility>
@@ -34,7 +35,11 @@ void enter(X86Context& c, const char* name) {
         bool executable=false;
         for(const auto& region:r.code_regions)if(caller>=region.first&&caller<region.end){executable=true;break;}
         if(!executable)throw std::runtime_error(std::string("HLE ")+name+": invalid executable return address 0x"+hx(caller));
-        if(r.trace)std::fprintf(stderr,"[D3D9] %s thunk=0x%s return=0x%s\n",name,hx(c.eip_atual).c_str(),hx(caller).c_str());
+        if(r.trace){
+            auto count=++r.d3d_trace_counts[name];
+            if(count<=8||!(count&(count-1))||std::getenv("CARS_TRACE_FULL"))
+                std::fprintf(stderr,"[D3D9] %s count=%llu thunk=0x%s return=0x%s\n",name,static_cast<unsigned long long>(count),hx(c.eip_atual).c_str(),hx(caller).c_str());
+        }
         return;
     }
     if (r.text_end && (c.eip_atual < r.text_begin || c.eip_atual >= r.text_end))
@@ -450,7 +455,7 @@ void buffer_lock(X86Context& c, std::uint8_t* b) {
     const bool valid_out=out&&(!rt().mapped||rt().mapped(out,4));
     auto finish=[&](u32 hr,const char* reason,u32 ptr=0){
         if(valid_out)cars_store32(b,out,ptr);
-        if(rt().trace||hr)std::fprintf(stderr,"[D3D9] BufferLock %s object=0x%08x offset=%u requested=%u total=%u usage=0x%x flags=0x%x out=0x%08x guest=0x%08x hr=0x%08x\n",
+        if(hr||(rt().trace&&(rt().d3d_trace_counts[Kind==ComObject::IndexBuffer?"IDirect3DIndexBuffer9::Lock":"IDirect3DVertexBuffer9::Lock"]<=8||std::getenv("CARS_TRACE_FULL"))))std::fprintf(stderr,"[D3D9] BufferLock %s object=0x%08x offset=%u requested=%u total=%u usage=0x%x flags=0x%x out=0x%08x guest=0x%08x hr=0x%08x\n",
             reason,arg(c,b,0),offset,requested,vb.size,vb.usage,flags,out,ptr,hr);
         ret(c,b,hr,5);
     };
@@ -486,7 +491,7 @@ void buffer_unlock(X86Context& c, std::uint8_t* b) {
     if(!(vb.lock_flags&0x10u))std::memcpy(vb.locked_native,b+vb.shadow+vb.lock_offset,vb.lock_size);
     HRESULT hr=static_cast<Native*>(vb.real)->Unlock();
     vb.locked_native=nullptr;vb.lock_size=0;
-    if(rt().trace||FAILED(hr))std::fprintf(stderr,"[D3D9] BufferUnlock hr=0x%08x\n",static_cast<u32>(hr));
+    if(FAILED(hr)||(rt().trace&&(rt().d3d_trace_counts[Kind==ComObject::IndexBuffer?"IDirect3DIndexBuffer9::Unlock":"IDirect3DVertexBuffer9::Unlock"]<=8||std::getenv("CARS_TRACE_FULL"))))std::fprintf(stderr,"[D3D9] BufferUnlock hr=0x%08x\n",static_cast<u32>(hr));
     ret(c,b,static_cast<u32>(hr),1);
 }
 
@@ -713,6 +718,46 @@ GFX_CONSTANT(SetPixelShaderConstantF,float,4)
 GFX_CONSTANT(SetPixelShaderConstantI,int,4)
 GFX_CONSTANT(SetPixelShaderConstantB,BOOL,1)
 #define GFX_NEW(name,T,kind,outidx,n,expr) void gfx_##name(X86Context& c,std::uint8_t* b){GFX_BEGIN(name);const auto out=GFX_A(outidx);if(!gfx_range(out,4))return GFX_RET(D3DERR_INVALIDCALL,n);cars_store32(b,out,0);T* obj=nullptr;auto hr=expr;gfx_return_object(c,b,out,ComObject::kind,obj,hr,n);}
+// Queries use the actual DXVK object; never manufacture completion or
+// occlusion/timestamp data. A null output is the documented support probe.
+void gfx_CreateQuery(X86Context& c,std::uint8_t* b){
+    GFX_BEGIN(CreateQuery);
+    const auto type=static_cast<D3DQUERYTYPE>(GFX_A(1));
+    const auto out=GFX_A(2);
+    if(out&&!gfx_range(out,4))return GFX_RET(D3DERR_INVALIDCALL,3);
+    if(out)cars_store32(b,out,0);
+    IDirect3DQuery9* query=nullptr;
+    auto hr=d->CreateQuery(type,out?&query:nullptr);
+    if(rt().trace||FAILED(hr))std::fprintf(stderr,"[D3D9] CreateQuery type=%u probe=%u hr=0x%08x\n",static_cast<u32>(type),unsigned(!out),static_cast<u32>(hr));
+    if(!out)return GFX_RET(hr,3);
+    gfx_return_object(c,b,out,ComObject::Query,query,hr,3);
+}
+IDirect3DQuery9* gfx_query(X86Context& c,std::uint8_t* b){
+    return static_cast<IDirect3DQuery9*>(object(GFX_A(0),ComObject::Query).real);
+}
+void gfx_query_device(X86Context& c,std::uint8_t* b){
+    enter(c,"IDirect3DQuery9::GetDevice");auto* q=gfx_query(c,b);
+    auto out=GFX_A(1);if(!gfx_range(out,4))return GFX_RET(D3DERR_INVALIDCALL,2);
+    cars_store32(b,out,0);IDirect3DDevice9* dev=nullptr;auto hr=q->GetDevice(&dev);
+    gfx_return_object(c,b,out,ComObject::Device,dev,hr,2);
+}
+void gfx_query_type(X86Context& c,std::uint8_t* b){
+    enter(c,"IDirect3DQuery9::GetType");GFX_RET(gfx_query(c,b)->GetType(),1);
+}
+void gfx_query_size(X86Context& c,std::uint8_t* b){
+    enter(c,"IDirect3DQuery9::GetDataSize");GFX_RET(gfx_query(c,b)->GetDataSize(),1);
+}
+void gfx_query_issue(X86Context& c,std::uint8_t* b){
+    enter(c,"IDirect3DQuery9::Issue");GFX_RET(gfx_query(c,b)->Issue(GFX_A(1)),2);
+}
+void gfx_query_data(X86Context& c,std::uint8_t* b){
+    enter(c,"IDirect3DQuery9::GetData");auto* q=gfx_query(c,b);
+    const auto out=GFX_A(1),size=GFX_A(2),flags=GFX_A(3);
+    if((size&&!gfx_range(out,size))||(!size&&out&&!gfx_range(out,1)))return GFX_RET(D3DERR_INVALIDCALL,4);
+    // Passing null/zero is the real status-only query. S_FALSE must remain
+    // distinguishable from S_OK; the original game controls polling.
+    GFX_RET(q->GetData(out?b+out:nullptr,size,flags),4);
+}
 GFX_NEW(GetDirect3D,IDirect3D9,D3D9,1,2,d->GetDirect3D(&obj))
 GFX_NEW(GetBackBuffer,IDirect3DSurface9,Surface,4,5,d->GetBackBuffer(GFX_A(1),GFX_A(2),static_cast<D3DBACKBUFFER_TYPE>(GFX_A(3)),&obj))
 GFX_NEW(GetRenderTarget,IDirect3DSurface9,Surface,2,3,d->GetRenderTarget(GFX_A(1),&obj))
@@ -821,7 +866,7 @@ template<bool Texture> void gfx_unlock_rect(X86Context& c,std::uint8_t* b){
 
 // ---- slots sem implementação: trap explícito, nunca sucesso silencioso
 template <unsigned Iface, unsigned Slot> void unimplemented(X86Context& c, std::uint8_t*) {
-    throw std::runtime_error(std::string(Iface == 8 ? "IDirect3DPixelShader9" : Iface == 7 ? "IDirect3DVertexShader9" : Iface == 6 ? "IDirect3DVertexDeclaration9" : Iface == 5 ? "IDirect3DSurface9" : Iface == 4 ? "IDirect3DTexture9" : Iface == 3 ? "IDirect3DIndexBuffer9" : Iface == 2 ? "IDirect3DVertexBuffer9" : Iface == 1 ? "IDirect3DDevice9" : "IDirect3D9") + " slot " + std::to_string(Slot) + " não implementado (eip=0x" + hx(c.eip_atual) + ")");
+    throw std::runtime_error(std::string(Iface == 9 ? "IDirect3DQuery9" : Iface == 8 ? "IDirect3DPixelShader9" : Iface == 7 ? "IDirect3DVertexShader9" : Iface == 6 ? "IDirect3DVertexDeclaration9" : Iface == 5 ? "IDirect3DSurface9" : Iface == 4 ? "IDirect3DTexture9" : Iface == 3 ? "IDirect3DIndexBuffer9" : Iface == 2 ? "IDirect3DVertexBuffer9" : Iface == 1 ? "IDirect3DDevice9" : "IDirect3D9") + " slot " + std::to_string(Slot) + " não implementado (eip=0x" + hx(c.eip_atual) + ")");
 }
 template <unsigned Iface, unsigned... I> std::array<X86Handler, sizeof...(I)> traps(std::integer_sequence<unsigned, I...>) {
     return {&unimplemented<Iface, I>...};
@@ -961,6 +1006,7 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     dev[111]=gfx_SetPixelShaderConstantI;
     dev[113]=gfx_SetPixelShaderConstantB;
     dev[91]=gfx_create_shader<false>;dev[106]=gfx_create_shader<true>;
+    dev[118]=gfx_CreateQuery;
     auto texture=traps<4>(std::make_integer_sequence<unsigned,22>{});
     texture[1]=com_addref;texture[2]=com_release;texture[13]=gfx_texture_levels;texture[16]=gfx_texture_mips;
     texture[17]=gfx_texture_desc;texture[18]=gfx_texture_surface;texture[19]=gfx_lock_rect<true>;texture[20]=gfx_unlock_rect<true>;
@@ -969,14 +1015,16 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     auto declaration=traps<6>(std::make_integer_sequence<unsigned,5>{});declaration[1]=com_addref;declaration[2]=com_release;
     auto vs=traps<7>(std::make_integer_sequence<unsigned,5>{});vs[1]=com_addref;vs[2]=com_release;
     auto ps=traps<8>(std::make_integer_sequence<unsigned,5>{});ps[1]=com_addref;ps[2]=com_release;
-    r.vtbl_extra={alloc_vtable(r,texture),alloc_vtable(r,surface),alloc_vtable(r,declaration),alloc_vtable(r,vs),alloc_vtable(r,ps)};
+    auto query=traps<9>(std::make_integer_sequence<unsigned,8>{});
+    query[1]=com_addref;query[2]=com_release;query[3]=gfx_query_device;query[4]=gfx_query_type;query[5]=gfx_query_size;query[6]=gfx_query_issue;query[7]=gfx_query_data;
+    r.vtbl_extra={alloc_vtable(r,texture),alloc_vtable(r,surface),alloc_vtable(r,declaration),alloc_vtable(r,vs),alloc_vtable(r,ps),alloc_vtable(r,query)};
 #endif
     r.vtbl_ib = alloc_vtable(r, ib);
     r.vtbl_d3d9 = alloc_vtable(r, d3d); r.vtbl_dev = alloc_vtable(r, dev); r.vtbl_vb = alloc_vtable(r, vb);
     imports["d3d9.dll!direct3dcreate9"] = &hle_Direct3DCreate9;
 }
 void release_all(Runtime& r) {
-    for (auto kind : {ComObject::Surface, ComObject::Texture, ComObject::VertexDeclaration, ComObject::VertexShader, ComObject::PixelShader, ComObject::IndexBuffer, ComObject::VertexBuffer, ComObject::Device, ComObject::D3D9})
+    for (auto kind : {ComObject::Query, ComObject::Surface, ComObject::Texture, ComObject::VertexDeclaration, ComObject::VertexShader, ComObject::PixelShader, ComObject::IndexBuffer, ComObject::VertexBuffer, ComObject::Device, ComObject::D3D9})
         for (auto it = r.com.begin(); it != r.com.end();) {
             if (it->second.kind != kind) { ++it; continue; }
             if(it->second.locked_native){
