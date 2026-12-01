@@ -82,6 +82,14 @@ int main() {
             expected=0xffffffffu;
         } else if(key.ends_with("!releasemutex")||key.ends_with("!setevent")||key.ends_with("!resetevent")) {
             expected=0;
+        } else if(key.ends_with("!getlogicaldrives")) {
+            expected=4;
+        } else if(key.ends_with("!getdrivetypea")) {
+            expected=3;
+        } else if(key.ends_with("!getdiskfreespaceexa")) {
+            expected=1;
+        } else if(key.ends_with("!createdirectorya")||key.ends_with("!removedirectorya")) {
+            expected=0;
         } else if(key.ends_with("!createwindowexa")) {
             std::memcpy(b + 0x11000, "STATIC", 7);
             set(1, 0x11000);
@@ -378,6 +386,17 @@ int main() {
     b[0x11100]='Z';assert(invoke("writefile",{file,0x11100,1,0x11080,0})==1);
     assert(invoke("flushfilebuffers",{file})==1);assert(invoke("closehandle",{file})==1);
     {std::ifstream f(runtime.game_root/"Demo.DAT",std::ios::binary);std::string val;f>>val;assert(val=="aZcd");}
+    assert(invoke("getlogicaldrives",{})==4);
+    std::memcpy(b+0x11000,"C:\\",4);assert(invoke("getdrivetypea",{0x11000})==3);
+    assert(invoke("getdiskfreespaceexa",{0x11000,0x11100,0x11108,0x11110})==1);
+    auto read64=[&](u32 p){return (std::uint64_t(cars_load32(b,p+4))<<32)|cars_load32(b,p);};
+    assert(read64(0x11108)>0&&read64(0x11108)>=read64(0x11110)&&read64(0x11110)>=read64(0x11100));
+    std::memcpy(b+0x11000,"D:\\",4);assert(invoke("getdrivetypea",{0x11000})==1);
+    assert(invoke("getdiskfreespaceexa",{0x11000,0,0,0})==0);
+    std::memcpy(b+0x11000,"testdir",8);assert(invoke("createdirectorya",{0x11000,0})==1);
+    assert(std::filesystem::is_directory(runtime.game_root/"testdir"));
+    assert(invoke("createdirectorya",{0x11000,0})==0);
+    assert(invoke("removedirectorya",{0x11000})==1);
     std::filesystem::remove_all(runtime.game_root);runtime.game_root=old_root;
     // Unix epoch + 123 ms: 1970-01-01 Thursday, 00:00:00.123 UTC.
     const auto oldtz=std::getenv("TZ");const std::string tz=oldtz?oldtz:"";const bool hadtz=oldtz!=nullptr;

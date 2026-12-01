@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <thread>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <cerrno>
@@ -1240,6 +1241,54 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
 }
 void WaitForSingleObject(X86Context& c,std::uint8_t* b){wait_objects(c,b,false);}
 void WaitForMultipleObjects(X86Context& c,std::uint8_t* b){wait_objects(c,b,true);}
+
+// Only C: is actually mounted in the virtual filesystem. Do not invent
+// optical drives, volume identities, or media contents.
+void GetLogicalDrives(X86Context& c,std::uint8_t* b){
+    if(rt().trace)std::cerr<<"[DRIVE] mounted C: (game directory)\n";
+    ret(c,b,1u<<2,0);
+}
+void GetDriveTypeA(X86Context& c,std::uint8_t* b){
+    std::string path;
+    if(!registry_string(b,arg(c,b,0),path))return ret(c,b,0,1);
+    std::replace(path.begin(),path.end(),'/', '\\');
+    const bool mounted=!arg(c,b,0)||lower(path)=="c:\\";
+    if(rt().trace)std::cerr<<"[DRIVE] type "<<path<<" = "<<(mounted?3:1)<<"\n";
+    ret(c,b,mounted?3u:1u,1);
+}
+void GetDiskFreeSpaceExA(X86Context& c,std::uint8_t* b){
+    const auto input=arg(c,b,0),avail=arg(c,b,1),total=arg(c,b,2),free=arg(c,b,3);
+    if((avail&&!valid_buffer(avail,8))||(total&&!valid_buffer(total,8))||(free&&!valid_buffer(free,8)))return file_fail(c,b,87,4);
+    std::string path;
+    if(!registry_string(b,input,path))return file_fail(c,b,87,4);
+    const auto dir=resolve_guest_path(input?path:".");
+    std::error_code ec;
+    if(dir.empty()||!std::filesystem::is_directory(dir,ec))return file_fail(c,b,3,4);
+    struct statvfs info{};
+    if(statvfs(dir.c_str(),&info)!=0)return file_fail(c,b,file_error(errno),4);
+    const auto unit=std::uint64_t(info.f_frsize?info.f_frsize:info.f_bsize);
+    if(avail)store_u64(b,avail,unit*info.f_bavail);
+    if(total)store_u64(b,total,unit*info.f_blocks);
+    if(free)store_u64(b,free,unit*info.f_bfree);
+    ret(c,b,1,4);
+}
+void CreateDirectoryA(X86Context& c,std::uint8_t* b){
+    const auto p=arg(c,b,0);std::string name;
+    if(!p||!registry_string(b,p,name)||name.empty())return file_fail(c,b,87,2);
+    const auto dir=resolve_guest_path(file_name(b,p,false),true);
+    if(dir.empty())return file_fail(c,b,3,2);
+    if(mkdir(dir.c_str(),0700)!=0)return file_fail(c,b,errno==EEXIST?183:file_error(errno),2);
+    ret(c,b,1,2);
+}
+void RemoveDirectoryA(X86Context& c,std::uint8_t* b){
+    const auto p=arg(c,b,0);std::string name;
+    if(!p||!registry_string(b,p,name)||name.empty())return file_fail(c,b,87,1);
+    const auto dir=resolve_guest_path(file_name(b,p,false));
+    if(dir.empty())return file_fail(c,b,3,1);
+    if(dir==rt().game_root||dir==(rt().game_root/rt().game_cwd))return file_fail(c,b,5,1);
+    if(rmdir(dir.c_str())!=0)return file_fail(c,b,errno==ENOTEMPTY?145:file_error(errno),1);
+    ret(c,b,1,1);
+}
 
 void InterlockedIncrement(X86Context& c, std::uint8_t* b) {
     const auto old = cars_atomic_update(c, b, arg(c, b, 0), 4, [](u32 value) { return value + 1; });
