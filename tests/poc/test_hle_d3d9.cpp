@@ -111,7 +111,12 @@ struct MockD3D9 : IDirect3D9 {
     HRESULT QueryInterface(const void*, void**) override { return -1; }
     ULONG AddRef() override { return ++ref; }
     ULONG Release() override { ULONG r = --ref; if (!r) delete this; return r; }
-    S(3) UINT GetAdapterCount() override { return 1; } S(5) S(14) S(15)
+    S(3) UINT GetAdapterCount() override { return 1; } S(14) S(15)
+    HRESULT GetAdapterIdentifier(UINT a,DWORD,D3DADAPTER_IDENTIFIER9* o) override {
+        if(a||!o)return D3DERR_INVALIDCALL;
+        *o={};std::strcpy(o->Description,"Test adapter");
+        o->VendorId=0x1234;o->DeviceId=0x5678;o->WHQLLevel=7;return S_OK;
+    }
     UINT GetAdapterModeCount(UINT a,D3DFORMAT f) override {return !a&&f==D3DFMT_X8R8G8B8?1:0;}
     HRESULT EnumAdapterModes(UINT a,D3DFORMAT f,UINT i,D3DDISPLAYMODE* m) override {
         return i||!GetAdapterModeCount(a,f)?D3DERR_INVALIDCALL:GetAdapterDisplayMode(a,m);
@@ -170,6 +175,14 @@ int main() {
     const u32 vt = cars_load32(b, d3d);
     const u32 mode=0x002ff200;
     auto query=[&](unsigned slot,std::initializer_list<u32> args){return call_stdcall(c,b,cars_load32(b,vt+slot*4),args,RET);};
+    const u32 ident=0x002fe000;
+    std::memset(b+ident,0xcd,1104);
+    CHECK(query(5,{d3d,0,0,ident})==0);
+    CHECK(std::strcmp(reinterpret_cast<char*>(b+ident+512),"Test adapter")==0);
+    CHECK(cars_load32(b,ident+1064)==0x1234&&cars_load32(b,ident+1068)==0x5678);
+    CHECK(cars_load32(b,ident+1096)==7&&cars_load32(b,ident+1100)==0xcdcdcdcd);
+    CHECK(query(5,{d3d,1,0,ident})==static_cast<u32>(D3DERR_INVALIDCALL));
+    CHECK(query(5,{d3d,0,0,0})==static_cast<u32>(D3DERR_INVALIDCALL));
     CHECK(query(8,{d3d,0,mode})==0&&cars_load32(b,mode)==800&&cars_load32(b,mode+4)==600&&cars_load32(b,mode+8)==60&&cars_load32(b,mode+12)==22);
     CHECK(query(8,{d3d,0,0})==static_cast<u32>(D3DERR_INVALIDCALL));
     CHECK(query(6,{d3d,0,22})==1&&query(7,{d3d,0,22,0,mode})==0);

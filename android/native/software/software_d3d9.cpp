@@ -138,6 +138,15 @@ struct Factory final : IDirect3D9 {
     ULONG AddRef() override { return ++refs; }
     ULONG Release() override { const auto n = --refs; if (!n) delete this; return n; }
     UINT GetAdapterCount() override { return 1; } // one actual software adapter
+    HRESULT GetAdapterIdentifier(UINT adapter,DWORD flags,D3DADAPTER_IDENTIFIER9* out) override {
+        if(adapter||!out||(flags&~2u))return D3DERR_INVALIDCALL;
+        *out={};
+        std::strcpy(out->Driver,"cars-software");
+        std::strcpy(out->Description,"Cars diagnostic software rasterizer");
+        std::strcpy(out->DeviceName,"CarsSoftware0");
+        // Software adapter: no physical GPU PCI IDs or WHQL certification.
+        return S_OK;
+    }
     // Logical display modes of the software surface, not Android GPU modes.
     static constexpr D3DDISPLAYMODE modes[]={{640,480,60,D3DFMT_X8R8G8B8},{800,600,60,D3DFMT_X8R8G8B8},{1024,768,60,D3DFMT_X8R8G8B8},{1280,720,60,D3DFMT_X8R8G8B8}};
     UINT GetAdapterModeCount(UINT adapter,D3DFORMAT format) override {

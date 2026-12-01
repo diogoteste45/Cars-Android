@@ -16,6 +16,13 @@ struct RECT { LONG left, top, right, bottom; };
 typedef RECT D3DRECT_;
 struct D3DRECT { LONG x1, y1, x2, y2; };
 enum D3DFORMAT { D3DFMT_UNKNOWN = 0, D3DFMT_X8R8G8B8 = 22, D3DFMT_INDEX16 = 101 };
+struct D3DADAPTER_IDENTIFIER9 {
+    char Driver[512], Description[512], DeviceName[32];
+    std::int64_t DriverVersion;
+    DWORD VendorId, DeviceId, SubSysId, Revision;
+    std::uint8_t DeviceIdentifier[16];
+    DWORD WHQLLevel;
+};
 struct D3DDISPLAYMODE { UINT Width, Height, RefreshRate; D3DFORMAT Format; };
 enum D3DRESOURCETYPE { D3DRTYPE_SURFACE=1, D3DRTYPE_TEXTURE=3 };
 enum D3DMULTISAMPLE_TYPE { D3DMULTISAMPLE_NONE = 0 };
@@ -51,7 +58,8 @@ struct IDirect3DIndexBuffer9 : IUnknown {
     virtual HRESULT Unlock() = 0;
 };
 struct IDirect3D9 : IUnknown {
-    P(3) virtual UINT GetAdapterCount() { return 0; } P(5)
+    P(3) virtual UINT GetAdapterCount() { return 0; }
+    virtual HRESULT GetAdapterIdentifier(UINT,DWORD,D3DADAPTER_IDENTIFIER9*) { return D3DERR_INVALIDCALL; }
     virtual UINT GetAdapterModeCount(UINT,D3DFORMAT) { return 0; }
     virtual HRESULT EnumAdapterModes(UINT,D3DFORMAT,UINT,D3DDISPLAYMODE*) { return D3DERR_INVALIDCALL; }
     virtual HRESULT GetAdapterDisplayMode(UINT,D3DDISPLAYMODE*) { return D3DERR_INVALIDCALL; }

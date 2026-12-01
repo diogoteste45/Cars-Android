@@ -118,6 +118,29 @@ IDirect3D9* factory(X86Context& c,std::uint8_t* b,const char* name){
 D3DFORMAT fmt(X86Context& c,std::uint8_t* b,unsigned i){return static_cast<D3DFORMAT>(arg(c,b,i));}
 D3DDEVTYPE dtype(X86Context& c,std::uint8_t* b){return static_cast<D3DDEVTYPE>(arg(c,b,2));}
 bool output_ok(u32 a,std::size_t n){return a&&std::uint64_t(a)+n<=0x100000000ull&&(!rt().mapped||rt().mapped(a,n));}
+// PE32 layout is 1100 bytes of fields; do not copy host alignment padding.
+void adapter_identifier(X86Context& c,std::uint8_t* b){
+    auto* f=factory(c,b,"IDirect3D9::GetAdapterIdentifier");
+    const auto out=arg(c,b,3);
+    if(!output_ok(out,1100))return ret(c,b,static_cast<u32>(D3DERR_INVALIDCALL),4);
+    D3DADAPTER_IDENTIFIER9 id{};
+    const auto hr=f->GetAdapterIdentifier(arg(c,b,1),arg(c,b,2),&id);
+    if(SUCCEEDED(hr)){
+        std::array<std::uint8_t,1100> data{};
+        std::memcpy(data.data(),id.Driver,512);
+        std::memcpy(data.data()+512,id.Description,512);
+        std::memcpy(data.data()+1024,id.DeviceName,32);
+        static_assert(sizeof(id.DriverVersion)==8 && sizeof(id.DeviceIdentifier)==16);
+        std::memcpy(data.data()+1056,&id.DriverVersion,8);
+        const u32 ids[]={id.VendorId,id.DeviceId,id.SubSysId,id.Revision};
+        std::memcpy(data.data()+1064,ids,16);
+        std::memcpy(data.data()+1080,&id.DeviceIdentifier,16);
+        std::memcpy(data.data()+1096,&id.WHQLLevel,4);
+        write_guest(b,out,data.data(),data.size());
+        if(rt().trace)std::fprintf(stderr,"[D3D9] adapter %.512s vendor=%04x device=%04x\n",id.Description,static_cast<unsigned>(id.VendorId),static_cast<unsigned>(id.DeviceId));
+    }
+    ret(c,b,static_cast<u32>(hr),4);
+}
 void adapter_modes(X86Context& c,std::uint8_t* b){
     auto* f=factory(c,b,"IDirect3D9::GetAdapterModeCount");
     ret(c,b,f->GetAdapterModeCount(arg(c,b,1),fmt(c,b,2)),3);
@@ -507,6 +530,7 @@ void check_layout() {
     const struct { unsigned got, want; const char* name; } k[] = {
         {vslot(&IDirect3D9::AddRef), 1, "IDirect3D9::AddRef"}, {vslot(&IDirect3D9::Release), 2, "IDirect3D9::Release"},
         {vslot(&IDirect3D9::GetAdapterCount), 4, "IDirect3D9::GetAdapterCount"},
+        {vslot(&IDirect3D9::GetAdapterIdentifier),5,"GetAdapterIdentifier"},
         {vslot(&IDirect3D9::GetAdapterModeCount),6,"GetAdapterModeCount"},
         {vslot(&IDirect3D9::EnumAdapterModes),7,"EnumAdapterModes"},
         {vslot(&IDirect3D9::GetAdapterDisplayMode),8,"GetAdapterDisplayMode"},
@@ -550,7 +574,7 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     g_rt = &r;
     auto d3d = traps<0>(std::make_integer_sequence<unsigned, 17>{});
     d3d[1] = &com_addref; d3d[2] = &com_release; d3d[16] = &d3d9_create_device; d3d[4]=&d3d9_adapter_count;
-    d3d[6]=&adapter_modes;d3d[7]=&adapter_enum;d3d[8]=&adapter_current;
+    d3d[5]=&adapter_identifier;d3d[6]=&adapter_modes;d3d[7]=&adapter_enum;d3d[8]=&adapter_current;
     d3d[9]=&check_type;d3d[10]=&check_format;d3d[11]=&check_samples;d3d[12]=&check_depth;d3d[13]=&check_conversion;
     auto dev = traps<1>(std::make_integer_sequence<unsigned, 119>{});
     dev[1] = &com_addref; dev[2] = &com_release; dev[17] = &dev_present;
