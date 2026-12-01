@@ -20,6 +20,7 @@ def main():
     p.add_argument('--android-jar', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--ecj', type=Path, help='Compilador ECJ opcional, usado se javac não estiver instalado')
+    p.add_argument('--unicorn-source', type=Path, required=True)
     p.add_argument('--jobs', type=int, default=2)
     a = p.parse_args()
     root = Path(__file__).resolve().parents[2]
@@ -29,16 +30,17 @@ def main():
     if a.jobs < 1:
         p.error('--jobs deve ser positivo')
     exe = a.exe.resolve()
-    if exe.stat().st_size != 17893376:
-        p.error('Tamanho diferente da versão do Cars usada nesta sonda')
+    if exe.name != 'fixture.exe':
+        p.error('Use fixture.exe sintético; não use o executável do jogo')
     out.mkdir(parents=True, exist_ok=True)
     gen = out / 'gen'
-    run(a.recompiler.resolve(), '--emit', exe, root / 'configs/cars-bringup.toml', out / 'report.json', gen)
+    run(a.recompiler.resolve(), '--emit', exe, root / 'configs/example.toml', out / 'report.json', gen)
     ndk = a.ndk.resolve()
     run('cmake', '-S', root / 'android/cars-probe', '-B', out / 'native',
         '-DCMAKE_TOOLCHAIN_FILE=' + str(ndk / 'build/cmake/android.toolchain.cmake'),
         '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-30', '-DANDROID_STL=c++_static',
-        '-DCARS_GENERATED_DIR=' + str(gen), '-DCMAKE_BUILD_TYPE=Release')
+        '-DCARS_GENERATED_DIR=' + str(gen), '-DCMAKE_BUILD_TYPE=Release',
+        '-DCARS_UNICORN_SOURCE=' + str(a.unicorn_source.resolve()))
     run('cmake', '--build', out / 'native', '--parallel', a.jobs)
     classes, payload = out / 'classes', out / 'payload'
     if classes.exists():
@@ -72,6 +74,11 @@ def main():
         notice = payload / "assets/licenses/SoftFloat-LICENSE.txt"
         notice.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(license_file, notice)
+    notices = payload / "assets/licenses"
+    notices.mkdir(parents=True, exist_ok=True)
+    for f in a.unicorn_source.glob("COPYING*"):
+        if f.is_file(): shutil.copyfile(f, notices / ("Unicorn-" + f.name))
+    (notices / "Unicorn-SOURCE.txt").write_text("Unicorn 2.1.4 (GPL-2.0) source: https://github.com/unicorn-engine/unicorn/tree/8028ec436f2d9376525352dd38ed9ed6b9f6be10\nIntegration source in this repository.\n", encoding="utf-8")
     with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED) as archive:
         for f in payload.rglob('*'):
             if f.is_file():

@@ -9,11 +9,13 @@ if(NOT EXISTS "${CARS_GENERATED_DIR}/funcoes_0.cpp")
   message(FATAL_ERROR "Informe CARS_GENERATED_DIR com o Cars recompilado fora do Git")
 endif()
 file(GLOB generated CONFIGURE_DEPENDS "${CARS_GENERATED_DIR}/funcoes_*.cpp")
+set(generated "")
+set(CARS_ENABLE_UNICORN ON CACHE BOOL "" FORCE)
 add_library(cars_cars_probe SHARED bridge.cpp ${generated}
   "${root}/android/native/software/software_d3d9.cpp"
   "${root}/runtime/guest/run_pe.cpp" "${root}/runtime/guest/hle_win32.cpp"
   "${root}/runtime/guest/hle_d3d9.cpp" "${root}/tools/recompiler/src/pe.cpp")
-target_compile_definitions(cars_cars_probe PRIVATE CARS_RUNNER_NO_MAIN)
+target_compile_definitions(cars_cars_probe PRIVATE CARS_RUNNER_NO_MAIN CARS_UNICORN_ONLY=1)
 target_include_directories(cars_cars_probe PRIVATE "${CARS_GENERATED_DIR}"
   "${root}/runtime/guest" "${root}/runtime/graphics" "${root}/tests/poc/mock"
   "${root}/tools/recompiler/include" "${root}/android/native/software")

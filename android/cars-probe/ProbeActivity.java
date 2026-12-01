@@ -8,7 +8,7 @@ import java.io.*;
 
 public class ProbeActivity extends Activity {
     static { System.loadLibrary("cars_cars_probe"); }
-    private native String runProbe(String path);
+    private native String runProbe(String path,String log);
     public void onCreate(Bundle b) {
         super.onCreate(b);
         LinearLayout panel=new LinearLayout(this); panel.setOrientation(1); panel.setPadding(24,32,24,24);
@@ -23,10 +23,15 @@ public class ProbeActivity extends Activity {
         text.setText("Executando o início do Cars em ARM64…\n\nEsta execução pode parar em uma instrução ainda não implementada. Aguarde o relatório.");
         new Thread(() -> {
             String result;
-            try {result=runProbe(new File(getFilesDir(),"Cars.exe").getAbsolutePath());}
+            try {
+                File log=new File(getFilesDir(),"cars-startup.txt");
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
+                result=runProbe(getIntent().getStringExtra("game"),log.getAbsolutePath());
+                try(RandomAccessFile f=new RandomAccessFile(log,"r")){int n=(int)Math.min(f.length(),120000);byte[] bytes=new byte[n];f.seek(f.length()-n);f.readFully(bytes);result+="\n"+new String(bytes,"UTF-8");}
+            }
             catch(Throwable e) {result="Falha ao executar sonda: "+e;}
             final String report="Cars Android — teste de inicialização\n"+android.os.Build.MODEL+" / Android "+android.os.Build.VERSION.RELEASE+"\n\n"+result;
-            try(FileOutputStream out=openFileOutput("cars-startup.txt",MODE_PRIVATE)) {out.write(report.getBytes("UTF-8"));} catch(IOException ignored) {}
+
             runOnUiThread(() -> {text.setText(report);share.setEnabled(true);});
         },"cars-runtime").start();
     }

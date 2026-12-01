@@ -1,59 +1,47 @@
 package org.contatg.carsrecomp.carsprobe;
-
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.Settings;
 import android.widget.*;
 import java.io.*;
-import java.security.MessageDigest;
 
 public class MainActivity extends Activity {
-    private TextView status;
-    private Button choose;
-    public void onCreate(Bundle b) {
+    EditText folder; TextView status;
+    public void onCreate(Bundle b){
         super.onCreate(b);
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(1); panel.setPadding(32,48,32,32);
-        TextView title = new TextView(this); title.setText("Cars Android"); title.setTextSize(26);
-        panel.addView(title);
-        status = new TextView(this);
-        status.setText("Teste de inicialização ARM64\n\nEste APK executa o código recompilado do Cars até a próxima função ou instrução ainda não implementada. Não é uma versão jogável.\n\nO renderizador desta sonda não abre a janela do jogo. O suporte x87 ARM64 ainda não foi implementado.\n\nSelecione o mesmo Cars.exe usado no projeto. O executável não é incluído no APK.");
-        panel.addView(status);
-        choose = new Button(this); choose.setText("Selecionar Cars.exe");
-        choose.setOnClickListener(v -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.setType("*/*"); i.addCategory(Intent.CATEGORY_OPENABLE);
-            startActivityForResult(i, 1);
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(24,32,24,24);
+        status=new TextView(this);status.setText("Cars • diagnóstico local ARM64\nUse uma cópia local da instalação completa de PC. Nada será enviado. Esta versão não inclui renderização jogável.");panel.addView(status);
+        folder=new EditText(this);folder.setSingleLine(true);folder.setText(getPreferences(0).getString("folder","/storage/emulated/0/Download/Cars"));panel.addView(folder);
+        Button access=new Button(this);access.setText("Permitir acesso aos arquivos");panel.addView(access);
+        access.setOnClickListener(v->{try{startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName())));}catch(Exception e){startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));}});
+        Button run=new Button(this);run.setText("Executar diagnóstico");panel.addView(run);
+        run.setOnClickListener(v->{
+            if(!Environment.isExternalStorageManager()){status.setText("Conceda acesso aos arquivos.");return;}
+            try{
+                File dir=new File(folder.getText().toString().trim()).getCanonicalFile();
+                File exe=null;File[] children=dir.listFiles();if(children!=null)for(File f:children)if(f.isFile()&&f.getName().equalsIgnoreCase("Cars.exe")){exe=f;break;}
+                if(exe==null)throw new IOException("Cars.exe não encontrado");
+                try(RandomAccessFile f=new RandomAccessFile(exe,"r")){if(f.length()<64||f.readUnsignedShort()!=0x4d5a)throw new IOException("PE inválido");}
+                getPreferences(0).edit().putString("folder",dir.getAbsolutePath()).apply();
+                startActivity(new Intent(this,ProbeActivity.class).putExtra("game",exe.getCanonicalPath()));
+            }catch(Exception e){status.setText("Falha: "+e.getMessage());}
         });
-        panel.addView(choose); setContentView(panel);
+        Button logs=new Button(this);logs.setText("Exportar último diagnóstico");panel.addView(logs);
+        logs.setOnClickListener(v->{
+            if(!new File(getFilesDir(),"cars-startup.txt").isFile()){status.setText("Nenhum diagnóstico salvo.");return;}
+            Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("text/plain");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"cars-startup.txt");startActivityForResult(i,2);
+        });
+        setContentView(panel);
     }
-    protected void onActivityResult(int request, int result, Intent data) {
+    protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request!=1 || result!=RESULT_OK || data==null || data.getData()==null) return;
-        Uri uri=data.getData(); choose.setEnabled(false); status.setText("Conferindo executável…");
-        new Thread(() -> {
-            File pending=new File(getFilesDir(),"Cars.pending");
-            try {
-                MessageDigest digest=MessageDigest.getInstance("SHA-256");
-                try(InputStream in=getContentResolver().openInputStream(uri); OutputStream out=new FileOutputStream(pending)) {
-                    if(in==null) throw new IOException("Não foi possível abrir o arquivo");
-                    byte[] buf=new byte[65536]; long total=0; int n;
-                    while((n=in.read(buf))!=-1) {
-                        total+=n; if(total>17893376L) throw new IOException("Executável diferente do esperado");
-                        digest.update(buf,0,n); out.write(buf,0,n);
-                    }
-                    if(total!=17893376L) throw new IOException("Tamanho do executável não confere");
-                }
-                StringBuilder hash=new StringBuilder();
-                for(byte item:digest.digest()) hash.append(String.format("%02x",item&255));
-                if(!hash.toString().equals(BuildInput.SHA256)) throw new IOException("SHA-256 diferente: este APK foi recompilado para outro executável");
-                File game=new File(getFilesDir(),"Cars.exe");
-                if(!pending.renameTo(game)) throw new IOException("Não foi possível preparar o executável");
-                runOnUiThread(() -> { choose.setEnabled(true); status.setText("Executável conferido. Abrindo sonda…"); startActivity(new Intent(this,ProbeActivity.class)); });
-            } catch(Exception e) {
-                pending.delete(); runOnUiThread(() -> {choose.setEnabled(true); status.setText("Falha: "+e.getMessage());});
-            }
-        },"cars-input").start();
+        if(request!=2||result!=RESULT_OK||data==null||data.getData()==null)return;
+        try(InputStream in=new FileInputStream(new File(getFilesDir(),"cars-startup.txt"));OutputStream out=getContentResolver().openOutputStream(data.getData())){
+            if(out==null)throw new IOException("Destino indisponível");byte[] buf=new byte[32768];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
+            status.setText("Diagnóstico exportado. Envie apenas o TXT.");
+        }catch(Exception e){status.setText("Falha: "+e.getMessage());}
     }
 }

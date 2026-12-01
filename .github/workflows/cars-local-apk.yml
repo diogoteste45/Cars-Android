@@ -1,0 +1,46 @@
+name: APK Cars local (Unicorn ARM64)
+on:
+  workflow_dispatch:
+  push:
+    branches: [cars-marco-1-crt]
+    paths:
+      - android/cars-probe/**
+      - runtime/guest/**
+      - cmake/Unicorn.cmake
+      - .github/workflows/cars-local-apk.yml
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: SDK and open-source dependencies
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config
+          git clone --depth 1 --branch 2.1.4 https://github.com/unicorn-engine/unicorn.git "$RUNNER_TEMP/unicorn"
+          test "$(git -C "$RUNNER_TEMP/unicorn" rev-parse HEAD)" = 8028ec436f2d9376525352dd38ed9ed6b9f6be10
+      - name: Generate synthetic fixture
+        run: |
+          cmake -S . -B build -DCARS_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target carsrecomp --parallel 2
+          python3 tests/poc/make_pe.py --triangle --frames 1 "$RUNNER_TEMP/fixture.exe"
+      - name: Compile diagnostic APK without game files
+        run: |
+          python3 android/cars-probe/build.py --exe "$RUNNER_TEMP/fixture.exe" --recompiler "$PWD/build/carsrecomp" --ndk "$ANDROID_HOME/ndk/28.2.13676358" --build-tools "$ANDROID_HOME/build-tools/35.0.0" --android-jar "$ANDROID_HOME/platforms/android-35/android.jar" --unicorn-source "$RUNNER_TEMP/unicorn" --out "$RUNNER_TEMP/cars-apk" --jobs 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cars-Local-Unicorn-ARM64
+          path: ${{ runner.temp }}/cars-apk/CarsRecomp-Cars-Diagnostico-ARM64.apk
+          if-no-files-found: error
