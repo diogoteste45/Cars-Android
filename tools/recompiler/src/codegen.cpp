@@ -1,4 +1,4 @@
-#include "dfd/codegen.hpp"
+#include "cars/codegen.hpp"
 #include <Zydis/Zydis.h>
 #include <fstream>
 #include <sstream>
@@ -6,7 +6,7 @@
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
-namespace dfd {
+namespace cars {
 namespace {
 std::string symbol(u32 va) { std::ostringstream s; s<<std::uppercase<<std::hex<<std::setfill('0')<<std::setw(8)<<va; return s.str(); }
 const char* reg(ZydisRegister r) {
@@ -92,15 +92,15 @@ std::optional<std::string> mem_address(const ZydisDecodedInstruction& ins,const 
  std::string result="std::uint32_t("+std::to_string(static_cast<u32>(m.disp.value))+"u";
  if(m.base!=ZYDIS_REGISTER_NONE){auto r=reg(m.base);if(!r)return {};result+=" + ctx."+std::string(r);}
  if(m.index!=ZYDIS_REGISTER_NONE){auto r=reg(m.index);if(!r)return {};result+=" + ctx."+std::string(r)+" * "+std::to_string(m.scale)+"u";}
- if(access && m.segment==ZYDIS_REGISTER_FS) result+=" + dfd_fs_base(ctx)";
+ if(access && m.segment==ZYDIS_REGISTER_FS) result+=" + cars_fs_base(ctx)";
  return result+")";
 }
 }
 GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesystem::path& dir) {
  if(!a.complete) throw std::runtime_error("Análise incompleta: aumente o limite antes de gerar código");
  std::filesystem::create_directories(dir);
- std::ofstream h(dir/"dfd_runtime.hpp"); if(!h)throw std::runtime_error("Falha ao criar cabeçalho gerado");
- h << R"DFD(#pragma once
+ std::ofstream h(dir/"cars_runtime.hpp"); if(!h)throw std::runtime_error("Falha ao criar cabeçalho gerado");
+ h << R"CARS(#pragma once
 #include <cstdint>
 #include <atomic>
 #include <array>
@@ -125,14 +125,14 @@ struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Cont
                     std::uint16_t x87_control{0x037f},x87_status{};
                     std::uint8_t x87_top{},x87_used{}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{},indirect_target{},eflags_extra{0x202u}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
 [[noreturn]] inline void x86_trap(X86Context& ctx,std::uint32_t eip,const char* text) {ctx.eip_atual=eip;throw std::runtime_error(std::string("Instrução x86 não implementada: ")+text+" em "+std::to_string(eip));}
-inline void dfd_register(X86Dispatch& d,std::uint32_t address,X86Handler handler) {auto& p=d.pages[address>>12];if(!p)p=std::make_unique<X86Handler[]>(4096);p[address&4095]=handler;}
-inline X86Handler dfd_lookup(X86Context& c,std::uint32_t address) {if(!c.dispatch)return nullptr;auto& p=c.dispatch->pages[address>>12];return p?p[address&4095]:nullptr;}
-inline std::uint32_t dfd_fs_base(X86Context& ctx) {
+inline void cars_register(X86Dispatch& d,std::uint32_t address,X86Handler handler) {auto& p=d.pages[address>>12];if(!p)p=std::make_unique<X86Handler[]>(4096);p[address&4095]=handler;}
+inline X86Handler cars_lookup(X86Context& c,std::uint32_t address) {if(!c.dispatch)return nullptr;auto& p=c.dispatch->pages[address>>12];return p?p[address&4095]:nullptr;}
+inline std::uint32_t cars_fs_base(X86Context& ctx) {
  if(!ctx.fs_base) x86_trap(ctx,ctx.eip_atual,"TEB da thread convidada sem inicialização");
  return ctx.fs_base;
 }
-inline void x86_icall(X86Context& c,std::uint8_t* base,std::uint32_t address) {auto f=dfd_lookup(c,address);if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}c.indirect_target=address;if(c.observe_icall)c.observe_icall(c,address);f(c,base);}
-inline std::uint32_t dfd_arit_n(X86Context& c, std::uint32_t a, std::uint32_t b,
+inline void x86_icall(X86Context& c,std::uint8_t* base,std::uint32_t address) {auto f=cars_lookup(c,address);if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}c.indirect_target=address;if(c.observe_icall)c.observe_icall(c,address);f(c,base);}
+inline std::uint32_t cars_arit_n(X86Context& c, std::uint32_t a, std::uint32_t b,
                                 unsigned width, bool sub, bool use_carry = false) {
  const std::uint32_t mask = std::uint32_t((std::uint64_t{1} << width) - 1);
  const std::uint32_t sign = 1u << (width - 1);
@@ -153,27 +153,27 @@ inline std::uint32_t dfd_arit_n(X86Context& c, std::uint32_t a, std::uint32_t b,
  c.pf = (~low_byte) & 1u;
  return r;
 }
-inline std::uint32_t dfd_arit(X86Context& c, std::uint32_t a, std::uint32_t b, bool sub,
+inline std::uint32_t cars_arit(X86Context& c, std::uint32_t a, std::uint32_t b, bool sub,
                               bool use_carry = false) {
- return dfd_arit_n(c, a, b, 32, sub, use_carry);
+ return cars_arit_n(c, a, b, 32, sub, use_carry);
 }
-inline std::uint32_t dfd_logic_n(X86Context& c,std::uint32_t r,unsigned width) {
+inline std::uint32_t cars_logic_n(X86Context& c,std::uint32_t r,unsigned width) {
  r&=std::uint32_t((std::uint64_t{1}<<width)-1u);c.cf=0;c.of=0;c.zf=(r==0);c.sf=(r>>(width-1u))&1u;
  auto v=std::uint8_t(r);v^=v>>4;v^=v>>2;v^=v>>1;c.pf=(~v)&1u;return r;
 }
-inline std::uint32_t dfd_logic(X86Context& c,std::uint32_t r) {
+inline std::uint32_t cars_logic(X86Context& c,std::uint32_t r) {
  c.cf=0;c.of=0;c.zf=(r==0);c.sf=(r>>31)&1;
  auto v=std::uint8_t(r);v^=v>>4;v^=v>>2;v^=v>>1;c.pf=(~v)&1;
  // AF não é definido pelo x86 para operações lógicas; mantemos o valor anterior.
  return r;
 }
-inline std::uint32_t dfd_imul(X86Context& c,std::uint32_t a,std::uint32_t b) {
+inline std::uint32_t cars_imul(X86Context& c,std::uint32_t a,std::uint32_t b) {
  const auto sa=(a&0x80000000u)?std::int64_t(a)-4294967296ll:std::int64_t(a);
  const auto sb=(b&0x80000000u)?std::int64_t(b)-4294967296ll:std::int64_t(b);
  const auto product=sa*sb;c.cf=c.of=(product < -2147483648ll || product > 2147483647ll);
  return std::uint32_t(product); // As demais flags são indefinidas pelo x86.
 }
-inline std::uint32_t dfd_shift(X86Context& c,std::uint32_t a,std::uint32_t count,
+inline std::uint32_t cars_shift(X86Context& c,std::uint32_t a,std::uint32_t count,
                                unsigned kind,unsigned width) {
  const auto mask=std::uint32_t((std::uint64_t{1}<<width)-1);
  const auto sign=std::uint32_t{1}<<(width-1);
@@ -187,21 +187,21 @@ inline std::uint32_t dfd_shift(X86Context& c,std::uint32_t a,std::uint32_t count
   carry=kind==0?(r&sign)!=0:(r&1u)!=0;
   r=kind==0?(r<<1)&mask:(r>>1)|((kind==2 && (a&sign))?sign:0u);
  }
- dfd_logic_n(c,r,width);
+ cars_logic_n(c,r,width);
  c.cf=carry;
  c.of=n==1?(kind==0?((r&sign)!=0)!=carry:kind==1&&(a&sign)!=0):old_of;
  return r;
 }
-inline std::uint32_t dfd_load_n(const std::uint8_t* base,std::uint32_t a,unsigned n) {std::uint32_t v=0;for(unsigned i=0;i<n;++i)v|=std::uint32_t(base[std::uint32_t(a+i)])<<(i*8);return v;}
+inline std::uint32_t cars_load_n(const std::uint8_t* base,std::uint32_t a,unsigned n) {std::uint32_t v=0;for(unsigned i=0;i<n;++i)v|=std::uint32_t(base[std::uint32_t(a+i)])<<(i*8);return v;}
 // CMOV lê o operando de memória mesmo quando a condição é falsa.
-inline std::uint32_t dfd_read_cmov(const volatile std::uint8_t* base, std::uint32_t a, unsigned n) {
+inline std::uint32_t cars_read_cmov(const volatile std::uint8_t* base, std::uint32_t a, unsigned n) {
  std::uint32_t value = 0;
  for(unsigned i = 0; i < n; ++i) value |= std::uint32_t(base[std::uint32_t(a+i)]) << (i*8);
  return value;
 }
-inline void dfd_store_n(std::uint8_t* base,std::uint32_t a,std::uint32_t v,unsigned n) {for(unsigned i=0;i<n;++i)base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
+inline void cars_store_n(std::uint8_t* base,std::uint32_t a,std::uint32_t v,unsigned n) {for(unsigned i=0;i<n;++i)base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
 template<class T, class Update>
-inline std::uint32_t dfd_atomic_update_t(X86Context& c, std::uint8_t* base, std::uint32_t address, Update update) {
+inline std::uint32_t cars_atomic_update_t(X86Context& c, std::uint8_t* base, std::uint32_t address, Update update) {
  auto* data=base+address;
 #if defined(__cpp_lib_atomic_ref)
  constexpr auto alignment=std::atomic_ref<T>::required_alignment;
@@ -224,13 +224,13 @@ inline std::uint32_t dfd_atomic_update_t(X86Context& c, std::uint8_t* base, std:
  return old;
 }
 template<class Update>
-inline std::uint32_t dfd_atomic_update(X86Context& c, std::uint8_t* base, std::uint32_t address,
+inline std::uint32_t cars_atomic_update(X86Context& c, std::uint8_t* base, std::uint32_t address,
                                       unsigned bytes, Update update) {
- if(bytes==1) return dfd_atomic_update_t<std::uint8_t>(c,base,address,update);
- if(bytes==2) return dfd_atomic_update_t<std::uint16_t>(c,base,address,update);
- return dfd_atomic_update_t<std::uint32_t>(c,base,address,update);
+ if(bytes==1) return cars_atomic_update_t<std::uint8_t>(c,base,address,update);
+ if(bytes==2) return cars_atomic_update_t<std::uint16_t>(c,base,address,update);
+ return cars_atomic_update_t<std::uint32_t>(c,base,address,update);
 }
-inline std::uint32_t dfd_rotate(X86Context& c, std::uint32_t value, unsigned width,
+inline std::uint32_t cars_rotate(X86Context& c, std::uint32_t value, unsigned width,
                                 unsigned count, bool right, bool through_carry) {
  const auto mask=std::uint32_t((std::uint64_t{1}<<width)-1);
  const auto sign=std::uint32_t{1}<<(width-1);
@@ -250,37 +250,37 @@ inline std::uint32_t dfd_rotate(X86Context& c, std::uint32_t value, unsigned wid
  return value;
 }
 // Perfil virtual conservador. A presença de SIMD/x87 não é anunciada enquanto faltam as operações.
-inline void dfd_cpuid(X86Context& c) {
+inline void cars_cpuid(X86Context& c) {
  const auto leaf=c.eax;
  c.eax=c.ebx=c.ecx=c.edx=0;
  if(leaf==0) {
   c.eax=1;
-  c.ebx=0x52444644u; c.edx=0x6d6f6365u; c.ecx=0x55504370u; // DFDRecompCPU
+  c.ebx=0x52444644u; c.edx=0x6d6f6365u; c.ecx=0x55504370u; // CarsRecompCPU
  } else if(leaf==1) {
   c.eax=0x00000600u;
   c.edx=(1u<<4)|(1u<<15); // TSC e CMOV
  } else if(leaf==0x80000000u) c.eax=0x80000000u;
 }
-inline void dfd_rdtsc(X86Context& c) {
+inline void cars_rdtsc(X86Context& c) {
  const auto now=std::chrono::steady_clock::now().time_since_epoch();
  const auto ticks=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
  c.eax=static_cast<std::uint32_t>(ticks);
  c.edx=static_cast<std::uint32_t>(ticks>>32);
 }
-inline std::uint32_t dfd_flags(const X86Context& c) {
+inline std::uint32_t cars_flags(const X86Context& c) {
  return c.eflags_extra | c.cf | (c.pf<<2) | (c.af<<4) | (c.zf<<6) |
         (c.sf<<7) | (c.df<<10) | (c.of<<11);
 }
-inline void dfd_set_status_flags(X86Context& c,std::uint32_t flags) {
+inline void cars_set_status_flags(X86Context& c,std::uint32_t flags) {
  c.cf=flags&1; c.pf=(flags>>2)&1; c.af=(flags>>4)&1; c.zf=(flags>>6)&1; c.sf=(flags>>7)&1;
 }
-inline void dfd_all_registers(X86Context& c, std::uint8_t* base, unsigned bytes, bool pop) {
+inline void cars_all_registers(X86Context& c, std::uint8_t* base, unsigned bytes, bool pop) {
  std::uint32_t* const regs[]={&c.eax,&c.ecx,&c.edx,&c.ebx,&c.esp,&c.ebp,&c.esi,&c.edi};
  if(pop) {
   for(unsigned i=8;i>0;--i) {
    if(i!=5) {
     auto& reg=*regs[i-1];
-    const auto value=dfd_load_n(base,c.esp,bytes);
+    const auto value=cars_load_n(base,c.esp,bytes);
     reg=bytes==4?value:(reg&0xffff0000u)|value;
    }
    c.esp+=bytes;
@@ -289,27 +289,27 @@ inline void dfd_all_registers(X86Context& c, std::uint8_t* base, unsigned bytes,
   const auto esp=c.esp;
   for(unsigned i=0;i<8;++i) {
    c.esp-=bytes;
-   dfd_store_n(base,c.esp,i==4?esp:*regs[i],bytes);
+   cars_store_n(base,c.esp,i==4?esp:*regs[i],bytes);
   }
  }
 }
-inline void dfd_require_x87(X86Context& c) {
+inline void cars_require_x87(X86Context& c) {
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
  if constexpr (std::numeric_limits<long double>::digits == 64 && sizeof(long double) >= 10) return;
 #endif
  x86_trap(c,c.eip_atual,"x87 de 80 bits indisponível nesta plataforma");
 }
-inline void dfd_x87_raise(X86Context& c,unsigned flags) {
+inline void cars_x87_raise(X86Context& c,unsigned flags) {
  c.x87_status|=flags & 0x3f;
  if(flags & ~c.x87_control & 0x3f) {
   c.x87_status|=0x80;
   x86_trap(c,c.eip_atual,"exceção x87 sem máscara");
  }
 }
-struct DfdX87Host {
+struct CarsX87Host {
  std::fenv_t saved{};
- explicit DfdX87Host(X86Context& c) {
-  dfd_require_x87(c);
+ explicit CarsX87Host(X86Context& c) {
+  cars_require_x87(c);
   if(std::feholdexcept(&saved)!=0) x86_trap(c,c.eip_atual,"falha para salvar ambiente x87 do host");
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
   const auto control=std::uint16_t((c.x87_control & 0x0f00u)|0x007fu);
@@ -325,39 +325,39 @@ struct DfdX87Host {
   return 0;
 #endif
  }
- ~DfdX87Host() { std::fesetenv(&saved); }
+ ~CarsX87Host() { std::fesetenv(&saved); }
 };
-inline std::uint16_t dfd_x87_status(const X86Context& c) {
+inline std::uint16_t cars_x87_status(const X86Context& c) {
  return std::uint16_t((c.x87_status & ~0x3800u) | (unsigned(c.x87_top)<<11));
 }
-inline long double dfd_x87_get(X86Context& c,unsigned i) {
- dfd_require_x87(c);
+inline long double cars_x87_get(X86Context& c,unsigned i) {
+ cars_require_x87(c);
  const auto slot=(c.x87_top+i)&7;
  if(!(c.x87_used & (1u<<slot))) x86_trap(c,c.eip_atual,"pilha x87 vazia");
  return c.x87[slot];
 }
-inline void dfd_x87_set(X86Context& c,unsigned i,long double value) {
+inline void cars_x87_set(X86Context& c,unsigned i,long double value) {
  const auto slot=(c.x87_top+i)&7;
  c.x87_used|=std::uint8_t(1u<<slot);
  c.x87[slot]=value;
 }
-inline void dfd_x87_push(X86Context& c,long double value) {
+inline void cars_x87_push(X86Context& c,long double value) {
  const auto slot=(c.x87_top+7)&7;
  if(c.x87_used & (1u<<slot)) x86_trap(c,c.eip_atual,"pilha x87 cheia");
  c.x87_top=std::uint8_t(slot);
  c.x87_status&=~0x0200u;
- dfd_x87_set(c,0,value);
+ cars_x87_set(c,0,value);
 }
-inline void dfd_x87_pop(X86Context& c) {
+inline void cars_x87_pop(X86Context& c) {
  c.x87_used&=std::uint8_t(~(1u<<c.x87_top));
  c.x87_top=std::uint8_t((c.x87_top+1)&7);
 }
-inline long double dfd_x87_load(X86Context& c,const std::uint8_t* b,std::uint32_t addr,unsigned bytes) {
- DfdX87Host host(c);
+inline long double cars_x87_load(X86Context& c,const std::uint8_t* b,std::uint32_t addr,unsigned bytes) {
+ CarsX87Host host(c);
  volatile long double value=0;
- if(bytes==4) value=std::bit_cast<float>(dfd_load_n(b,addr,4));
+ if(bytes==4) value=std::bit_cast<float>(cars_load_n(b,addr,4));
  else if(bytes==8) {
-  const auto bits=std::uint64_t(dfd_load_n(b,addr,4))|(std::uint64_t(dfd_load_n(b,addr+4,4))<<32);
+  const auto bits=std::uint64_t(cars_load_n(b,addr,4))|(std::uint64_t(cars_load_n(b,addr+4,4))<<32);
   value=std::bit_cast<double>(bits);
  } else {
   long double raw{};
@@ -365,25 +365,25 @@ inline long double dfd_x87_load(X86Context& c,const std::uint8_t* b,std::uint32_
   for(unsigned i=0;i<10 && i<sizeof(raw);++i) data[i]=b[std::uint32_t(addr+i)];
   value=raw;
  }
- dfd_x87_raise(c,host.exceptions());
+ cars_x87_raise(c,host.exceptions());
  return value;
 }
-inline void dfd_x87_store(X86Context& c,std::uint8_t* b,std::uint32_t addr,unsigned bytes) {
- DfdX87Host host(c);
- volatile long double value=dfd_x87_get(c,0);
+inline void cars_x87_store(X86Context& c,std::uint8_t* b,std::uint32_t addr,unsigned bytes) {
+ CarsX87Host host(c);
+ volatile long double value=cars_x87_get(c,0);
  unsigned flags=0;
  if(bytes==4) {
   const volatile float converted=static_cast<float>(value);
   flags=host.exceptions();
   const auto bits=std::bit_cast<std::uint32_t>(static_cast<float>(converted));
-  dfd_x87_raise(c,flags);
-  dfd_store_n(b,addr,bits,4);
+  cars_x87_raise(c,flags);
+  cars_store_n(b,addr,bits,4);
  } else if(bytes==8) {
   const volatile double converted=static_cast<double>(value);
   flags=host.exceptions();
   const auto bits=std::bit_cast<std::uint64_t>(static_cast<double>(converted));
-  dfd_x87_raise(c,flags);
-  dfd_store_n(b,addr,std::uint32_t(bits),4); dfd_store_n(b,addr+4,std::uint32_t(bits>>32),4);
+  cars_x87_raise(c,flags);
+  cars_store_n(b,addr,std::uint32_t(bits),4); cars_store_n(b,addr+4,std::uint32_t(bits>>32),4);
  } else {
   const long double raw=value;
   const auto* data=reinterpret_cast<const std::uint8_t*>(&raw);
@@ -391,47 +391,47 @@ inline void dfd_x87_store(X86Context& c,std::uint8_t* b,std::uint32_t addr,unsig
  }
  c.x87_status=std::uint16_t((c.x87_status & ~0x0200u)|(flags & 0x0200u));
 }
-enum class DfdX87Op { add, mul, sub, subr, div, divr };
-inline void dfd_x87_binary(X86Context& c,unsigned dst,long double source,DfdX87Op kind) {
- DfdX87Host host(c);
- volatile long double a=dfd_x87_get(c,dst), b=source, value=0;
+enum class CarsX87Op { add, mul, sub, subr, div, divr };
+inline void cars_x87_binary(X86Context& c,unsigned dst,long double source,CarsX87Op kind) {
+ CarsX87Host host(c);
+ volatile long double a=cars_x87_get(c,dst), b=source, value=0;
  switch(kind) {
-  case DfdX87Op::add: value=a+b; break;
-  case DfdX87Op::mul: value=a*b; break;
-  case DfdX87Op::sub: value=a-b; break;
-  case DfdX87Op::subr: value=b-a; break;
-  case DfdX87Op::div: value=a/b; break;
-  case DfdX87Op::divr: value=b/a; break;
+  case CarsX87Op::add: value=a+b; break;
+  case CarsX87Op::mul: value=a*b; break;
+  case CarsX87Op::sub: value=a-b; break;
+  case CarsX87Op::subr: value=b-a; break;
+  case CarsX87Op::div: value=a/b; break;
+  case CarsX87Op::divr: value=b/a; break;
  }
  const auto flags=host.exceptions();
- dfd_x87_raise(c,flags);
+ cars_x87_raise(c,flags);
  c.x87_status=std::uint16_t((c.x87_status & ~0x0200u)|(flags & 0x0200u));
- dfd_x87_set(c,dst,value);
+ cars_x87_set(c,dst,value);
 }
-inline void dfd_x87_compare(X86Context& c,long double right) {
- const auto left=dfd_x87_get(c,0);
+inline void cars_x87_compare(X86Context& c,long double right) {
+ const auto left=cars_x87_get(c,0);
  c.x87_status&=~0x4700u;
  if(std::isnan(left) || std::isnan(right)) {
-  dfd_x87_raise(c,1);
+  cars_x87_raise(c,1);
   c.x87_status|=0x4500;
  } else if(left<right) c.x87_status|=0x0100;
  else if(left==right) c.x87_status|=0x4000;
 }
 enum class StringOp { movs, stos, lods, cmps, scas };
 enum class RepMode { none, repeat, equal, unequal };
-inline void dfd_string(X86Context& c, std::uint8_t* base, StringOp op, unsigned bytes,
+inline void cars_string(X86Context& c, std::uint8_t* base, StringOp op, unsigned bytes,
                        RepMode rep, bool fs) {
  const bool source=op==StringOp::movs || op==StringOp::lods || op==StringOp::cmps;
  const bool dest=op!=StringOp::lods;
  const bool compare=op==StringOp::cmps || op==StringOp::scas;
  const auto delta=c.df?0u-bytes:bytes;
  while(rep==RepMode::none || c.ecx) {
-  const auto src=source?dfd_load_n(base,c.esi+(fs?dfd_fs_base(c):0u),bytes):c.eax;
-  if(op==StringOp::movs || op==StringOp::stos) dfd_store_n(base,c.edi,src,bytes);
+  const auto src=source?cars_load_n(base,c.esi+(fs?cars_fs_base(c):0u),bytes):c.eax;
+  if(op==StringOp::movs || op==StringOp::stos) cars_store_n(base,c.edi,src,bytes);
   else if(op==StringOp::lods) {
    const auto mask=std::uint32_t((std::uint64_t{1}<<(bytes*8))-1);
    c.eax=(c.eax & ~mask) | src;
-  } else (void)dfd_arit_n(c,src,dfd_load_n(base,c.edi,bytes),bytes*8,true);
+  } else (void)cars_arit_n(c,src,cars_load_n(base,c.edi,bytes),bytes*8,true);
   if(source) c.esi+=delta;
   if(dest) c.edi+=delta;
   if(rep==RepMode::none) break;
@@ -439,12 +439,12 @@ inline void dfd_string(X86Context& c, std::uint8_t* base, StringOp op, unsigned 
   if(compare && ((rep==RepMode::equal && !c.zf) || (rep==RepMode::unequal && c.zf))) break;
  }
 }
-inline void dfd_store32(std::uint8_t* base,std::uint32_t a,std::uint32_t v) {for(unsigned i=0;i<4;++i) base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
-inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {return std::uint32_t(base[a]) | (std::uint32_t(base[std::uint32_t(a+1)])<<8) | (std::uint32_t(base[std::uint32_t(a+2)])<<16) | (std::uint32_t(base[std::uint32_t(a+3)])<<24);}
-)DFD";
+inline void cars_store32(std::uint8_t* base,std::uint32_t a,std::uint32_t v) {for(unsigned i=0;i<4;++i) base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
+inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {return std::uint32_t(base[a]) | (std::uint32_t(base[std::uint32_t(a+1)])<<8) | (std::uint32_t(base[std::uint32_t(a+2)])<<16) | (std::uint32_t(base[std::uint32_t(a+3)])<<24);}
+)CARS";
  for(const auto& [va,unused]:a.functions) { (void)unused; h<<"extern \"C\" void __imp__sub_"<<symbol(va)<<"(X86Context&, std::uint8_t*);\n"; }
- h<<"inline void dfd_registrar_funcoes(X86Dispatch& d) {\n";
- for(const auto& [va,unused]:a.functions) { (void)unused; h<<"  dfd_register(d,"<<va<<"u,&__imp__sub_"<<symbol(va)<<");\n"; }
+ h<<"inline void cars_registrar_funcoes(X86Dispatch& d) {\n";
+ for(const auto& [va,unused]:a.functions) { (void)unused; h<<"  cars_register(d,"<<va<<"u,&__imp__sub_"<<symbol(va)<<");\n"; }
  h<<"}\n";
  if(!h)throw std::runtime_error("Falha ao gravar cabeçalho");
  ZydisDecoder decoder; if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))throw std::runtime_error("Falha ao iniciar Zydis");
@@ -455,7 +455,7 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
  std::ofstream unit;
  std::size_t index=0, written=0;
  constexpr std::size_t limit=20'000'000;
- constexpr std::string_view prologue="#include \"dfd_runtime.hpp\"\n#define T(a,m) x86_trap(ctx,a,#m)\n";
+ constexpr std::string_view prologue="#include \"cars_runtime.hpp\"\n#define T(a,m) x86_trap(ctx,a,#m)\n";
 
  std::ofstream traps(dir/"instrucoes_nao_suportadas.txt");
  if(!traps)throw std::runtime_error("Falha ao criar relatório de instruções não suportadas");
@@ -463,7 +463,7 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
  for(const auto& [start,fn]:a.functions) {
   std::ostringstream out;
   const auto emit_tail=[&](u32 target) {
-   out<<"{ auto f = dfd_lookup(ctx,"<<target<<"u); if(f) f(ctx,base); else __imp__sub_"
+   out<<"{ auto f = cars_lookup(ctx,"<<target<<"u); if(f) f(ctx,base); else __imp__sub_"
       <<symbol(target)<<"(ctx,base); return; }\n";
   };
   ++result.functions; const auto name=symbol(start);
@@ -476,31 +476,31 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
    if(bytes.empty() || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&ins,ops)))throw std::runtime_error("Falha ao decodificar instrução durante geração");
    out<<"  ctx.eip_atual = "<<ip<<"u;\n";
    if(ins.mnemonic==ZYDIS_MNEMONIC_NOP) {out<<"  // nop\n";}
-   else if(ins.mnemonic==ZYDIS_MNEMONIC_CPUID) out<<"  dfd_cpuid(ctx);\n";
-   else if(ins.mnemonic==ZYDIS_MNEMONIC_RDTSC) out<<"  dfd_rdtsc(ctx);\n";
+   else if(ins.mnemonic==ZYDIS_MNEMONIC_CPUID) out<<"  cars_cpuid(ctx);\n";
+   else if(ins.mnemonic==ZYDIS_MNEMONIC_RDTSC) out<<"  cars_rdtsc(ctx);\n";
    else if(ins.mnemonic==ZYDIS_MNEMONIC_PAUSE) out<<"  std::this_thread::yield();\n";
    else if((ins.mnemonic==ZYDIS_MNEMONIC_MOVZX || ins.mnemonic==ZYDIS_MNEMONIC_MOVSX) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && (ops[1].size==8 || ops[1].size==16) && ((ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && subreg(ops[1].reg.value)) || mem_address(ins,ops[1]))) {
     out<<"  { std::uint32_t v = ";
-    if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<subread(*subreg(ops[1].reg.value));else out<<"dfd_load_n(base,"<<*mem_address(ins,ops[1])<<","<<(ops[1].size/8)<<"u)";
+    if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<subread(*subreg(ops[1].reg.value));else out<<"cars_load_n(base,"<<*mem_address(ins,ops[1])<<","<<(ops[1].size/8)<<"u)";
     if(ins.mnemonic==ZYDIS_MNEMONIC_MOVSX)out<<"; v = (v ^ "<<(1u<<(ops[1].size-1))<<"u) - "<<(1u<<(ops[1].size-1))<<"u";
     out<<"; ctx."<<reg(ops[0].reg.value)<<" = v; }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_MOV && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && subreg(ops[0].reg.value) && ((ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && subreg(ops[1].reg.value) && ops[0].size==ops[1].size) || ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[0].size==ops[1].size && mem_address(ins,ops[1])))) {
     const auto r=*subreg(ops[0].reg.value);const u32 mask=(r.width==8?0xffu:0xffffu)<<r.shift;
     out<<"  { const std::uint32_t v = ";
-    if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<subread(*subreg(ops[1].reg.value));else if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)out<<static_cast<u32>(ops[1].imm.value.u)<<"u";else out<<"dfd_load_n(base,"<<*mem_address(ins,ops[1])<<","<<(r.width/8)<<"u)";
+    if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<subread(*subreg(ops[1].reg.value));else if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)out<<static_cast<u32>(ops[1].imm.value.u)<<"u";else out<<"cars_load_n(base,"<<*mem_address(ins,ops[1])<<","<<(r.width/8)<<"u)";
     out<<"; ctx."<<r.base<<" = (ctx."<<r.base<<" & "<<~mask<<"u) | ((v << "<<r.shift<<"u) & "<<mask<<"u); }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_MOV && ins.operand_count_visible==2 && (ops[0].size==8 || ops[0].size==16) && mem_address(ins,ops[0]) && ((ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && subreg(ops[1].reg.value) && ops[1].size==ops[0].size) || ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)) {
-    out<<"  dfd_store_n(base,"<<*mem_address(ins,ops[0])<<",";
+    out<<"  cars_store_n(base,"<<*mem_address(ins,ops[0])<<",";
     if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<subread(*subreg(ops[1].reg.value));else out<<static_cast<u32>(ops[1].imm.value.u)<<"u";
     out<<","<<(ops[0].size/8)<<"u);\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_MOV && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)) {
     const char* dst=reg(ops[0].reg.value);
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE) out<<"  ctx."<<dst<<" = "<<static_cast<u32>(ops[1].imm.value.u)<<"u;\n";
     else if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==32 && reg(ops[1].reg.value)) out<<"  ctx."<<dst<<" = ctx."<<reg(ops[1].reg.value)<<";\n";
-    else if(auto addr=mem_address(ins,ops[1]); addr && ops[1].size==32) out<<"  ctx."<<dst<<" = dfd_load32(base,"<<*addr<<");\n";
+    else if(auto addr=mem_address(ins,ops[1]); addr && ops[1].size==32) out<<"  ctx."<<dst<<" = cars_load32(base,"<<*addr<<");\n";
     else {out<<"  x86_trap(ctx,"<<ip<<"u,\"mov não suportado\");\n"; ++result.unsupported;done=true;}
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_MOV && ins.operand_count_visible==2 && ops[0].size==32 && mem_address(ins,ops[0]) && ((ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==32 && reg(ops[1].reg.value)) || ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)) {
-    out<<"  dfd_store32(base,"<<*mem_address(ins,ops[0])<<",";
+    out<<"  cars_store32(base,"<<*mem_address(ins,ops[0])<<",";
     if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[1].reg.value); else out<<static_cast<u32>(ops[1].imm.value.u)<<"u";
     out<<");\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_CMP ||
@@ -526,14 +526,14 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     if(locked) {
      out<<"{ ";
      if(carry) out<<"const auto carry_in = ctx.cf; ";
-     out<<"dfd_atomic_update(ctx,base,"<<address<<","<<(width/8)<<"u,[&](std::uint32_t old) { ";
+     out<<"cars_atomic_update(ctx,base,"<<address<<","<<(width/8)<<"u,[&](std::uint32_t old) { ";
      if(carry) out<<"ctx.cf = carry_in; ";
      out<<"return ";
-    } else if(write) out<<"dfd_store_n(base,"<<address<<",";
+    } else if(write) out<<"cars_store_n(base,"<<address<<",";
     else out<<"(void)";
-    out<<(arithmetic?"dfd_arit_n":"dfd_logic_n")<<"(ctx,";
+    out<<(arithmetic?"cars_arit_n":"cars_logic_n")<<"(ctx,";
     if(locked) out<<"old";
-    else out<<"dfd_load_n(base,"<<address<<","<<(width/8)<<"u)";
+    else out<<"cars_load_n(base,"<<address<<","<<(width/8)<<"u)";
     if(arithmetic) out<<",";
     else if(m==ZYDIS_MNEMONIC_OR) out<<" | ";
     else if(m==ZYDIS_MNEMONIC_XOR) out<<" ^ ";
@@ -552,10 +552,10 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     }
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_ADD || ins.mnemonic==ZYDIS_MNEMONIC_SUB || ins.mnemonic==ZYDIS_MNEMONIC_ADC || ins.mnemonic==ZYDIS_MNEMONIC_SBB || ins.mnemonic==ZYDIS_MNEMONIC_CMP) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && subreg(ops[0].reg.value) && (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==ops[0].size && subreg(ops[1].reg.value)) || (ops[1].size==ops[0].size && mem_address(ins,ops[1])))) {
     const auto dst=*subreg(ops[0].reg.value);const u32 mask=(dst.width==8?0xffu:0xffffu)<<dst.shift;
-    out<<"  { const auto r = dfd_arit_n(ctx,"<<subread(dst)<<",";
+    out<<"  { const auto r = cars_arit_n(ctx,"<<subread(dst)<<",";
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)out<<static_cast<u32>(ops[1].imm.is_signed?ops[1].imm.value.s:static_cast<ZyanI64>(ops[1].imm.value.u))<<"u";
     else if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<subread(*subreg(ops[1].reg.value));
-    else out<<"dfd_load_n(base,"<<*mem_address(ins,ops[1])<<","<<(dst.width/8)<<"u)";
+    else out<<"cars_load_n(base,"<<*mem_address(ins,ops[1])<<","<<(dst.width/8)<<"u)";
     out<<","<<dst.width<<"u,"<<(ins.mnemonic==ZYDIS_MNEMONIC_ADD || ins.mnemonic==ZYDIS_MNEMONIC_ADC ? "false" : "true");
     if(ins.mnemonic==ZYDIS_MNEMONIC_ADC || ins.mnemonic==ZYDIS_MNEMONIC_SBB) out<<",true";
     out<<");";
@@ -563,14 +563,14 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     out<<" }\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_ADD || ins.mnemonic==ZYDIS_MNEMONIC_SUB || ins.mnemonic==ZYDIS_MNEMONIC_ADC || ins.mnemonic==ZYDIS_MNEMONIC_SBB) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==32 && reg(ops[1].reg.value)) || (ops[1].size==32 && mem_address(ins,ops[1])))) {
     const char* dst=reg(ops[0].reg.value);
-    out<<"  ctx."<<dst<<" = dfd_arit(ctx,ctx."<<dst<<",";
-    if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE) out<<static_cast<u32>(ops[1].imm.is_signed ? ops[1].imm.value.s : static_cast<ZyanI64>(ops[1].imm.value.u))<<"u"; else if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[1].reg.value); else out<<"dfd_load32(base,"<<*mem_address(ins,ops[1])<<")";
+    out<<"  ctx."<<dst<<" = cars_arit(ctx,ctx."<<dst<<",";
+    if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE) out<<static_cast<u32>(ops[1].imm.is_signed ? ops[1].imm.value.s : static_cast<ZyanI64>(ops[1].imm.value.u))<<"u"; else if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[1].reg.value); else out<<"cars_load32(base,"<<*mem_address(ins,ops[1])<<")";
     out<<","<<(ins.mnemonic==ZYDIS_MNEMONIC_SUB || ins.mnemonic==ZYDIS_MNEMONIC_SBB ? "true" : "false");
     if(ins.mnemonic==ZYDIS_MNEMONIC_ADC || ins.mnemonic==ZYDIS_MNEMONIC_SBB) out<<",true";
     out<<");\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_IMUL && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && ((ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==32 && reg(ops[1].reg.value)) || (ops[1].size==32 && mem_address(ins,ops[1])))) {
-    const char* dst=reg(ops[0].reg.value);out<<"  ctx."<<dst<<" = dfd_imul(ctx,ctx."<<dst<<",";
-    if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<"ctx."<<reg(ops[1].reg.value);else out<<"dfd_load32(base,"<<*mem_address(ins,ops[1])<<")";
+    const char* dst=reg(ops[0].reg.value);out<<"  ctx."<<dst<<" = cars_imul(ctx,ctx."<<dst<<",";
+    if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<"ctx."<<reg(ops[1].reg.value);else out<<"cars_load32(base,"<<*mem_address(ins,ops[1])<<")";
     out<<");\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_ROL || ins.mnemonic==ZYDIS_MNEMONIC_ROR ||
               ins.mnemonic==ZYDIS_MNEMONIC_RCL || ins.mnemonic==ZYDIS_MNEMONIC_RCR) &&
@@ -583,15 +583,15 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     const auto address=mem_address(ins,ops[0]);
     const auto full=address?nullptr:reg(ops[0].reg.value);
     const auto part=address?std::optional<SubReg>{}:subreg(ops[0].reg.value);
-    const auto value=address?"dfd_load_n(base,"+*address+","+std::to_string(width/8)+"u)":
+    const auto value=address?"cars_load_n(base,"+*address+","+std::to_string(width/8)+"u)":
                       full?"ctx."+std::string(full):subread(*part);
     const auto count=ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE?
        std::to_string(ops[1].imm.value.u)+"u":"(ctx.ecx & 255u)";
     const bool right=ins.mnemonic==ZYDIS_MNEMONIC_ROR || ins.mnemonic==ZYDIS_MNEMONIC_RCR;
     const bool carry=ins.mnemonic==ZYDIS_MNEMONIC_RCR || ins.mnemonic==ZYDIS_MNEMONIC_RCL;
-    out<<"  { const auto r = dfd_rotate(ctx,"<<value<<","<<ops[0].size<<"u,"<<count
+    out<<"  { const auto r = cars_rotate(ctx,"<<value<<","<<ops[0].size<<"u,"<<count
        <<","<<(right?"true":"false")<<","<<(carry?"true":"false")<<"); ";
-    if(address) out<<"dfd_store_n(base,"<<*address<<",r,"<<(width/8)<<"u);";
+    if(address) out<<"cars_store_n(base,"<<*address<<",r,"<<(width/8)<<"u);";
     else if(full) out<<value<<" = r;";
     else {
      const u32 mask=((1u<<part->width)-1u)<<part->shift;
@@ -630,13 +630,13 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     const auto address=mem_address(ins,ops[0]);
     const auto full=address?nullptr:reg(ops[0].reg.value);
     const auto part=address?std::optional<SubReg>{}:subreg(ops[0].reg.value);
-    const auto value=address?"dfd_load_n(base,"+*address+","+std::to_string(width/8)+"u)":
+    const auto value=address?"cars_load_n(base,"+*address+","+std::to_string(width/8)+"u)":
                       full?"ctx."+std::string(full):subread(*part);
     const auto count=ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE?
        std::to_string(ops[1].imm.value.u)+"u":"(ctx.ecx & 255u)";
     const unsigned kind=ins.mnemonic==ZYDIS_MNEMONIC_SHL?0:ins.mnemonic==ZYDIS_MNEMONIC_SHR?1:2;
-    out<<"  { const auto r = dfd_shift(ctx,"<<value<<","<<count<<","<<kind<<"u,"<<width<<"u); ";
-    if(address) out<<"dfd_store_n(base,"<<*address<<",r,"<<(width/8)<<"u);";
+    out<<"  { const auto r = cars_shift(ctx,"<<value<<","<<count<<","<<kind<<"u,"<<width<<"u); ";
+    if(address) out<<"cars_store_n(base,"<<*address<<",r,"<<(width/8)<<"u);";
     else if(full) out<<value<<" = r;";
     else {
      const u32 mask=((1u<<part->width)-1u)<<part->shift;
@@ -652,7 +652,7 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     const auto full=reg(ops[0].reg.value);
     const auto part=subreg(ops[0].reg.value);
     out<<"  { const std::uint32_t value = ";
-    if(const auto address=mem_address(ins,ops[1])) out<<"dfd_load_n(base,"<<*address<<","<<(ops[0].size/8)<<"u)";
+    if(const auto address=mem_address(ins,ops[1])) out<<"cars_load_n(base,"<<*address<<","<<(ops[0].size/8)<<"u)";
     else if(const auto source=reg(ops[1].reg.value)) out<<"ctx."<<source;
     else out<<subread(*subreg(ops[1].reg.value));
     out<<"; ctx.zf = !value; if(value) { const auto bit = ";
@@ -678,7 +678,7 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
                (reg(ops[1].reg.value) || subreg(ops[1].reg.value))) || mem_address(ins,ops[1]))) {
     out<<"  { const std::uint32_t value = ";
     if(auto address=mem_address(ins,ops[1]))
-     out<<"dfd_read_cmov(base,"<<*address<<","<<ops[1].size/8<<"u)";
+     out<<"cars_read_cmov(base,"<<*address<<","<<ops[1].size/8<<"u)";
     else if(auto source=reg(ops[1].reg.value)) out<<"ctx."<<source;
     else out<<subread(*subreg(ops[1].reg.value));
     out<<"; if ("<<cmov_condition(ins.mnemonic)<<") ";
@@ -692,7 +692,7 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     const char* cond=set_condition(ins.mnemonic);
     if(ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER) {const auto r=*subreg(ops[0].reg.value);const u32 mask=0xffu<<r.shift;
      out<<"  ctx."<<r.base<<" = (ctx."<<r.base<<" & "<<~mask<<"u) | (std::uint32_t(!!("<<cond<<")) << "<<r.shift<<"u);\n";
-    } else out<<"  dfd_store_n(base,"<<*mem_address(ins,ops[0])<<",std::uint32_t(!!("<<cond<<")),1u);\n";
+    } else out<<"  cars_store_n(base,"<<*mem_address(ins,ops[0])<<",std::uint32_t(!!("<<cond<<")),1u);\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_XCHG && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && ops[1].size==32 && reg(ops[0].reg.value) && reg(ops[1].reg.value)) {
     out<<"  { const auto tmp = ctx."<<reg(ops[0].reg.value)<<"; ctx."<<reg(ops[0].reg.value)<<" = ctx."<<reg(ops[1].reg.value)<<"; ctx."<<reg(ops[1].reg.value)<<" = tmp; }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_CDQ) {
@@ -702,16 +702,16 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     const char* op=nullptr;
     unsigned bytes=0;
     switch(ins.mnemonic) {
-#define DFD_STRING(b,w,d,operation) \
+#define CARS_STRING(b,w,d,operation) \
      case ZYDIS_MNEMONIC_##b: op=#operation; bytes=1; break; \
      case ZYDIS_MNEMONIC_##w: op=#operation; bytes=2; break; \
      case ZYDIS_MNEMONIC_##d: op=#operation; bytes=4; break;
-     DFD_STRING(MOVSB,MOVSW,MOVSD,movs)
-     DFD_STRING(STOSB,STOSW,STOSD,stos)
-     DFD_STRING(LODSB,LODSW,LODSD,lods)
-     DFD_STRING(CMPSB,CMPSW,CMPSD,cmps)
-     DFD_STRING(SCASB,SCASW,SCASD,scas)
-#undef DFD_STRING
+     CARS_STRING(MOVSB,MOVSW,MOVSD,movs)
+     CARS_STRING(STOSB,STOSW,STOSD,stos)
+     CARS_STRING(LODSB,LODSW,LODSD,lods)
+     CARS_STRING(CMPSB,CMPSW,CMPSD,cmps)
+     CARS_STRING(SCASB,SCASW,SCASD,scas)
+#undef CARS_STRING
      default: break;
     }
     if(op) {
@@ -721,7 +721,7 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
                      (ins.mnemonic==ZYDIS_MNEMONIC_CMPSB || ins.mnemonic==ZYDIS_MNEMONIC_CMPSW ||
                       ins.mnemonic==ZYDIS_MNEMONIC_CMPSD || ins.mnemonic==ZYDIS_MNEMONIC_SCASB ||
                       ins.mnemonic==ZYDIS_MNEMONIC_SCASW || ins.mnemonic==ZYDIS_MNEMONIC_SCASD?"equal":"repeat"):"none";
-     out<<"  dfd_string(ctx,base,StringOp::"<<op<<","<<bytes<<"u,RepMode::"<<rep<<","
+     out<<"  cars_string(ctx,base,StringOp::"<<op<<","<<bytes<<"u,RepMode::"<<rep<<","
         <<(ins.attributes & ZYDIS_ATTRIB_HAS_SEGMENT_FS?"true":"false")<<");\n";
     } else {
      out<<"  T("<<ip<<",instrucao_string_sem_suporte);\n";
@@ -738,20 +738,20 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     const auto full=address?nullptr:reg(ops[0].reg.value);
     const auto part=(address || full)?std::optional<SubReg>{}:subreg(ops[0].reg.value);
     const bool locked=ins.attributes & ZYDIS_ATTRIB_HAS_LOCK;
-    const auto source=locked?std::string("old"):address?"dfd_load_n(base,"+*address+","+std::to_string(width/8)+"u)":
+    const auto source=locked?std::string("old"):address?"cars_load_n(base,"+*address+","+std::to_string(width/8)+"u)":
                       full?"ctx."+std::string(full):subread(*part);
     out<<"  { ";
-    if(locked) out<<"dfd_atomic_update(ctx,base,"<<*address<<","<<(width/8)
+    if(locked) out<<"cars_atomic_update(ctx,base,"<<*address<<","<<(width/8)
              <<"u,[&](std::uint32_t old) { ";
     if(m==ZYDIS_MNEMONIC_NOT) out<<"const auto r = ~("<<source<<"); ";
     else if(m==ZYDIS_MNEMONIC_NEG)
-     out<<"const auto r = dfd_arit_n(ctx,0u,"<<source<<","<<width<<"u,true); ";
+     out<<"const auto r = cars_arit_n(ctx,0u,"<<source<<","<<width<<"u,true); ";
     else {
-     out<<"const auto old_cf = ctx.cf; const auto r = dfd_arit_n(ctx,"<<source<<",1u,"
+     out<<"const auto old_cf = ctx.cf; const auto r = cars_arit_n(ctx,"<<source<<",1u,"
         <<width<<"u,"<<(m==ZYDIS_MNEMONIC_DEC?"true":"false")<<"); ctx.cf = old_cf; ";
     }
     if(locked) out<<"return r; });";
-    else if(address) out<<"dfd_store_n(base,"<<*address<<",r,"<<(width/8)<<"u);";
+    else if(address) out<<"cars_store_n(base,"<<*address<<",r,"<<(width/8)<<"u);";
     else if(full) out<<"ctx."<<full<<" = r;";
     else {
      const u32 mask=((1u<<part->width)-1u)<<part->shift;
@@ -787,20 +787,20 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     if(!exchange) out<<"const auto acc = ctx.eax & "<<mask<<"u; ";
     if(address) out<<"const auto address = "<<*address<<"; ";
     if(lock) {
-     out<<"const auto old = dfd_atomic_update(ctx,base,address,"<<(width/8)
+     out<<"const auto old = cars_atomic_update(ctx,base,address,"<<(width/8)
         <<"u,[&](std::uint32_t value) { return "
         <<(exchange?"value + rhs":"value == acc ? rhs : value")<<"; }); ";
-    } else if(address) out<<"const auto old = dfd_load_n(base,address,"<<(width/8)<<"u); ";
+    } else if(address) out<<"const auto old = cars_load_n(base,address,"<<(width/8)<<"u); ";
     else out<<"const auto old = "<<read(ops[0])<<"; ";
     if(exchange) {
-     if(lock) out<<"(void)dfd_arit_n(ctx,old,rhs,"<<width<<"u,false); ";
-     else out<<"const auto sum = dfd_arit_n(ctx,old,rhs,"<<width<<"u,false); ";
+     if(lock) out<<"(void)cars_arit_n(ctx,old,rhs,"<<width<<"u,false); ";
+     else out<<"const auto sum = cars_arit_n(ctx,old,rhs,"<<width<<"u,false); ";
      assign(ops[1],"old");
-     if(address && !lock) out<<"dfd_store_n(base,address,sum,"<<(width/8)<<"u); ";
+     if(address && !lock) out<<"cars_store_n(base,address,sum,"<<(width/8)<<"u); ";
      else if(!address) assign(ops[0],"sum");
     } else {
-     out<<"(void)dfd_arit_n(ctx,acc,old,"<<width<<"u,true); ";
-     if(address && !lock) out<<"dfd_store_n(base,address,ctx.zf ? rhs : old,"<<(width/8)<<"u); ";
+     out<<"(void)cars_arit_n(ctx,acc,old,"<<width<<"u,true); ";
+     if(address && !lock) out<<"cars_store_n(base,address,ctx.zf ? rhs : old,"<<(width/8)<<"u); ";
      else if(!address) { out<<"if(ctx.zf) { "; assign(ops[0],"rhs"); out<<"} "; }
      out<<"if(!ctx.zf) ctx.eax = (ctx.eax & "<<~mask<<"u) | old; ";
     }
@@ -815,7 +815,7 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     const auto full=reg(ops[other].reg.value);
     const auto part=subreg(ops[other].reg.value);
     const auto source=full?"ctx."+std::string(full):subread(*part);
-    out<<"  { const auto value = "<<source<<"; const auto old = dfd_atomic_update(ctx,base,"
+    out<<"  { const auto value = "<<source<<"; const auto old = cars_atomic_update(ctx,base,"
        <<*mem_address(ins,ops[mem])<<","<<(ops[mem].size/8)
        <<"u,[&](std::uint32_t) { return value; }); ";
     if(full) out<<source<<" = old;";
@@ -838,28 +838,28 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
               ((ops[0].size==32 || ops[0].size==64 || ops[0].size==80) && mem_address(ins,ops[0],true)))) {
     if(const auto addr=mem_address(ins,ops[0],true)) {
      if(ins.mnemonic==ZYDIS_MNEMONIC_FLD)
-      out<<"  dfd_x87_push(ctx,dfd_x87_load(ctx,base,"<<*addr<<","<<(ops[0].size/8)<<"u));\n";
-     else out<<"  dfd_x87_store(ctx,base,"<<*addr<<","<<(ops[0].size/8)<<"u);\n";
+      out<<"  cars_x87_push(ctx,cars_x87_load(ctx,base,"<<*addr<<","<<(ops[0].size/8)<<"u));\n";
+     else out<<"  cars_x87_store(ctx,base,"<<*addr<<","<<(ops[0].size/8)<<"u);\n";
     } else {
      const auto slot=unsigned(ops[0].reg.value-ZYDIS_REGISTER_ST0);
-     if(ins.mnemonic==ZYDIS_MNEMONIC_FLD) out<<"  dfd_x87_push(ctx,dfd_x87_get(ctx,"<<slot<<"u));\n";
-     else out<<"  dfd_x87_set(ctx,"<<slot<<"u,dfd_x87_get(ctx,0));\n";
+     if(ins.mnemonic==ZYDIS_MNEMONIC_FLD) out<<"  cars_x87_push(ctx,cars_x87_get(ctx,"<<slot<<"u));\n";
+     else out<<"  cars_x87_set(ctx,"<<slot<<"u,cars_x87_get(ctx,0));\n";
     }
-    if(ins.mnemonic==ZYDIS_MNEMONIC_FSTP) out<<"  dfd_x87_pop(ctx);\n";
+    if(ins.mnemonic==ZYDIS_MNEMONIC_FSTP) out<<"  cars_x87_pop(ctx);\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_FLD1 || ins.mnemonic==ZYDIS_MNEMONIC_FLDZ) &&
              ins.operand_count_visible==0) {
-    out<<"  dfd_require_x87(ctx); dfd_x87_push(ctx,"<<(ins.mnemonic==ZYDIS_MNEMONIC_FLD1?"1.0L":"0.0L")<<");\n";
+    out<<"  cars_require_x87(ctx); cars_x87_push(ctx,"<<(ins.mnemonic==ZYDIS_MNEMONIC_FLD1?"1.0L":"0.0L")<<");\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_FLDCW || ins.mnemonic==ZYDIS_MNEMONIC_FNSTCW) &&
              ins.operand_count_visible==1 && ops[0].size==16 && mem_address(ins,ops[0])) {
     const auto addr=*mem_address(ins,ops[0]);
-    if(ins.mnemonic==ZYDIS_MNEMONIC_FLDCW) out<<"  ctx.x87_control = dfd_load_n(base,"<<addr<<",2u);\n";
-    else out<<"  dfd_store_n(base,"<<addr<<",ctx.x87_control,2u);\n";
+    if(ins.mnemonic==ZYDIS_MNEMONIC_FLDCW) out<<"  ctx.x87_control = cars_load_n(base,"<<addr<<",2u);\n";
+    else out<<"  cars_store_n(base,"<<addr<<",ctx.x87_control,2u);\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_FNSTSW) &&
              ins.operand_count_visible==1 && ops[0].size==16 &&
              ((ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].reg.value==ZYDIS_REGISTER_AX) ||
               mem_address(ins,ops[0]))) {
-    if(const auto addr=mem_address(ins,ops[0])) out<<"  dfd_store_n(base,"<<*addr<<",dfd_x87_status(ctx),2u);\n";
-    else out<<"  ctx.eax = (ctx.eax & 0xffff0000u) | dfd_x87_status(ctx);\n";
+    if(const auto addr=mem_address(ins,ops[0])) out<<"  cars_store_n(base,"<<*addr<<",cars_x87_status(ctx),2u);\n";
+    else out<<"  ctx.eax = (ctx.eax & 0xffff0000u) | cars_x87_status(ctx);\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_FADD || ins.mnemonic==ZYDIS_MNEMONIC_FMUL ||
               ins.mnemonic==ZYDIS_MNEMONIC_FSUB || ins.mnemonic==ZYDIS_MNEMONIC_FSUBR ||
               ins.mnemonic==ZYDIS_MNEMONIC_FDIV || ins.mnemonic==ZYDIS_MNEMONIC_FDIVR ||
@@ -869,11 +869,11 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     const auto addr=*mem_address(ins,ops[0],true);
     const auto* mnemonic=ZydisMnemonicGetString(ins.mnemonic);
     if(ins.mnemonic==ZYDIS_MNEMONIC_FCOM || ins.mnemonic==ZYDIS_MNEMONIC_FCOMP) {
-     out<<"  dfd_x87_compare(ctx,dfd_x87_load(ctx,base,"<<addr<<","<<(ops[0].size/8)<<"u));\n";
-     if(ins.mnemonic==ZYDIS_MNEMONIC_FCOMP) out<<"  dfd_x87_pop(ctx);\n";
+     out<<"  cars_x87_compare(ctx,cars_x87_load(ctx,base,"<<addr<<","<<(ops[0].size/8)<<"u));\n";
+     if(ins.mnemonic==ZYDIS_MNEMONIC_FCOMP) out<<"  cars_x87_pop(ctx);\n";
     } else {
-     out<<"  dfd_x87_binary(ctx,0,dfd_x87_load(ctx,base,"<<addr<<","
-        <<(ops[0].size/8)<<"u),DfdX87Op::"<<(mnemonic+1)<<");\n";
+     out<<"  cars_x87_binary(ctx,0,cars_x87_load(ctx,base,"<<addr<<","
+        <<(ops[0].size/8)<<"u),CarsX87Op::"<<(mnemonic+1)<<");\n";
     }
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_BSWAP && ins.operand_count_visible==1 &&
              ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)) {
@@ -884,22 +884,22 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_LEA && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && mem_address(ins,ops[1])) {
     out<<"  ctx."<<reg(ops[0].reg.value)<<" = "<<*mem_address(ins,ops[1])<<";\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_LEAVE && ins.operand_width==32) {
-    out<<"  ctx.esp = ctx.ebp; ctx.ebp = dfd_load32(base,ctx.esp); ctx.esp += 4u;\n";
+    out<<"  ctx.esp = ctx.ebp; ctx.ebp = cars_load32(base,ctx.esp); ctx.esp += 4u;\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_TEST || ins.mnemonic==ZYDIS_MNEMONIC_XOR || ins.mnemonic==ZYDIS_MNEMONIC_AND || ins.mnemonic==ZYDIS_MNEMONIC_OR) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && subreg(ops[0].reg.value) && (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==ops[0].size && subreg(ops[1].reg.value)) || (ops[1].size==ops[0].size && mem_address(ins,ops[1])))) {
     const auto dst=*subreg(ops[0].reg.value);const u32 mask=(dst.width==8?0xffu:0xffffu)<<dst.shift;
-    out<<"  { const auto r = dfd_logic_n(ctx,"<<subread(dst)<<(ins.mnemonic==ZYDIS_MNEMONIC_XOR?" ^ ":ins.mnemonic==ZYDIS_MNEMONIC_OR?" | ":" & ");
+    out<<"  { const auto r = cars_logic_n(ctx,"<<subread(dst)<<(ins.mnemonic==ZYDIS_MNEMONIC_XOR?" ^ ":ins.mnemonic==ZYDIS_MNEMONIC_OR?" | ":" & ");
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)out<<static_cast<u32>(ops[1].imm.value.u)<<"u";
     else if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<subread(*subreg(ops[1].reg.value));
-    else out<<"dfd_load_n(base,"<<*mem_address(ins,ops[1])<<","<<(dst.width/8)<<"u)";
+    else out<<"cars_load_n(base,"<<*mem_address(ins,ops[1])<<","<<(dst.width/8)<<"u)";
     out<<","<<dst.width<<"u);";
     if(ins.mnemonic!=ZYDIS_MNEMONIC_TEST)out<<" ctx."<<dst.base<<" = (ctx."<<dst.base<<" & "<<~mask<<"u) | ((r << "<<dst.shift<<"u) & "<<mask<<"u);";else out<<" (void)r;";
     out<<" }\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_CMP || ins.mnemonic==ZYDIS_MNEMONIC_TEST || ins.mnemonic==ZYDIS_MNEMONIC_XOR || ins.mnemonic==ZYDIS_MNEMONIC_AND || ins.mnemonic==ZYDIS_MNEMONIC_OR) && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value) && (ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].size==32 && reg(ops[1].reg.value)) || (ops[1].size==32 && mem_address(ins,ops[1])))) {
     const char* dst=reg(ops[0].reg.value);const auto mnemonic=ins.mnemonic;
     out<<"  "; if(mnemonic!=ZYDIS_MNEMONIC_CMP && mnemonic!=ZYDIS_MNEMONIC_TEST)out<<"ctx."<<dst<<" = ";
-    if(mnemonic==ZYDIS_MNEMONIC_CMP)out<<"(void)dfd_arit(ctx,ctx."<<dst<<",";
-    else out<<"dfd_logic(ctx,ctx."<<dst<<(mnemonic==ZYDIS_MNEMONIC_XOR?" ^ ":mnemonic==ZYDIS_MNEMONIC_OR?" | ":" & ");
-    if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)out<<static_cast<u32>(ops[1].imm.is_signed ? ops[1].imm.value.s : static_cast<ZyanI64>(ops[1].imm.value.u))<<"u";else if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[1].reg.value); else out<<"dfd_load32(base,"<<*mem_address(ins,ops[1])<<")";
+    if(mnemonic==ZYDIS_MNEMONIC_CMP)out<<"(void)cars_arit(ctx,ctx."<<dst<<",";
+    else out<<"cars_logic(ctx,ctx."<<dst<<(mnemonic==ZYDIS_MNEMONIC_XOR?" ^ ":mnemonic==ZYDIS_MNEMONIC_OR?" | ":" & ");
+    if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)out<<static_cast<u32>(ops[1].imm.is_signed ? ops[1].imm.value.s : static_cast<ZyanI64>(ops[1].imm.value.u))<<"u";else if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[1].reg.value); else out<<"cars_load32(base,"<<*mem_address(ins,ops[1])<<")";
     if(mnemonic==ZYDIS_MNEMONIC_CMP)out<<",true);\n";else out<<");\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_JMP && ins.operand_width==32 &&
              ins.operand_count_visible==1 && ops[0].size==32 &&
@@ -909,7 +909,7 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     // O destino retorna ao chamador original, sem outro endereço na pilha.
     out<<"  x86_icall(ctx,base,";
     if(ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[0].reg.value);
-    else out<<"dfd_load32(base,"<<*mem_address(ins,ops[0])<<")";
+    else out<<"cars_load32(base,"<<*mem_address(ins,ops[0])<<")";
     out<<"); return;\n";
     done=true;
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_JMP || branch_condition(ins.mnemonic)) && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].imm.is_relative) {
@@ -934,7 +934,7 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     if(!ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],ip,&target)) || target>0xffffffffu || ret>0xffffffffu || !a.functions.contains(static_cast<u32>(target))) {
      out<<"  x86_trap(ctx,"<<ip<<"u,\"call direto sem função gerada\");\n"; ++result.unsupported;done=true;
     } else {
-     out<<"  ctx.esp -= 4u; dfd_store32(base,ctx.esp,"<<ret<<"u); { auto f = dfd_lookup(ctx,"<<target<<"u); if(f) f(ctx,base); else __imp__sub_"<<symbol(static_cast<u32>(target))<<"(ctx,base); }\n";
+     out<<"  ctx.esp -= 4u; cars_store32(base,ctx.esp,"<<ret<<"u); { auto f = cars_lookup(ctx,"<<target<<"u); if(f) f(ctx,base); else __imp__sub_"<<symbol(static_cast<u32>(target))<<"(ctx,base); }\n";
      // A CPU convidada pode substituir o endereço empilhado pelo CALL.
      out<<"  if(ctx.eip_atual != "<<ret<<"u) { if(ctx.observe_return) "
         <<"ctx.observe_return(ctx,"<<ip<<"u,"<<ret<<"u); return; }\n";
@@ -944,8 +944,8 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
     if(ret>0xffffffffu) {out<<"  x86_trap(ctx,"<<ip<<"u,\"retorno excede 32 bits\");\n";++result.unsupported;done=true;}
     else {
      out<<"  { const std::uint32_t target = ";
-     if(ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<"ctx."<<reg(ops[0].reg.value); else out<<"dfd_load32(base,"<<*mem_address(ins,ops[0])<<")";
-     out<<"; ctx.esp -= 4u; dfd_store32(base,ctx.esp,"<<ret<<"u); x86_icall(ctx,base,target); }\n";
+     if(ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<"ctx."<<reg(ops[0].reg.value); else out<<"cars_load32(base,"<<*mem_address(ins,ops[0])<<")";
+     out<<"; ctx.esp -= 4u; cars_store32(base,ctx.esp,"<<ret<<"u); x86_icall(ctx,base,target); }\n";
      // A CPU convidada pode substituir o endereço empilhado pelo CALL.
      out<<"  if(ctx.eip_atual != "<<ret<<"u) { if(ctx.observe_return) "
         <<"ctx.observe_return(ctx,"<<ip<<"u,"<<ret<<"u); return; }\n";
@@ -953,36 +953,36 @@ inline std::uint32_t dfd_load32(const std::uint8_t* base,std::uint32_t a) {retur
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_PUSH && ins.operand_width==32 && ins.operand_count_visible==1 && (ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)) || (ops[0].size==32 && mem_address(ins,ops[0])))) {
     out<<"  { const std::uint32_t v = ";
     if(ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[0].reg.value);
-    else if(ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY) out<<"dfd_load32(base,"<<*mem_address(ins,ops[0])<<")";
+    else if(ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY) out<<"cars_load32(base,"<<*mem_address(ins,ops[0])<<")";
     else out<<static_cast<u32>(ops[0].imm.is_signed?ops[0].imm.value.s:static_cast<ZyanI64>(ops[0].imm.value.u))<<"u";
-    out<<"; ctx.esp -= 4u; dfd_store32(base,ctx.esp,v); }\n";
+    out<<"; ctx.esp -= 4u; cars_store32(base,ctx.esp,v); }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_POP && ins.operand_width==32 && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)) {
-    out<<"  { const auto v = dfd_load32(base,ctx.esp); ctx.esp += 4u; ctx."<<reg(ops[0].reg.value)<<" = v; }\n";
+    out<<"  { const auto v = cars_load32(base,ctx.esp); ctx.esp += 4u; ctx."<<reg(ops[0].reg.value)<<" = v; }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_POP && ins.operand_width==32 &&
              ins.operand_count_visible==1 && ops[0].size==32 && mem_address(ins,ops[0])) {
     // O endereço de destino de POP [esp+deslocamento] usa o ESP já incrementado.
-    out<<"  { const auto v = dfd_load32(base,ctx.esp); ctx.esp += 4u; dfd_store32(base,"
+    out<<"  { const auto v = cars_load32(base,ctx.esp); ctx.esp += 4u; cars_store32(base,"
        <<*mem_address(ins,ops[0])<<",v); }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_PUSHAD || ins.mnemonic==ZYDIS_MNEMONIC_PUSHA ||
              ins.mnemonic==ZYDIS_MNEMONIC_POPAD || ins.mnemonic==ZYDIS_MNEMONIC_POPA) {
     const bool pop=ins.mnemonic==ZYDIS_MNEMONIC_POPAD || ins.mnemonic==ZYDIS_MNEMONIC_POPA;
     const unsigned bytes=ins.mnemonic==ZYDIS_MNEMONIC_PUSHAD || ins.mnemonic==ZYDIS_MNEMONIC_POPAD?4:2;
-    out<<"  dfd_all_registers(ctx,base,"<<bytes<<"u,"<<(pop?"true":"false")<<");\n";
+    out<<"  cars_all_registers(ctx,base,"<<bytes<<"u,"<<(pop?"true":"false")<<");\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_PUSHFD || ins.mnemonic==ZYDIS_MNEMONIC_PUSHF) {
     const auto bytes=ins.mnemonic==ZYDIS_MNEMONIC_PUSHFD?4u:2u;
-    out<<"  ctx.esp -= "<<bytes<<"u; dfd_store_n(base,ctx.esp,dfd_flags(ctx),"<<bytes<<"u);\n";
+    out<<"  ctx.esp -= "<<bytes<<"u; cars_store_n(base,ctx.esp,cars_flags(ctx),"<<bytes<<"u);\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_POPFD || ins.mnemonic==ZYDIS_MNEMONIC_POPF) {
     const auto bytes=ins.mnemonic==ZYDIS_MNEMONIC_POPFD?4u:2u;
-    out<<"  { const auto flags = dfd_load_n(base,ctx.esp,"<<bytes<<"u); ctx.esp += "<<bytes<<"u;"
-          " dfd_set_status_flags(ctx,flags); ctx.df = (flags >> 10) & 1u; ctx.of = (flags >> 11) & 1u;";
+    out<<"  { const auto flags = cars_load_n(base,ctx.esp,"<<bytes<<"u); ctx.esp += "<<bytes<<"u;"
+          " cars_set_status_flags(ctx,flags); ctx.df = (flags >> 10) & 1u; ctx.of = (flags >> 11) & 1u;";
     if(bytes==4) out<<" ctx.eflags_extra = 0x202u | (flags & 0x240000u);";
     out<<" }\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_LAHF) {
-    out<<"  ctx.eax = (ctx.eax & 0xffff00ffu) | ((dfd_flags(ctx) & 0xd7u) << 8);\n";
+    out<<"  ctx.eax = (ctx.eax & 0xffff00ffu) | ((cars_flags(ctx) & 0xd7u) << 8);\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_SAHF) {
-    out<<"  dfd_set_status_flags(ctx,ctx.eax >> 8);\n";
+    out<<"  cars_set_status_flags(ctx,ctx.eax >> 8);\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_RET && (ins.length==1 || (ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].size==16))) {
-    out<<"  ctx.eip_atual = dfd_load32(base,ctx.esp); ctx.esp += "<<(ins.length==1?4u:4u+static_cast<u32>(ops[0].imm.value.u))<<"u; return;\n";done=true;
+    out<<"  ctx.eip_atual = cars_load32(base,ctx.esp); ctx.esp += "<<(ins.length==1?4u:4u+static_cast<u32>(ops[0].imm.value.u))<<"u; return;\n";done=true;
    } else {const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic);out<<"T("<<ip<<","<<(mnemonic?mnemonic:"desconhecido")<<");\n";++result.unsupported;done=true;}
    if(!done) { const u64 next=u64(ip)+ins.length;
     if(next<=0xffffffffu && fn.instructions.contains(static_cast<u32>(next))) out<<"  goto L"<<symbol(static_cast<u32>(next))<<";\n";

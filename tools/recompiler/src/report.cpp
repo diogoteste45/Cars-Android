@@ -1,11 +1,11 @@
-#include "dfd/analysis.hpp"
+#include "cars/analysis.hpp"
 #include <Zydis/Zydis.h>
 #include <algorithm>
 #include <fstream>
 #include <unordered_set>
 #include <iomanip>
 #include <stdexcept>
-namespace dfd {
+namespace cars {
 namespace {
 void quote(std::ostream& o,const std::string& s) {o<<'"'; for(unsigned char c:s) { switch(c) {case '"':o<<"\\\"";break;case '\\':o<<"\\\\";break;case '\n':o<<"\\n";break;case '\r':o<<"\\r";break;case '\t':o<<"\\t";break;default: if(c<32) {const char* h="0123456789abcdef";o<<"\\u00"<<h[c>>4]<<h[c&15];} else o<<char(c);}} o<<'"';}
 void addresses(std::ostream& o,const std::set<u32>& s) {o<<'[';bool first=true;for(auto a:s){if(!first)o<<',';first=false;quote(o,hex(a));}o<<']';}

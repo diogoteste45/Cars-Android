@@ -6,12 +6,12 @@
 #include <iostream>
 #include <sys/stat.h>
 
-namespace dfd::hle {
+namespace cars::hle {
 Runtime* g_rt;
 u32 alloc_thunk(Runtime& r, X86Handler h) {
     const auto id = r.thunk;
     r.thunk += 16;
-    dfd_register(*r.table, id, h);
+    cars_register(*r.table, id, h);
     return id;
 }
 std::string lower(std::string text) {
@@ -20,14 +20,14 @@ std::string lower(std::string text) {
 }
 }
 
-struct WindowTest : dfd::hle::WindowBackend {
+struct WindowTest : cars::hle::WindowBackend {
     void* create(const char*, int, int, int, int) override { return this; }
     void destroy(void*) override {}
     void pump() override {}
 };
 
 int main() {
-    using namespace dfd::hle;
+    using namespace cars::hle;
     alignas(4) std::array<std::uint8_t, 0x12000> memory{};
     auto* b = memory.data();
     X86Dispatch dispatch;
@@ -53,13 +53,13 @@ int main() {
         ctx.esi = 0x05060708;
         ctx.edi = 0x090a0b0c;
         ctx.ebp = 0x0d0e0f10;
-        dfd_store32(b, 64, 0x12345678);
-        for(unsigned i = 0; i < argc; ++i) dfd_store32(b, 68 + 4 * i, 0);
+        cars_store32(b, 64, 0x12345678);
+        for(unsigned i = 0; i < argc; ++i) cars_store32(b, 68 + 4 * i, 0);
         const auto clear = [&] {
             assert(ctx.ebx == 0x01020304 && ctx.esi == 0x05060708);
             assert(ctx.edi == 0x090a0b0c && ctx.ebp == 0x0d0e0f10);
         };
-        const auto set = [&](unsigned i, u32 value) { dfd_store32(b, 68 + 4 * i, value); };
+        const auto set = [&](unsigned i, u32 value) { cars_store32(b, 68 + 4 * i, value); };
         const std::string key = lower(name);
         u32 expected = 0;
         if(key.ends_with("!createwindowexa")) {
@@ -68,10 +68,10 @@ int main() {
             expected = runtime.next_hwnd;
         } else if(key.ends_with("!getversionexa")) {
             set(0, 0x11000);
-            dfd_store32(b, 0x11000, 156);
+            cars_store32(b, 0x11000, 156);
             expected = 1;
         } else if(key.ends_with("!getlasterror")) {
-            dfd_store32(b, ctx.fs_base + 0x34, 23);
+            cars_store32(b, ctx.fs_base + 0x34, 23);
             expected = 23;
         } else if(key.ends_with("!setlasterror")) {
             set(0, 29);
@@ -99,10 +99,10 @@ int main() {
         } else if(key.ends_with("!getcurrentthread")) {
             expected = 0xfffffffeu;
         } else if(key.ends_with("!getcurrentprocessid")) {
-            dfd_store32(b, ctx.fs_base + 0x20, 4);
+            cars_store32(b, ctx.fs_base + 0x20, 4);
             expected = 4;
         } else if(key.ends_with("!getcurrentthreadid")) {
-            dfd_store32(b, ctx.fs_base + 0x24, 8);
+            cars_store32(b, ctx.fs_base + 0x24, 8);
             expected = 8;
         } else if(key.ends_with("!getcommandlinea")) {
             expected = 512;
@@ -203,8 +203,8 @@ int main() {
                 b[0x11000] = 0x80;
                 b[0x11001] = 0;
             } else {
-                dfd_store_n(b, 0x11000, 0x20ac, 2);
-                dfd_store_n(b, 0x11002, 0, 2);
+                cars_store_n(b, 0x11000, 0x20ac, 2);
+                cars_store_n(b, 0x11002, 0, 2);
             }
             expected = 2;
         } else if(key.ends_with("!getstringtypea") || key.ends_with("!getstringtypew")) {
@@ -214,7 +214,7 @@ int main() {
             set(offset + 1, 0x11000);
             set(offset + 2, 1);
             set(offset + 3, 0x11010);
-            dfd_store_n(b, 0x11000, 'A', 2);
+            cars_store_n(b, 0x11000, 'A', 2);
             expected = 1;
         } else if(key.ends_with("!lcmapstringa") || key.ends_with("!lcmapstringw")) {
             set(0, 0x409);
@@ -223,7 +223,7 @@ int main() {
             set(3, 1);
             set(4, 0x11010);
             set(5, 1);
-            dfd_store_n(b, 0x11000, 'A', 2);
+            cars_store_n(b, 0x11000, 'A', 2);
             expected = 1;
         } else if(key.ends_with("!getsysteminfo") || key.ends_with("!globalmemorystatus")) {
             set(0, 0x11000);
@@ -238,7 +238,7 @@ int main() {
         } else if(key.find("!interlocked") != std::string::npos) {
             set(0, 0x11000);
             if (argc == 2) set(1, 72);
-            dfd_store32(b, 0x11000, 10);
+            cars_store32(b, 0x11000, 10);
             expected = key.ends_with("increment") ? 11 : key.ends_with("decrement") ? 9 : 10;
         } else if(!key.ends_with("!sleep") && !key.ends_with("!exitprocess")) {
             throw std::runtime_error("Falta cenário de teste para " + key);
@@ -254,50 +254,50 @@ int main() {
         clear();
         if (key.ends_with("!heapalloc")) assert(b[0x2000] == 0 && b[0x2012] == 0 && b[0x2013] == 0xff);
         if (key.ends_with("!heaprealloc")) assert(b[0x2000] == 0x21 && b[0x2013] == 0 && b[0x2027] == 0);
-        if (key.ends_with("!initializecriticalsectionandspincount")) assert(dfd_load32(b, 0x11134) == 16);
-        if (key.ends_with("!entercriticalsection")) assert(dfd_load32(b, 0x11108) == 1);
-        if (key.ends_with("!leavecriticalsection")) assert(dfd_load32(b, 0x11104) == 0xffffffffu);
+        if (key.ends_with("!initializecriticalsectionandspincount")) assert(cars_load32(b, 0x11134) == 16);
+        if (key.ends_with("!entercriticalsection")) assert(cars_load32(b, 0x11108) == 1);
+        if (key.ends_with("!leavecriticalsection")) assert(cars_load32(b, 0x11104) == 0xffffffffu);
         if (key.ends_with("!deletecriticalsection")) assert(!runtime.critical_sections.contains(0x11100));
         if (key.ends_with("!getenvironmentstrings"))
             assert(std::string(reinterpret_cast<const char*>(b + 0x2000)) == "SYSTEMROOT=C:\\WINDOWS");
         if (key.ends_with("!getenvironmentstringsw"))
-            assert(dfd_load_n(b, 0x2000, 2) == 'S' && dfd_load_n(b, 0x2002, 2) == 'Y');
+            assert(cars_load_n(b, 0x2000, 2) == 'S' && cars_load_n(b, 0x2002, 2) == 'Y');
         if (key.ends_with("!setenvironmentvariablea")) assert(runtime.environment.at("TESTVAR") == "Teste");
-        if (key.ends_with("!tlsfree")) assert(dfd_load32(b, ctx.fs_base + 0xe10) == 0);
+        if (key.ends_with("!tlsfree")) assert(cars_load32(b, ctx.fs_base + 0xe10) == 0);
         if (key.ends_with("!setstdhandle")) assert(runtime.std_handles[1] == Runtime::std_handle_base + 2);
-        if (key.ends_with("!queryperformancecounter")) assert(dfd_load32(b, 0x11000) > 0);
+        if (key.ends_with("!queryperformancecounter")) assert(cars_load32(b, 0x11000) > 0);
         if (key.ends_with("!queryperformancefrequency"))
-            assert(dfd_load32(b, 0x11000) == 10000000 && dfd_load32(b, 0x11004) == 0);
+            assert(cars_load32(b, 0x11000) == 10000000 && cars_load32(b, 0x11004) == 0);
         if (key.ends_with("!getsystemtime") || key.ends_with("!getlocaltime"))
-            assert(dfd_load_n(b, 0x11000, 2) >= 2020 && dfd_load_n(b, 0x1100e, 2) < 1000);
-        if (key.ends_with("!getsystemtimeasfiletime")) assert(dfd_load32(b, 0x11004) != 0);
+            assert(cars_load_n(b, 0x11000, 2) >= 2020 && cars_load_n(b, 0x1100e, 2) < 1000);
+        if (key.ends_with("!getsystemtimeasfiletime")) assert(cars_load32(b, 0x11004) != 0);
         if (key.ends_with("!gettickcount") || key.ends_with("!timegettime")) {
             assert(ctx.eax >= 3000 && ctx.eax < 4000);
             expected = ctx.eax;
         }
-        if (key.ends_with("!getcpinfo")) assert(dfd_load32(b, 0x11000) == 1 && b[0x11004] == '?');
-        if (key.ends_with("!multibytetowidechar")) assert(dfd_load_n(b, 0x11010, 2) == 0x20ac);
+        if (key.ends_with("!getcpinfo")) assert(cars_load32(b, 0x11000) == 1 && b[0x11004] == '?');
+        if (key.ends_with("!multibytetowidechar")) assert(cars_load_n(b, 0x11010, 2) == 0x20ac);
         if (key.ends_with("!widechartomultibyte")) assert(b[0x11010] == 0x80 && b[0x11011] == 0);
         if (key.ends_with("!getstringtypea") || key.ends_with("!getstringtypew"))
-            assert((dfd_load_n(b, 0x11010, 2) & 0x181) == 0x181);
+            assert((cars_load_n(b, 0x11010, 2) & 0x181) == 0x181);
         if (key.ends_with("!lcmapstringa") || key.ends_with("!lcmapstringw")) assert(b[0x11010] == 'a');
-        if (key.ends_with("!getsysteminfo")) assert(dfd_load32(b, 0x11004) == 4096);
+        if (key.ends_with("!getsysteminfo")) assert(cars_load32(b, 0x11004) == 4096);
         if (key.ends_with("!globalmemorystatus"))
-            assert(dfd_load32(b, 0x11000) == 32 && dfd_load32(b, 0x11004) <= 100 && dfd_load32(b, 0x11008));
+            assert(cars_load32(b, 0x11000) == 32 && cars_load32(b, 0x11004) <= 100 && cars_load32(b, 0x11008));
         if (key.ends_with("!getcurrentdirectorya")) assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), "C:\\") == 0);
         if (key.find("!interlocked") != std::string::npos)
-            assert(dfd_load32(b, 0x11000) == (key.ends_with("exchange") ? 72 : expected));
+            assert(cars_load32(b, 0x11000) == (key.ends_with("exchange") ? 72 : expected));
         assert(ctx.esp == 68 + 4 * argc && ctx.eip_atual == 0x12345678 && ctx.eax == expected);
         if(key.ends_with("!getmodulefilenamea"))
             assert(std::strcmp(reinterpret_cast<const char*>(b + 0x11000), runtime.image_name.c_str()) == 0);
-        if(key.ends_with("!getstartupinfoa")) assert(dfd_load32(b, 0x11000) == 68);
-        if(key.ends_with("!setlasterror")) assert(dfd_load32(b, ctx.fs_base + 0x34) == 29);
-        if(key.ends_with("!getversionexa")) assert(dfd_load32(b, 0x11000 + 12) == 2600);
-        if(key.ends_with("!getprocaddress")) assert(dfd_lookup(ctx, ctx.eax) == runtime.exports.at("kernel32.dll!getmodulehandlea"));
+        if(key.ends_with("!getstartupinfoa")) assert(cars_load32(b, 0x11000) == 68);
+        if(key.ends_with("!setlasterror")) assert(cars_load32(b, ctx.fs_base + 0x34) == 29);
+        if(key.ends_with("!getversionexa")) assert(cars_load32(b, 0x11000 + 12) == 2600);
+        if(key.ends_with("!getprocaddress")) assert(cars_lookup(ctx, ctx.eax) == runtime.exports.at("kernel32.dll!getmodulehandlea"));
     };
-#define DFD_IMPORT(dll, name, nargs, convention, handler) run(dll "!" #name, nargs);
+#define CARS_IMPORT(dll, name, nargs, convention, handler) run(dll "!" #name, nargs);
 #include "imports.def"
-#undef DFD_IMPORT
+#undef CARS_IMPORT
     unsigned signatures = 0;
     for (const auto& abi : import_abi) {
         ++signatures;
@@ -307,11 +307,11 @@ int main() {
         ctx.esi = 0x89abcdef;
         ctx.edi = 0x11112222;
         ctx.ebp = 0x33334444;
-        dfd_store32(b, ctx.esp, 0x12345678);
-        dfd_store32(b, ctx.fs_base + 0x34, 0);
+        cars_store32(b, ctx.esp, 0x12345678);
+        cars_store32(b, ctx.fs_base + 0x34, 0);
         return_missing_import(ctx, b, abi);
         assert(ctx.esp == 68 + (abi.callee_pops ? 4 * abi.words : 0));
-        assert(ctx.eax == 0 && ctx.eip_atual == 0x12345678 && dfd_load32(b, ctx.fs_base + 0x34) == 120);
+        assert(ctx.eax == 0 && ctx.eip_atual == 0x12345678 && cars_load32(b, ctx.fs_base + 0x34) == 120);
         assert(ctx.ebx == 0x01234567 && ctx.esi == 0x89abcdef && ctx.edi == 0x11112222 && ctx.ebp == 0x33334444);
     }
     std::cout << "Assinaturas da sondagem conferidas: " << signatures << '\n';

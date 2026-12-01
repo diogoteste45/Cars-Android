@@ -19,7 +19,7 @@ o recompilador de PC com o CMake da raiz. Mantenha `--out` fora do repositório.
 ```bash
 python3 android/cars-probe/build.py \
   --exe /caminho/privado/Cars.exe \
-  --recompiler /caminho/DFDRecomp/build/dfdrecomp \
+  --recompiler /caminho/CarsRecomp/build/carsrecomp \
   --ndk /caminho/android-ndk-r28c \
   --build-tools /caminho/sdk/build-tools/35.0.0 \
   --android-jar /caminho/sdk/platforms/android-35/android.jar \

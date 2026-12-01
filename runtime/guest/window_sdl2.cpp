@@ -4,7 +4,7 @@
 #include <memory>
 #include <stdexcept>
 
-namespace dfd::hle {
+namespace cars::hle {
 namespace {
 struct Sdl2Window final : WindowBackend {
     Sdl2Window() {

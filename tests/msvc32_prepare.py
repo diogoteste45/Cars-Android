@@ -10,7 +10,7 @@ destination = pathlib.Path(sys.argv[2])
 log = (destination / "instrucoes_nao_suportadas.txt").read_text(encoding="utf-8")
 if len(log.splitlines()) != 1:
     raise SystemExit("Executável de teste contém instruções ou fluxo não suportados: " + log)
-source = f"""#include "dfd_runtime.hpp"
+source = f"""#include "cars_runtime.hpp"
 #include <cstdint>
 #include <array>
 extern "C" void __imp__sub_{address:08X}(X86Context&, std::uint8_t*);

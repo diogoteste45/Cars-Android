@@ -4,7 +4,7 @@
 #include <string_view>
 #include <vulkan/vulkan.h>
 
-namespace dfd::android {
+namespace cars::android {
 class VulkanDiagnostics {
 public:
     explicit VulkanDiagnostics(const std::string& directory);

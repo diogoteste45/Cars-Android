@@ -1,8 +1,8 @@
 #pragma once
-#include "dfd_runtime.hpp"
+#include "cars_runtime.hpp"
 #include <string_view>
 
-namespace dfd::hle {
+namespace cars::hle {
 struct ImportAbi {
     std::string_view name;
     unsigned words;
@@ -10,19 +10,19 @@ struct ImportAbi {
 };
 constexpr bool stdcall = true, cdecl = false;
 inline constexpr ImportAbi import_abi[] = {
-#define DFD_MISSING(dll, name, argc, convention) {dll "!" name, argc, convention},
-#define DFD_GRAPHICS DFD_MISSING
-#define DFD_IMPORT(dll, name, argc, convention, handler) DFD_MISSING(dll, #name, argc, convention)
+#define CARS_MISSING(dll, name, argc, convention) {dll "!" name, argc, convention},
+#define CARS_GRAPHICS CARS_MISSING
+#define CARS_IMPORT(dll, name, argc, convention, handler) CARS_MISSING(dll, #name, argc, convention)
 #include "imports.def"
-#undef DFD_IMPORT
-#undef DFD_GRAPHICS
-#undef DFD_MISSING
+#undef CARS_IMPORT
+#undef CARS_GRAPHICS
+#undef CARS_MISSING
 };
 // Apenas para sondagem: APIs ausentes continuam sem implementação.
 inline void return_missing_import(X86Context& ctx, std::uint8_t* base, const ImportAbi& abi) {
-    dfd_store32(base, dfd_fs_base(ctx) + 0x34, 120); // ERROR_CALL_NOT_IMPLEMENTED
+    cars_store32(base, cars_fs_base(ctx) + 0x34, 120); // ERROR_CALL_NOT_IMPLEMENTED
     ctx.eax = 0;
-    ctx.eip_atual = dfd_load32(base, ctx.esp);
+    ctx.eip_atual = cars_load32(base, ctx.esp);
     ctx.esp += 4 + (abi.callee_pops ? 4 * abi.words : 0);
 }
 }

@@ -21,7 +21,7 @@ jobs:
         with:
           submodules: recursive
       - name: Configurar
-        run: cmake -S . -B build -DDFD_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -DCARS_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
       - name: Compilar
         run: cmake --build build --config Release --parallel
       - name: Testar
@@ -29,9 +29,9 @@ jobs:
       - name: Comparar instruções do CRT com Unicorn
         if: runner.os == 'Linux'
         run: |
-          python3 -m venv "$RUNNER_TEMP/dfd-venv"
-          "$RUNNER_TEMP/dfd-venv/bin/pip" install unicorn==2.1.4
-          "$RUNNER_TEMP/dfd-venv/bin/python" tests/codegen_memory_flags.py "$(find build -type f -name codegen_run -print -quit)"
+          python3 -m venv "$RUNNER_TEMP/cars-venv"
+          "$RUNNER_TEMP/cars-venv/bin/pip" install unicorn==2.1.4
+          "$RUNNER_TEMP/cars-venv/bin/python" tests/codegen_memory_flags.py "$(find build -type f -name codegen_run -print -quit)"
       - name: Conferir contratos dos imports Win32
         if: runner.os == 'Linux'
         run: |
@@ -54,7 +54,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: cmd
         run: |
-          build\\Release\\dfdrecomp.exe --emit build\\teste_msvc.exe tests\\msvc32.toml build\\msvc-relatorio.json build\\msvc-gerado
+          build\\Release\\carsrecomp.exe --emit build\\teste_msvc.exe tests\\msvc32.toml build\\msvc-relatorio.json build\\msvc-gerado
           if errorlevel 1 exit /b 1
           python tests\\msvc32_prepare.py build\\msvc-relatorio.json build\\msvc-gerado
           if errorlevel 1 exit /b 1
@@ -73,16 +73,16 @@ jobs:
           if errorlevel 1 exit /b 1
       - uses: actions/upload-artifact@v4
         with:
-          name: DFDRecomp-${{ matrix.os }}
+          name: CarsRecomp-${{ matrix.os }}
           path: |
-            build/dfdrecomp
-            build/Release/dfdrecomp.exe
+            build/carsrecomp
+            build/Release/carsrecomp.exe
             build/fixture-report.json
           if-no-files-found: error
 
   cars-bringup:
     if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[cars-probe]'))) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/DFDRecomp'
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[cars-probe]'))) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/Cars-Android'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -94,8 +94,8 @@ jobs:
           persist-credentials: false
       - name: Preparar o analisador PE32
         run: |
-          cmake -S . -B build -DDFD_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target dfdrecomp --parallel 2
+          cmake -S . -B build -DCARS_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target carsrecomp --parallel 2
       - name: Baixar o Cars.exe da release privada
         env:
           GH_TOKEN: ${{ github.token }}
@@ -122,7 +122,7 @@ jobs:
           sed 's/^max_instructions = 1000000$/max_instructions = 5000000/' \
             configs/cars-bringup.toml > "$RUNNER_TEMP/cars-ci.toml"
           bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
-            --dfdrecomp "$PWD/build/dfdrecomp" \
+            --carsrecomp "$PWD/build/carsrecomp" \
             --config "$RUNNER_TEMP/cars-ci.toml" \
             --timeout 90 --emit-only \
             --out "$RUNNER_TEMP/cars-mini-inventario.zip"
@@ -152,10 +152,10 @@ jobs:
           test -n "$lib" && test -n "$icd"
           modo=()
           if [[ "$LENIENT_IMPORTS" == true ]]; then modo+=(--lenient-imports); fi
-          xvfb-run -a env VK_DRIVER_FILES="$icd" CXX=clang++ DFD_WINMAIN_VA=0x59D7D0 DFD_WINMAIN_CALLSITE=0x691068 \
+          xvfb-run -a env VK_DRIVER_FILES="$icd" CXX=clang++ CARS_WINMAIN_VA=0x59D7D0 CARS_WINMAIN_CALLSITE=0x691068 \
             python3 tools/follow_startup.py --config "$RUNNER_TEMP/cars-ci.toml" --out "$RUNNER_TEMP/cars-startup.zip" -- \
             bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
-              --dfdrecomp "$PWD/build/dfdrecomp" --timeout 240 --jobs 2 --run --probe-startup \
+              --carsrecomp "$PWD/build/carsrecomp" --timeout 240 --jobs 2 --run --probe-startup \
               --dxvk-library "$lib" --dxvk-includes "$dxvk/include/dxvk" "${modo[@]}"
       - uses: actions/upload-artifact@v4
         if: always()

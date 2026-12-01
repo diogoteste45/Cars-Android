@@ -21,7 +21,7 @@ def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("--config", type=Path, default=ROOT / "configs/example.toml")
-    parser.add_argument("--dfdrecomp", type=Path, default=ROOT / "build/dfdrecomp")
+    parser.add_argument("--carsrecomp", type=Path, default=ROOT / "build/carsrecomp")
     parser.add_argument("--out", type=Path, default=Path("cars-bringup.zip"))
     parser.add_argument("--timeout", type=int, default=300, help="Segundos por comando")
     parser.add_argument("--emit-only", action="store_true", help="Gera e mede o C++ sem compilar")
@@ -178,7 +178,7 @@ def analyse(args, work, output):
         if not timer:
             raise OSError("GNU time ausente no PATH. No Termux: pkg install time")
         emit = command([timer, "-f", "tempo_segundos=%e\nrss_maximo_kib=%M",
-                        "-o", timing, args.dfdrecomp.resolve(), "--emit", args.exe.resolve(),
+                        "-o", timing, args.carsrecomp.resolve(), "--emit", args.exe.resolve(),
                         args.config.resolve(), report_file, generated], output / "emit.log", args.timeout)
         summary.append(f"--emit: código {emit}")
         if timing.is_file():
@@ -241,13 +241,13 @@ def analyse(args, work, output):
         if args.run and status == 0 and (traps == 0 or args.probe_startup):
             build = work / "runtime"
             config = command(["cmake", "-S", ROOT / "runtime", "-B", build,
-                              "-DDFD_BUILD_POC_RUN=ON", f"-DDFD_GENERATED_DIR={generated}",
-                              f"-DDFD_DXVK_NATIVE_INCLUDE_DIRS={args.dxvk_includes}"], execute_log, args.timeout)
-            result = config or command(["cmake", "--build", build, "--target", "dfd_poc_run", "--parallel", str(args.jobs)],
+                              "-DCARS_BUILD_POC_RUN=ON", f"-DCARS_GENERATED_DIR={generated}",
+                              f"-DCARS_DXVK_NATIVE_INCLUDE_DIRS={args.dxvk_includes}"], execute_log, args.timeout)
+            result = config or command(["cmake", "--build", build, "--target", "cars_poc_run", "--parallel", str(args.jobs)],
                                        execute_log, args.timeout)
             if not result:
-                env = {**os.environ, "DFD_TRACE": "1"}
-                runner = [build / "dfd_poc_run", args.exe.resolve(), args.dxvk_library.resolve()]
+                env = {**os.environ, "CARS_TRACE": "1"}
+                runner = [build / "cars_poc_run", args.exe.resolve(), args.dxvk_library.resolve()]
                 if args.lenient_imports:
                     runner.append("--lenient-imports")
                 result = command(runner,
@@ -274,14 +274,14 @@ def analyse(args, work, output):
 
 def main():
     args = arguments()
-    with tempfile.TemporaryDirectory(prefix="dfd-bringup-") as directory:
+    with tempfile.TemporaryDirectory(prefix="cars-bringup-") as directory:
         work = Path(directory)
         output = work / "relatorios"
         output.mkdir()
         status = analyse(args, work, output)
         destination = args.out.resolve()
         destination.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".dfd-bringup-", delete=False) as handle:
+        with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".cars-bringup-", delete=False) as handle:
             temporary = Path(handle.name)
         try:
             with ZipFile(temporary, "w", ZIP_DEFLATED) as archive:

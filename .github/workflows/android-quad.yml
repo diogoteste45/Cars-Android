@@ -32,22 +32,22 @@ jobs:
           path: quad-msvc
       - uses: actions/download-artifact@v4
         with:
-          name: DFDRecomp-Vulkan-FPS-ARM64
+          name: CarsRecomp-Vulkan-FPS-ARM64
           run-id: 46100566162
           github-token: ${{ github.token }}
           path: quad-base
       - name: Recompilar o PE32 para a ponte Android ARM64
         shell: bash
         run: |
-          base=quad-base/DFDRecomp-Vulkan-FPS-ARM64.apk
+          base=quad-base/CarsRecomp-Vulkan-FPS-ARM64.apk
           echo "9c3e3f9905f5886354ba47037981561dab18952a4a2668bd022c3ea0762c93cc  $base" | sha256sum -c
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           mkdir -p quad-work/payload
           unzip -oq "$base" 'lib/*' 'assets/*' -d quad-work/payload
           cp quad-msvc/quad.exe quad-work/payload/assets/quad.exe
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target dfdrecomp --parallel 2
-          ./build/dfdrecomp --emit quad-msvc/quad.exe configs/example.toml quad-work/quad.json quad-work/gen
+          cmake --build build --target carsrecomp --parallel 2
+          ./build/carsrecomp --emit quad-msvc/quad.exe configs/example.toml quad-work/quad.json quad-work/gen
           cat quad-work/gen/instrucoes_nao_suportadas.txt
           test "$(wc -l < quad-work/gen/instrucoes_nao_suportadas.txt)" -eq 1
           git clone --branch v3.1.1 --depth 1 https://github.com/doitsujin/dxvk.git quad-work/dxvk
@@ -57,9 +57,9 @@ jobs:
           cmake -S android/native -B quad-work/native -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
-            -DDFD_GENERATED_DIR="$PWD/quad-work/gen" -DDFD_DXVK_SOURCE="$PWD/quad-work/dxvk"
-          cmake --build quad-work/native --target dfd_android --parallel 2
-          cp quad-work/native/libdfd_android.so quad-work/payload/lib/arm64-v8a/
+            -DCARS_GENERATED_DIR="$PWD/quad-work/gen" -DCARS_DXVK_SOURCE="$PWD/quad-work/dxvk"
+          cmake --build quad-work/native --target cars_android --parallel 2
+          cp quad-work/native/libcars_android.so quad-work/payload/lib/arm64-v8a/
       - name: Empacotar APK do quad e verificar assinatura
         shell: bash
         run: |
@@ -67,10 +67,10 @@ jobs:
           jar_path="$ANDROID_HOME/platforms/android-35/android.jar"
           mkdir -p quad-work/classes
           cp -r android/app/src quad-work/src
-          activity=quad-work/src/org/contatg/dfdrecomp/MainActivity.java
+          activity=quad-work/src/org/contatg/carsrecomp/MainActivity.java
           sed -i 's/copyAsset("triangulo.exe", fixture);/copyAsset(selection == SOFTWARE_RENDERER ? "triangulo.exe" : "quad.exe", fixture);/' "$activity"
           grep -F '"quad.exe", fixture' "$activity"
-          sed 's/org.contatg.dfdrecomp.vulkanfps/org.contatg.dfdrecomp.vulkanquad/; s/DFDRecomp Vulkan FPS/DFDRecomp Quad/' android/app/AndroidManifest.xml > quad-work/AndroidManifest.xml
+          sed 's/org.contatg.carsrecomp.vulkanfps/org.contatg.carsrecomp.vulkanquad/; s/CarsRecomp Vulkan FPS/CarsRecomp Quad/' android/app/AndroidManifest.xml > quad-work/AndroidManifest.xml
           javac --release 8 -classpath "$jar_path" -d quad-work/classes $(find quad-work/src -name '*.java')
           jar cf quad-work/classes.jar -C quad-work/classes .
           "$bt/d8" --min-api 29 --lib "$jar_path" --output quad-work/payload quad-work/classes.jar
@@ -79,16 +79,16 @@ jobs:
           "$bt/zipalign" -P 16 -f 4 quad-work/unsigned.apk quad-work/aligned.apk
           keytool -genkeypair -keystore quad-work/debug.jks -storepass android -keypass android \
             -alias androiddebugkey -dname 'CN=Android Debug' -keyalg RSA -keysize 2048 -validity 10000
-          apk=quad-work/DFDRecomp-Quad-ARM64.apk
+          apk=quad-work/CarsRecomp-Quad-ARM64.apk
           "$bt/apksigner" sign --ks quad-work/debug.jks --ks-pass pass:android --key-pass pass:android --out "$apk" quad-work/aligned.apk
           "$bt/apksigner" verify --verbose "$apk"
           unzip -t "$apk"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DFDRecomp-Quad-ARM64
+          name: CarsRecomp-Quad-ARM64
           path: |
-            quad-work/DFDRecomp-Quad-ARM64.apk
+            quad-work/CarsRecomp-Quad-ARM64.apk
             quad-work/quad.json
             quad-work/gen/instrucoes_nao_suportadas.txt
           if-no-files-found: error

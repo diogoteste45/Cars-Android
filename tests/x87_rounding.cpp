@@ -1,4 +1,4 @@
-#include "dfd_runtime.hpp"
+#include "cars_runtime.hpp"
 #include <iostream>
 
 int main() {
@@ -21,8 +21,8 @@ int main() {
   std::fesetenv(&saved);
   X86Context c;
   c.x87_control=control;
-  dfd_x87_push(c,value);
-  dfd_x87_store(c,actual.data(),0,bytes);
+  cars_x87_push(c,value);
+  cars_x87_store(c,actual.data(),0,bytes);
   if(actual!=expected || ((c.x87_status^status)&0x023f)) {
    std::cerr<<"FST rounding mismatch: mode="<<mode<<" bytes="<<bytes
        <<" sign="<<sign<<" actual status="<<c.x87_status

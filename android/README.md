@@ -1,8 +1,8 @@
-# APK de teste do DFDRecomp
+# APK de teste do CarsRecomp
 
 O workflow Android gera o PE32 de demonstração, recompila para C++ e empacota o
 binário ARM64 e o DXVK Native no APK. O aplicativo executa somente a fixture
-embutida e verifica as cores do triângulo e do fundo. Consulte `adb logcat -s DFDRecomp`
+embutida e verifica as cores do triângulo e do fundo. Consulte `adb logcat -s CarsRecomp`
 para detalhes da execução no aparelho. O APK instala ao lado do PoC anterior. O seletor começa em **Turnip Gen8 V36**,
 com **Turnip v26.3.0-R5** e **Vulkan do sistema** disponíveis. O carregamento
 Turnip usa libadrenotools e os binários de stevenmxz, com SHA-256 fixados no workflow.

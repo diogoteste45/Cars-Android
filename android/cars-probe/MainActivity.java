@@ -1,4 +1,4 @@
-package org.contatg.dfdrecomp.carsprobe;
+package org.contatg.carsrecomp.carsprobe;
 
 import android.app.Activity;
 import android.content.Intent;
@@ -15,7 +15,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(1); panel.setPadding(32,48,32,32);
-        TextView title = new TextView(this); title.setText("DFDRecomp • Cars"); title.setTextSize(26);
+        TextView title = new TextView(this); title.setText("Cars Android"); title.setTextSize(26);
         panel.addView(title);
         status = new TextView(this);
         status.setText("Teste de inicialização ARM64\n\nEste APK executa o código recompilado do Cars até a próxima função ou instrução ainda não implementada. Não é uma versão jogável.\n\nO renderizador desta sonda não abre a janela do jogo. O suporte x87 ARM64 ainda não foi implementado.\n\nSelecione o mesmo Cars.exe usado no projeto. O executável não é incluído no APK.");

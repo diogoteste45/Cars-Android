@@ -1,7 +1,7 @@
 #pragma once
 // HLE do convidado x86: espaço de 4 GiB, objetos COM de 32 bits e thunks no X86Dispatch.
-// Inclui o dfd_runtime.hpp produzido por `dfdrecomp --emit` (X86Context, X86Dispatch, dfd_register...).
-#include "dfd_runtime.hpp"
+// Inclui o cars_runtime.hpp produzido por `carsrecomp --emit` (X86Context, X86Dispatch, cars_register...).
+#include "cars_runtime.hpp"
 #include <sys/mman.h>
 #include <cstdint>
 #include <cstdio>
@@ -20,7 +20,7 @@
 #include <vector>
 #include <unordered_map>
 
-namespace dfd::hle {
+namespace cars::hle {
 using u32 = std::uint32_t;
 
 struct GuestExit { int code; };                       // ExitProcess / fechar janela
@@ -105,10 +105,10 @@ struct Runtime {
     u32 winmain_address = 0, winmain_callsite = 0;
     X86Handler winmain = nullptr;
     bool lenient_imports = false;
-    bool trace = false, verify = false;               // DFD_TRACE, DFD_VERIFY
+    bool trace = false, verify = false;               // CARS_TRACE, CARS_VERIFY
     u32 text_begin = 0, text_end = 0;                 // faixa do .text recompilado (prova de origem)
     bool verify_triangle = false, verify_indexed_quad = false;
-    int expect_mul = 0;                               // DFD_EXPECT_MUL: confere a fórmula de cor do PoC
+    int expect_mul = 0;                               // CARS_EXPECT_MUL: confere a fórmula de cor do PoC
     unsigned presents = 0, verified = 0; u32 last_color = 0;
 };
 extern Runtime* g_rt;

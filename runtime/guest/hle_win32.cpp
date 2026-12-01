@@ -12,11 +12,11 @@
 #include <sys/stat.h>
 #include <sys/sysinfo.h>
 
-namespace dfd::hle {
+namespace cars::hle {
 namespace {
 Runtime& rt() { return *g_rt; }
-u32 arg(X86Context& c, std::uint8_t* b, unsigned i) { return dfd_load32(b, c.esp + 4 + 4 * i); }
-void ret(X86Context& c, std::uint8_t* b, u32 eax, unsigned nargs) { c.eax = eax; c.eip_atual = dfd_load32(b, c.esp); c.esp += 4 + 4 * nargs; }
+u32 arg(X86Context& c, std::uint8_t* b, unsigned i) { return cars_load32(b, c.esp + 4 + 4 * i); }
+void ret(X86Context& c, std::uint8_t* b, u32 eax, unsigned nargs) { c.eax = eax; c.eip_atual = cars_load32(b, c.esp); c.esp += 4 + 4 * nargs; }
 std::string cstr(std::uint8_t* b, u32 a, std::size_t max = 256) {
     std::string s; for (std::size_t i = 0; i < max; ++i) { const char ch = char(b[std::uint32_t(a + i)]); if (!ch) return s; s += ch; }
     throw std::runtime_error("string do convidado sem terminador");
@@ -41,36 +41,36 @@ void Sleep(X86Context& c, std::uint8_t* b) {
 // Perfil de compatibilidade Win32 para jogos da época do Windows XP.
 void GetVersionExA(X86Context& c, std::uint8_t* b) {
     const u32 buffer = arg(c, b, 0);
-    const u32 size = buffer ? dfd_load32(b, buffer) : 0;
+    const u32 size = buffer ? cars_load32(b, buffer) : 0;
     if (size != 148 && size != 156) {
-        dfd_store32(b, dfd_fs_base(c) + 0x34, 87); // ERROR_INVALID_PARAMETER
+        cars_store32(b, cars_fs_base(c) + 0x34, 87); // ERROR_INVALID_PARAMETER
         ret(c, b, 0, 1);
         return;
     }
     std::memset(b + buffer + 4, 0, size - 4);
-    dfd_store32(b, buffer + 4, 5);
-    dfd_store32(b, buffer + 8, 1);
-    dfd_store32(b, buffer + 12, 2600);
-    dfd_store32(b, buffer + 16, 2); // VER_PLATFORM_WIN32_NT
+    cars_store32(b, buffer + 4, 5);
+    cars_store32(b, buffer + 8, 1);
+    cars_store32(b, buffer + 12, 2600);
+    cars_store32(b, buffer + 16, 2); // VER_PLATFORM_WIN32_NT
     constexpr char service_pack[] = "Service Pack 3";
     std::memcpy(b + buffer + 20, service_pack, sizeof(service_pack));
     if (size == 156) {
-        dfd_store_n(b, buffer + 148, 3, 2);
-        dfd_store_n(b, buffer + 152, 0x0100, 2); // VER_SUITE_SINGLEUSERTS
+        cars_store_n(b, buffer + 148, 3, 2);
+        cars_store_n(b, buffer + 152, 0x0100, 2); // VER_SUITE_SINGLEUSERTS
         b[buffer + 154] = 1; // VER_NT_WORKSTATION
     }
-    if (rt().trace) std::cerr << "[DFD] GetVersionExA: Windows XP SP3, estrutura=" << size << '\n';
+    if (rt().trace) std::cerr << "[CARS] GetVersionExA: Windows XP SP3, estrutura=" << size << '\n';
     ret(c, b, 1, 1);
 }
 void GetLastError(X86Context& c, std::uint8_t* b) {
-    ret(c, b, dfd_load32(b, dfd_fs_base(c) + 0x34), 0);
+    ret(c, b, cars_load32(b, cars_fs_base(c) + 0x34), 0);
 }
 void SetLastError(X86Context& c, std::uint8_t* b) {
-    dfd_store32(b, dfd_fs_base(c) + 0x34, arg(c, b, 0));
+    cars_store32(b, cars_fs_base(c) + 0x34, arg(c, b, 0));
     ret(c, b, 0, 1);
 }
 void fail(X86Context& c, std::uint8_t* b, u32 error, unsigned nargs) {
-    dfd_store32(b, dfd_fs_base(c) + 0x34, error);
+    cars_store32(b, cars_fs_base(c) + 0x34, error);
     ret(c, b, 0, nargs);
 }
 std::string basename(std::string name) {
@@ -88,7 +88,7 @@ void GetModuleHandleA(X86Context& c, std::uint8_t* b) {
     const auto address = arg(c, b, 0);
     const auto handle = address ? find_module(basename(cstr(b, address))) : rt().image_base;
     if (!handle) return fail(c, b, 126, 1);
-    if (rt().trace) std::cerr << "[DFD] GetModuleHandleA: 0x" << std::hex << handle << std::dec << '\n';
+    if (rt().trace) std::cerr << "[CARS] GetModuleHandleA: 0x" << std::hex << handle << std::dec << '\n';
     ret(c, b, handle, 1);
 }
 void LoadLibraryA(X86Context& c, std::uint8_t* b) {
@@ -102,7 +102,7 @@ void LoadLibraryA(X86Context& c, std::uint8_t* b) {
         const auto prefix = name + "!";
         const auto first = rt().exports.lower_bound(prefix);
         if (first == rt().exports.end() || !first->first.starts_with(prefix)) {
-            if (rt().trace) std::cerr << "[DFD] LoadLibraryA: módulo sem HLE " << name << '\n';
+            if (rt().trace) std::cerr << "[CARS] LoadLibraryA: módulo sem HLE " << name << '\n';
             return fail(c, b, 126, 1);
         }
         handle = rt().next_module++;
@@ -127,13 +127,13 @@ void GetProcAddress(X86Context& c, std::uint8_t* b) {
     const auto key = module->second.name + "!" + lower(name);
     const auto exact = module->second.name + "!" + name;
     bool exported = exact == "d3d9.dll!Direct3DCreate9";
-#define DFD_IMPORT(dll, function, argc, convention, handler) \
+#define CARS_IMPORT(dll, function, argc, convention, handler) \
     exported = exported || exact == dll "!" #function;
 #include "imports.def"
-#undef DFD_IMPORT
+#undef CARS_IMPORT
     const auto handler = rt().exports.find(key);
     if (!exported || handler == rt().exports.end()) {
-        if (rt().trace) std::cerr << "[DFD] GetProcAddress: export sem HLE " << exact << '\n';
+        if (rt().trace) std::cerr << "[CARS] GetProcAddress: export sem HLE " << exact << '\n';
         return fail(c, b, 127, 2);
     }
     auto [thunk, inserted] = rt().import_thunks.try_emplace(key, 0);
@@ -163,10 +163,10 @@ void GetModuleFileNameA(X86Context& c, std::uint8_t* b) {
 void GetCurrentProcess(X86Context& c, std::uint8_t* b) { ret(c, b, 0xffffffffu, 0); }
 void GetCurrentThread(X86Context& c, std::uint8_t* b) { ret(c, b, 0xfffffffeu, 0); }
 void GetCurrentProcessId(X86Context& c, std::uint8_t* b) {
-    ret(c, b, dfd_load32(b, dfd_fs_base(c) + 0x20), 0);
+    ret(c, b, cars_load32(b, cars_fs_base(c) + 0x20), 0);
 }
 void GetCurrentThreadId(X86Context& c, std::uint8_t* b) {
-    ret(c, b, dfd_load32(b, dfd_fs_base(c) + 0x24), 0);
+    ret(c, b, cars_load32(b, cars_fs_base(c) + 0x24), 0);
 }
 void GetCommandLineA(X86Context& c, std::uint8_t* b) {
     ret(c, b, rt().command_line, 0);
@@ -176,7 +176,7 @@ void GetStartupInfoA(X86Context& c, std::uint8_t* b) {
     if (!address) throw std::runtime_error("GetStartupInfoA: ponteiro nulo");
     constexpr u32 size = 68;
     std::memset(b + address, 0, size);
-    dfd_store32(b, address, size);
+    cars_store32(b, address, size);
     ret(c, b, 0, 1);
 }
 constexpr u32 heap_zero_memory = 8;
@@ -245,7 +245,7 @@ void HeapSize(X86Context& c, std::uint8_t* b) {
     check_heap_flags(flags, 1, "HeapSize");
     const auto block = rt().heap_blocks.find(address);
     if (block == rt().heap_blocks.end() || block->second.owner != owner) {
-        dfd_store32(b, dfd_fs_base(c) + 0x34, 87);
+        cars_store32(b, cars_fs_base(c) + 0x34, 87);
         return ret(c, b, 0xffffffffu, 3);
     }
     ret(c, b, block->second.size, 3);
@@ -289,8 +289,8 @@ void initialize_critical(std::uint8_t* b, u32 address, u32 spin_count) {
         throw std::runtime_error("Seção crítica convidada já inicializada");
     rt().critical_sections.emplace(address, std::make_shared<Runtime::CriticalSection>());
     std::memset(b + address, 0, 24);
-    dfd_store32(b, address + 4, 0xffffffffu);
-    dfd_store32(b, address + 20, spin_count);
+    cars_store32(b, address + 4, 0xffffffffu);
+    cars_store32(b, address + 20, spin_count);
 }
 void InitializeCriticalSection(X86Context& c, std::uint8_t* b) {
     initialize_critical(b, arg(c, b, 0), 0);
@@ -302,26 +302,26 @@ void InitializeCriticalSectionAndSpinCount(X86Context& c, std::uint8_t* b) {
 }
 void EnterCriticalSection(X86Context& c, std::uint8_t* b) {
     const auto address = arg(c, b, 0);
-    const auto owner = dfd_load32(b, dfd_fs_base(c) + 0x24);
+    const auto owner = cars_load32(b, cars_fs_base(c) + 0x24);
     auto section = critical_at(address);
     section->mutex.lock();
     section->owner = owner;
     ++section->depth;
-    dfd_store32(b, address + 4, section->depth - 1);
-    dfd_store32(b, address + 8, section->depth);
-    dfd_store32(b, address + 12, owner);
+    cars_store32(b, address + 4, section->depth - 1);
+    cars_store32(b, address + 8, section->depth);
+    cars_store32(b, address + 12, owner);
     ret(c, b, 0, 1);
 }
 void LeaveCriticalSection(X86Context& c, std::uint8_t* b) {
     const auto address = arg(c, b, 0);
     auto section = critical_at(address);
     std::unique_lock guard(section->mutex, std::try_to_lock);
-    if (!guard || !section->depth || section->owner != dfd_load32(b, dfd_fs_base(c) + 0x24))
+    if (!guard || !section->depth || section->owner != cars_load32(b, cars_fs_base(c) + 0x24))
         throw std::runtime_error("LeaveCriticalSection sem posse da seção");
     if (!--section->depth) section->owner = 0;
-    dfd_store32(b, address + 4, section->depth - 1);
-    dfd_store32(b, address + 8, section->depth);
-    dfd_store32(b, address + 12, section->owner);
+    cars_store32(b, address + 4, section->depth - 1);
+    cars_store32(b, address + 8, section->depth);
+    cars_store32(b, address + 12, section->owner);
     section->mutex.unlock(); // solta uma aquisição de Enter; o guard solta o try_lock
     ret(c, b, 0, 1);
 }
@@ -361,7 +361,7 @@ void environment_strings(X86Context& c, std::uint8_t* b, bool wide) {
     rt().environment_blocks.emplace(address, wide);
     if (wide) {
         for (u32 i = 0; i < raw.size(); ++i)
-            dfd_store_n(b, address + i * 2, ansi_to_utf16(static_cast<std::uint8_t>(raw[i])), 2);
+            cars_store_n(b, address + i * 2, ansi_to_utf16(static_cast<std::uint8_t>(raw[i])), 2);
     } else {
         std::memcpy(b + address, raw.data(), bytes);
     }
@@ -393,14 +393,14 @@ void SetEnvironmentVariableA(X86Context& c, std::uint8_t* b) {
 constexpr u32 teb_tls_slots = 0xe10;
 void TlsAlloc(X86Context& c, std::uint8_t* b) {
     std::lock_guard guard(rt().tls_mutex);
-    rt().tls_tebs.insert(dfd_fs_base(c));
+    rt().tls_tebs.insert(cars_fs_base(c));
     for (u32 i = 0; i < rt().tls_slots.size(); ++i) {
         if (rt().tls_slots.test(i)) continue;
         rt().tls_slots.set(i);
-        for (const auto teb : rt().tls_tebs) dfd_store32(b, teb + teb_tls_slots + i * 4, 0);
+        for (const auto teb : rt().tls_tebs) cars_store32(b, teb + teb_tls_slots + i * 4, 0);
         return ret(c, b, i, 0);
     }
-    dfd_store32(b, dfd_fs_base(c) + 0x34, 8);
+    cars_store32(b, cars_fs_base(c) + 0x34, 8);
     ret(c, b, 0xffffffffu, 0);
 }
 void TlsFree(X86Context& c, std::uint8_t* b) {
@@ -408,31 +408,31 @@ void TlsFree(X86Context& c, std::uint8_t* b) {
     const auto index = arg(c, b, 0);
     if (index >= rt().tls_slots.size() || !rt().tls_slots.test(index)) return fail(c, b, 87, 1);
     rt().tls_slots.reset(index);
-    for (const auto teb : rt().tls_tebs) dfd_store32(b, teb + teb_tls_slots + index * 4, 0);
+    for (const auto teb : rt().tls_tebs) cars_store32(b, teb + teb_tls_slots + index * 4, 0);
     ret(c, b, 1, 1);
 }
 void TlsGetValue(X86Context& c, std::uint8_t* b) {
     std::lock_guard guard(rt().tls_mutex);
     const auto index = arg(c, b, 0);
     if (index >= rt().tls_slots.size() || !rt().tls_slots.test(index)) return fail(c, b, 87, 1);
-    const auto teb = dfd_fs_base(c);
+    const auto teb = cars_fs_base(c);
     rt().tls_tebs.insert(teb);
-    dfd_store32(b, teb + 0x34, 0);
-    ret(c, b, dfd_load32(b, teb + teb_tls_slots + index * 4), 1);
+    cars_store32(b, teb + 0x34, 0);
+    ret(c, b, cars_load32(b, teb + teb_tls_slots + index * 4), 1);
 }
 void TlsSetValue(X86Context& c, std::uint8_t* b) {
     std::lock_guard guard(rt().tls_mutex);
     const auto index = arg(c, b, 0);
     if (index >= rt().tls_slots.size() || !rt().tls_slots.test(index)) return fail(c, b, 87, 2);
-    const auto teb = dfd_fs_base(c);
+    const auto teb = cars_fs_base(c);
     rt().tls_tebs.insert(teb);
-    dfd_store32(b, teb + teb_tls_slots + index * 4, arg(c, b, 1));
+    cars_store32(b, teb + teb_tls_slots + index * 4, arg(c, b, 1));
     ret(c, b, 1, 2);
 }
 void GetStdHandle(X86Context& c, std::uint8_t* b) {
     const auto index = 0xfffffff6u - arg(c, b, 0);
     if (index >= rt().std_handles.size()) {
-        dfd_store32(b, dfd_fs_base(c) + 0x34, 87);
+        cars_store32(b, cars_fs_base(c) + 0x34, 87);
         return ret(c, b, 0xffffffffu, 1);
     }
     ret(c, b, rt().std_handles[index], 1);
@@ -452,14 +452,14 @@ void GetFileType(X86Context& c, std::uint8_t* b) {
     const auto mode = info.st_mode;
     const u32 type = S_ISREG(mode) || S_ISBLK(mode) ? 1 :
                      S_ISCHR(mode) ? 2 : S_ISFIFO(mode) || S_ISSOCK(mode) ? 3 : 0;
-    dfd_store32(b, dfd_fs_base(c) + 0x34, 0);
+    cars_store32(b, cars_fs_base(c) + 0x34, 0);
     ret(c, b, type, 1);
 }
 // A contagem fixa de handles só existia no DOS; no Win32 o valor solicitado é retornado.
 void SetHandleCount(X86Context& c, std::uint8_t* b) { ret(c, b, arg(c, b, 0), 1); }
 void store_u64(std::uint8_t* b, u32 address, std::uint64_t value) {
-    dfd_store32(b, address, static_cast<u32>(value));
-    dfd_store32(b, address + 4, static_cast<u32>(value >> 32));
+    cars_store32(b, address, static_cast<u32>(value));
+    cars_store32(b, address + 4, static_cast<u32>(value >> 32));
 }
 using ticks_100ns = std::chrono::duration<std::int64_t, std::ratio<1, 10000000>>;
 void QueryPerformanceCounter(X86Context& c, std::uint8_t* b) {
@@ -503,7 +503,7 @@ void system_time(X86Context& c, std::uint8_t* b, bool local) {
         static_cast<u32>(value.tm_hour), static_cast<u32>(value.tm_min),
         static_cast<u32>(value.tm_sec), static_cast<u32>(
             std::chrono::duration_cast<std::chrono::milliseconds>(now - second).count())};
-    for (u32 i = 0; i < 8; ++i) dfd_store_n(b, output + i * 2, fields[i], 2);
+    for (u32 i = 0; i < 8; ++i) cars_store_n(b, output + i * 2, fields[i], 2);
     ret(c, b, 0, 1);
 }
 void GetSystemTime(X86Context& c, std::uint8_t* b) { system_time(c, b, false); }
@@ -538,14 +538,14 @@ void GetCPInfo(X86Context& c, std::uint8_t* b) {
     const auto output = arg(c, b, 1);
     if (!supported_code_page(code_page(arg(c, b, 0))) || !output) return fail(c, b, 87, 2);
     std::memset(b + output, 0, 20);
-    dfd_store32(b, output, 1);
+    cars_store32(b, output, 1);
     b[output + 4] = '?';
     ret(c, b, 1, 2);
 }
 u32 conversion_length(std::uint8_t* b, u32 input, std::int32_t limit, u32 unit) {
     if (limit > 0) return static_cast<u32>(limit);
     for (u32 i = 0; i < static_cast<u32>(std::numeric_limits<std::int32_t>::max()); ++i)
-        if (!dfd_load_n(b, input + unit * i, unit)) return i + 1;
+        if (!cars_load_n(b, input + unit * i, unit)) return i + 1;
     throw std::runtime_error("String para conversão sem terminador");
 }
 void MultiByteToWideChar(X86Context& c, std::uint8_t* b) {
@@ -562,7 +562,7 @@ void MultiByteToWideChar(X86Context& c, std::uint8_t* b) {
     if (!capacity) return ret(c, b, length, 6);
     if (length > static_cast<u32>(capacity)) return fail(c, b, 122, 6);
     for (u32 i = 0; i < length; ++i)
-        dfd_store_n(b, output + i * 2, decode_byte(page, b[input + i]), 2);
+        cars_store_n(b, output + i * 2, decode_byte(page, b[input + i]), 2);
     ret(c, b, length, 6);
 }
 void WideCharToMultiByte(X86Context& c, std::uint8_t* b) {
@@ -580,7 +580,7 @@ void WideCharToMultiByte(X86Context& c, std::uint8_t* b) {
     if (capacity && length > static_cast<u32>(capacity)) return fail(c, b, 122, 8);
     bool used_default = false;
     for (u32 i = 0; i < length; ++i) {
-        const auto value = dfd_load_n(b, input + i * 2, 2);
+        const auto value = cars_load_n(b, input + i * 2, 2);
         u32 encoded = value;
         if (value >= 128) {
             encoded = 128;
@@ -593,7 +593,7 @@ void WideCharToMultiByte(X86Context& c, std::uint8_t* b) {
         }
         if (capacity) b[output + i] = static_cast<std::uint8_t>(encoded);
     }
-    if (substituted) dfd_store32(b, substituted, used_default);
+    if (substituted) cars_store32(b, substituted, used_default);
     ret(c, b, length, 8);
 }
 locale_t character_locale() {
@@ -634,8 +634,8 @@ void get_string_type(X86Context& c, std::uint8_t* b, bool wide) {
         return fail(c, b, 87, nargs);
     const auto length = conversion_length(b, input, count, wide ? 2 : 1);
     for (u32 i = 0; i < length; ++i) {
-        const auto value = wide ? dfd_load_n(b, input + i * 2, 2) : ansi_to_utf16(b[input + i]);
-        dfd_store_n(b, output + i * 2, ctype1(value), 2);
+        const auto value = wide ? cars_load_n(b, input + i * 2, 2) : ansi_to_utf16(b[input + i]);
+        cars_store_n(b, output + i * 2, ctype1(value), 2);
     }
     ret(c, b, 1, nargs);
 }
@@ -656,10 +656,10 @@ void map_string(X86Context& c, std::uint8_t* b, bool wide) {
     if (length > static_cast<u32>(capacity)) return fail(c, b, 122, 6);
     const auto locale = character_locale();
     for (u32 i = 0; i < length; ++i) {
-        const auto value = wide ? dfd_load_n(b, input + i * 2, 2) : ansi_to_utf16(b[input + i]);
+        const auto value = wide ? cars_load_n(b, input + i * 2, 2) : ansi_to_utf16(b[input + i]);
         const auto mapped = flags == 0x100 ? towlower_l(value, locale) : towupper_l(value, locale);
         if (wide) {
-            dfd_store_n(b, output + i * 2, mapped <= 0xffff ? mapped : value, 2);
+            cars_store_n(b, output + i * 2, mapped <= 0xffff ? mapped : value, 2);
         } else if (mapped < 128) {
             b[output + i] = static_cast<std::uint8_t>(mapped);
         } else {
@@ -679,7 +679,7 @@ void GetSystemInfo(X86Context& c, std::uint8_t* b) {
     if (!output) throw std::runtime_error("GetSystemInfo: ponteiro nulo");
     constexpr u32 fields[] = {0, 4096, guest_min_address, guest_max_address,
                              1, 1, 586, 65536, 6};
-    for (u32 i = 0; i < 9; ++i) dfd_store32(b, output + i * 4, fields[i]);
+    for (u32 i = 0; i < 9; ++i) cars_store32(b, output + i * 4, fields[i]);
     ret(c, b, 0, 1);
 }
 void GlobalMemoryStatus(X86Context& c, std::uint8_t* b) {
@@ -699,7 +699,7 @@ void GlobalMemoryStatus(X86Context& c, std::uint8_t* b) {
         limit32(ram + std::uint64_t(info.totalswap) * info.mem_unit),
         limit32(available + std::uint64_t(info.freeswap) * info.mem_unit),
         address_space, mapped < address_space ? address_space - static_cast<u32>(mapped) : 0u};
-    for (u32 i = 0; i < 8; ++i) dfd_store32(b, output + i * 4, fields[i]);
+    for (u32 i = 0; i < 8; ++i) cars_store32(b, output + i * 4, fields[i]);
     ret(c, b, 0, 1);
 }
 std::filesystem::path resolve_guest_path(std::string path, bool final_missing = false) {
@@ -770,8 +770,8 @@ void GetFileAttributesA(X86Context& c, std::uint8_t* b) {
     std::error_code error;
     const auto status = std::filesystem::status(path, error);
     if (path.empty() || error || !std::filesystem::exists(status)) {
-        if (rt().trace) std::cerr << "[DFD] GetFileAttributesA: caminho não encontrado: " << input << '\n';
-        dfd_store32(b, dfd_fs_base(c) + 0x34, 2);
+        if (rt().trace) std::cerr << "[CARS] GetFileAttributesA: caminho não encontrado: " << input << '\n';
+        cars_store32(b, cars_fs_base(c) + 0x34, 2);
         return ret(c, b, 0xffffffffu, 1);
     }
     const auto readonly = (status.permissions() & std::filesystem::perms::owner_write) == std::filesystem::perms::none;
@@ -779,24 +779,24 @@ void GetFileAttributesA(X86Context& c, std::uint8_t* b) {
     ret(c, b, attributes | readonly, 1);
 }
 void InterlockedIncrement(X86Context& c, std::uint8_t* b) {
-    const auto old = dfd_atomic_update(c, b, arg(c, b, 0), 4, [](u32 value) { return value + 1; });
+    const auto old = cars_atomic_update(c, b, arg(c, b, 0), 4, [](u32 value) { return value + 1; });
     ret(c, b, old + 1, 1);
 }
 void InterlockedDecrement(X86Context& c, std::uint8_t* b) {
-    const auto old = dfd_atomic_update(c, b, arg(c, b, 0), 4, [](u32 value) { return value - 1; });
+    const auto old = cars_atomic_update(c, b, arg(c, b, 0), 4, [](u32 value) { return value - 1; });
     ret(c, b, old - 1, 1);
 }
 void InterlockedExchange(X86Context& c, std::uint8_t* b) {
     const auto value = arg(c, b, 1);
-    const auto old = dfd_atomic_update(c, b, arg(c, b, 0), 4, [value](u32) { return value; });
+    const auto old = cars_atomic_update(c, b, arg(c, b, 0), 4, [value](u32) { return value; });
     ret(c, b, old, 2);
 }
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {
-#define DFD_IMPORT(dll, function, argc, convention, handler) \
+#define CARS_IMPORT(dll, function, argc, convention, handler) \
     t[lower(dll "!" #function)] = &handler;
 #include "imports.def"
-#undef DFD_IMPORT
+#undef CARS_IMPORT
 }
-}  // namespace dfd::hle
+}  // namespace cars::hle

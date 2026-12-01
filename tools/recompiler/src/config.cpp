@@ -1,7 +1,7 @@
-#include "dfd/analysis.hpp"
+#include "cars/analysis.hpp"
 #include <toml++/toml.hpp>
 #include <stdexcept>
-namespace dfd {
+namespace cars {
 Config read_config(const std::filesystem::path& path) {
     // O parser TOML oficial da dependência valida sintaxe e tipos.
     auto t=toml::parse_file(path.string()); Config c;

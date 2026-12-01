@@ -13,11 +13,11 @@
 namespace {
 std::mutex run_mutex;
 
-struct Window final : dfd::hle::WindowBackend {
+struct Window final : cars::hle::WindowBackend {
     ANativeWindow* native;
-    dfd::android::FpsMeter& fps;
+    cars::android::FpsMeter& fps;
     std::uint64_t frames = 0;
-    Window(ANativeWindow* value, dfd::android::FpsMeter& meter) : native(value), fps(meter) {}
+    Window(ANativeWindow* value, cars::android::FpsMeter& meter) : native(value), fps(meter) {}
     ~Window() override { ANativeWindow_release(native); }
     void* create(const char*, int, int, int, int) override { return native; }
     void pump() override {}
@@ -47,26 +47,26 @@ bool post(const std::uint32_t* src, unsigned width, unsigned height, void* conte
     return ANativeWindow_unlockAndPost(window) == 0;
 }
 
-std::string run(ANativeWindow* native, const std::string& path, dfd::android::FpsMeter& fps) {
+std::string run(ANativeWindow* native, const std::string& path, cars::android::FpsMeter& fps) {
     Window window(native, fps);
     if (ANativeWindow_setBuffersGeometry(native, 640, 480, WINDOW_FORMAT_RGBA_8888) != 0)
         return "CPU: falha ao configurar o buffer da tela.";
-    dfd::software::set_present(post, native);
+    cars::software::set_present(post, native);
     struct ClearPresent {
-        ~ClearPresent() { dfd::software::set_present(nullptr, nullptr); }
+        ~ClearPresent() { cars::software::set_present(nullptr, nullptr); }
     } reset;
-    setenv("DFD_VERIFY", "1", 1);
-    setenv("DFD_VERIFY_TRIANGLE", "1", 1);
-    setenv("DFD_EXPECT_MUL", "2", 1);
+    setenv("CARS_VERIFY", "1", 1);
+    setenv("CARS_VERIFY_TRIANGLE", "1", 1);
+    setenv("CARS_EXPECT_MUL", "2", 1);
     std::ostringstream details;
     struct Restore {
         std::streambuf* old;
         ~Restore() { std::cerr.rdbuf(old); }
     } restore{std::cerr.rdbuf(details.rdbuf())};
-    const int code = dfd::hle::run_guest(path.c_str(), "", window);
+    const int code = cars::hle::run_guest(path.c_str(), "", window);
     const std::string log = details.str();
     __android_log_print(code == 0 ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
-                        "DFDRecomp", "CPU (código %d): %s", code, log.c_str());
+                        "CarsRecomp", "CPU (código %d): %s", code, log.c_str());
     if (code == 0) return "CPU · triângulo verificado";
     const auto error = log.rfind("[ERRO]");
     return error == std::string::npos ? "CPU: o teste não completou. Consulte o logcat."
@@ -75,7 +75,7 @@ std::string run(ANativeWindow* native, const std::string& path, dfd::android::Fp
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_contatg_dfdrecomp_MainActivity_runSoftware(JNIEnv* env, jclass, jobject surface, jstring pe, jobject onFps) {
+Java_org_contatg_carsrecomp_MainActivity_runSoftware(JNIEnv* env, jclass, jobject surface, jstring pe, jobject onFps) {
     try {
         std::lock_guard lock(run_mutex);
         const char* path = env->GetStringUTFChars(pe, nullptr);
@@ -84,7 +84,7 @@ Java_org_contatg_dfdrecomp_MainActivity_runSoftware(JNIEnv* env, jclass, jobject
         env->ReleaseStringUTFChars(pe, path);
         auto* window = ANativeWindow_fromSurface(env, surface);
         if (!window) return env->NewStringUTF("CPU: superfície indisponível.");
-        dfd::android::FpsMeter fps(env, onFps);
+        cars::android::FpsMeter fps(env, onFps);
         return env->NewStringUTF(run(window, filename, fps).c_str());
     } catch (const std::exception& error) {
         return env->NewStringUTF(error.what());

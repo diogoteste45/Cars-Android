@@ -38,7 +38,7 @@ def main():
     run('cmake', '-S', root / 'android/cars-probe', '-B', out / 'native',
         '-DCMAKE_TOOLCHAIN_FILE=' + str(ndk / 'build/cmake/android.toolchain.cmake'),
         '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-30', '-DANDROID_STL=c++_static',
-        '-DDFD_GENERATED_DIR=' + str(gen), '-DCMAKE_BUILD_TYPE=Release')
+        '-DCARS_GENERATED_DIR=' + str(gen), '-DCMAKE_BUILD_TYPE=Release')
     run('cmake', '--build', out / 'native', '--parallel', a.jobs)
     classes, payload = out / 'classes', out / 'payload'
     if classes.exists():
@@ -47,7 +47,7 @@ def main():
     payload.mkdir(exist_ok=True)
     digest = hashlib.sha256(exe.read_bytes()).hexdigest()
     source = out / 'BuildInput.java'
-    source.write_text('package org.contatg.dfdrecomp.carsprobe; final class BuildInput {'
+    source.write_text('package org.contatg.carsrecomp.carsprobe; final class BuildInput {'
                       'static final String SHA256="' + digest + '";}', encoding='utf-8')
     java_sources = [*sorted((root / 'android/cars-probe').glob('*.java')), source]
     jar = a.android_jar.resolve()
@@ -63,9 +63,9 @@ def main():
     run(bt / 'd8', '--min-api', '30', '--lib', jar, '--output', payload, out / 'classes.jar')
     unsigned, aligned = out / 'unsigned.apk', out / 'aligned.apk'
     run(bt / 'aapt2', 'link', '-I', jar, '--manifest', root / 'android/cars-probe/AndroidManifest.xml', '-o', unsigned)
-    lib = payload / 'lib/arm64-v8a/libdfd_cars_probe.so'
+    lib = payload / 'lib/arm64-v8a/libcars_cars_probe.so'
     lib.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(out / 'native/libdfd_cars_probe.so', lib)
+    shutil.copyfile(out / 'native/libcars_cars_probe.so', lib)
     run(ndk / 'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip', '--strip-unneeded', lib)
     with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED) as archive:
         for f in payload.rglob('*'):
@@ -75,9 +75,9 @@ def main():
     key = out / 'debug.jks'
     if not key.exists():
         run('keytool', '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android',
-            '-alias', 'androiddebugkey', '-dname', 'CN=DFDRecomp Development',
+            '-alias', 'androiddebugkey', '-dname', 'CN=CarsRecomp Development',
             '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000')
-    apk = out / 'DFDRecomp-Cars-Diagnostico-ARM64.apk'
+    apk = out / 'CarsRecomp-Cars-Diagnostico-ARM64.apk'
     run(bt / 'apksigner', 'sign', '--ks', key, '--ks-pass', 'pass:android',
         '--key-pass', 'pass:android', '--out', apk, aligned)
     run(bt / 'apksigner', 'verify', '--verbose', apk)

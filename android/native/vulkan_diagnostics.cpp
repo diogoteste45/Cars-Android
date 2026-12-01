@@ -12,7 +12,7 @@
 #include <set>
 #include <vector>
 
-namespace dfd::android {
+namespace cars::android {
 namespace {
 std::string json(std::string_view value) {
     std::string out = "\"";
@@ -90,13 +90,13 @@ void VulkanDiagnostics::record(std::string_view event, std::string_view detail) 
         const auto count = write(fd_, remaining.data(), remaining.size());
         if (count < 0 && errno == EINTR) continue;
         if (count <= 0) {
-            __android_log_print(ANDROID_LOG_ERROR, "DFDRecomp", "Falha ao gravar diagnóstico: %d", errno);
+            __android_log_print(ANDROID_LOG_ERROR, "CarsRecomp", "Falha ao gravar diagnóstico: %d", errno);
             return;
         }
         remaining.remove_prefix(count);
     }
     if (fsync(fd_) != 0)
-        __android_log_print(ANDROID_LOG_ERROR, "DFDRecomp", "Falha ao sincronizar diagnóstico: %d", errno);
+        __android_log_print(ANDROID_LOG_ERROR, "CarsRecomp", "Falha ao sincronizar diagnóstico: %d", errno);
 }
 
 void VulkanDiagnostics::probe(PFN_vkGetInstanceProcAddr load) const {
@@ -129,7 +129,7 @@ void VulkanDiagnostics::probe(PFN_vkGetInstanceProcAddr load) const {
     }
 
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    app.pApplicationName = "DFDRecomp sonda";
+    app.pApplicationName = "CarsRecomp sonda";
     app.apiVersion = api;
     record("API solicitada (sonda)", version(app.apiVersion));
     VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};

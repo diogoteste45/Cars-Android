@@ -1,4 +1,4 @@
-// Teste de host do HLE D3D9 contra um MOCK do d3d9.h, usando o X86Dispatch/x86_icall/dfd_load32 REAIS do gerador.
+// Teste de host do HLE D3D9 contra um MOCK do d3d9.h, usando o X86Dispatch/x86_icall/cars_load32 REAIS do gerador.
 // Reproduz, no host, exatamente o protocolo que o código gerado usa em CALL indireto (push args, push retorno, x86_icall, checa eip_atual).
 #include "hle.hpp"
 #include <d3d9.h>
@@ -7,7 +7,7 @@
 #include <cstring>
 #include <memory>
 #include <vector>
-using namespace dfd::hle;
+using namespace cars::hle;
 #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FALHOU %s:%d: %s\n", __FILE__, __LINE__, #c); std::exit(1); } } while (0)
 
 struct MockSurface : IDirect3DSurface9 {
@@ -126,8 +126,8 @@ struct FakeWindow : WindowBackend {
 
 static u32 call_stdcall(X86Context& c, std::uint8_t* b, u32 target, std::initializer_list<u32> args, u32 ret_addr) {
     const u32 esp0 = c.esp, ebx = c.ebx, esi = c.esi, edi = c.edi, ebp = c.ebp;
-    std::vector<u32> v(args); for (auto it = v.rbegin(); it != v.rend(); ++it) { c.esp -= 4; dfd_store32(b, c.esp, *it); }
-    c.esp -= 4; dfd_store32(b, c.esp, ret_addr);
+    std::vector<u32> v(args); for (auto it = v.rbegin(); it != v.rend(); ++it) { c.esp -= 4; cars_store32(b, c.esp, *it); }
+    c.esp -= 4; cars_store32(b, c.esp, ret_addr);
     c.eip_atual = 0x40100A;                                  // o gerador grava o IP da instrução CALL antes de x86_icall
     x86_icall(c, b, target);
     CHECK(c.eip_atual == ret_addr);                          // = o `if(ctx.eip_atual != ret) x86_trap` do gerador
@@ -148,44 +148,44 @@ int main() {
     std::uint8_t* b = gs.base;
     const u32 T_CWE = alloc_thunk(rt, imp["user32.dll!createwindowexa"]), T_D3D = alloc_thunk(rt, imp["d3d9.dll!direct3dcreate9"]);
     const u32 RET = 0x401050;
-    std::memcpy(b + 0x402100, "STATIC", 7); std::memcpy(b + 0x402110, "DFD PoC D3D9", 13);   // strings no "rdata" do convidado
+    std::memcpy(b + 0x402100, "STATIC", 7); std::memcpy(b + 0x402110, "CARS PoC D3D9", 13);   // strings no "rdata" do convidado
 
     const u32 hwnd = call_stdcall(c, b, T_CWE, {0, 0x402100, 0x402110, 0x10CF0000, 100, 100, 640, 480, 0, 0, 0, 0}, RET);
-    CHECK(hwnd != 0 && hwnd < 0x100000 && win.created == 1 && win.title == "DFD PoC D3D9" && win.ww == 640);   // handle convidado, nunca ponteiro do host
+    CHECK(hwnd != 0 && hwnd < 0x100000 && win.created == 1 && win.title == "CARS PoC D3D9" && win.ww == 640);   // handle convidado, nunca ponteiro do host
     const u32 d3d = call_stdcall(c, b, T_D3D, {32}, RET);
     CHECK(d3d >= rt.heap - 0x100000 && mock && mock->ref == 1);
-    const u32 vt = dfd_load32(b, d3d);
+    const u32 vt = cars_load32(b, d3d);
     // D3DPRESENT_PARAMETERS de 32 bits no convidado (56 bytes), igual ao montado pelo PE de teste
     const u32 pp = 0x002FF000, outp = 0x002FF100;
-    const u32 f[14] = {640, 480, 22, 1, 0, 0, 1, hwnd, 1, 0, 0, 0, 0, 0}; for (int i = 0; i < 14; ++i) dfd_store32(b, pp + 4 * i, f[i]);
-    CHECK(call_stdcall(c, b, dfd_load32(b, vt + 0x40), {d3d, 0, 1, hwnd, 0x20, pp, outp}, RET) == 0);   // CreateDevice
+    const u32 f[14] = {640, 480, 22, 1, 0, 0, 1, hwnd, 1, 0, 0, 0, 0, 0}; for (int i = 0; i < 14; ++i) cars_store32(b, pp + 4 * i, f[i]);
+    CHECK(call_stdcall(c, b, cars_load32(b, vt + 0x40), {d3d, 0, 1, hwnd, 0x20, pp, outp}, RET) == 0);   // CreateDevice
     CHECK(mock->adapter == 0 && mock->type == D3DDEVTYPE_HAL && mock->flags == 0x20 && mock->focus == &win.dummy);
     CHECK(mock->pp.BackBufferWidth == 640 && mock->pp.BackBufferHeight == 480 && mock->pp.BackBufferFormat == D3DFMT_X8R8G8B8);
     CHECK(mock->pp.BackBufferCount == 1 && mock->pp.SwapEffect == D3DSWAPEFFECT_DISCARD && mock->pp.Windowed == 1 && mock->pp.hDeviceWindow == &win.dummy);
     CHECK(sizeof(D3DPRESENT_PARAMETERS) == 64 && sizeof(u32) * 14 == 56);                              // host x64 != guest x86: por isso a conversão é campo a campo
-    const u32 dev = dfd_load32(b, outp); CHECK(dev != 0 && dfd_load32(b, pp + 28) == hwnd);           // hDeviceWindow permanece o handle convidado
-    const u32 dvt = dfd_load32(b, dev); CHECK(dvt == rt.vtbl_dev && vt == rt.vtbl_d3d9);
+    const u32 dev = cars_load32(b, outp); CHECK(dev != 0 && cars_load32(b, pp + 28) == hwnd);           // hDeviceWindow permanece o handle convidado
+    const u32 dvt = cars_load32(b, dev); CHECK(dvt == rt.vtbl_dev && vt == rt.vtbl_d3d9);
     for (unsigned i = 0; i < 120; ++i) {                                                                // mesmo laço do PE de teste
         const u32 color = 0xFF000000u | ((i * 2) << 16) | (255u - i * 2);
-        CHECK(call_stdcall(c, b, dfd_load32(b, dvt + 0xAC), {dev, 0, 0, 1, color, 0x3F800000, 0}, RET) == 0);
+        CHECK(call_stdcall(c, b, cars_load32(b, dvt + 0xAC), {dev, 0, 0, 1, color, 0x3F800000, 0}, RET) == 0);
         CHECK(mock->dev->last == color && mock->dev->last_flags == 1);
-        CHECK(call_stdcall(c, b, dfd_load32(b, dvt + 0x44), {dev, 0, 0, 0, 0}, RET) == 0);
+        CHECK(call_stdcall(c, b, cars_load32(b, dvt + 0x44), {dev, 0, 0, 0, 0}, RET) == 0);
     }
     CHECK(mock->dev->clears == 120 && mock->dev->presents == 120 && rt.presents == 120 && rt.verified == 120 && win.pumped == 120);
     auto invoke = [&](u32 self, unsigned slot, std::initializer_list<u32> args) {
-        return call_stdcall(c, b, dfd_load32(b, dfd_load32(b, self) + 4 * slot), args, RET);
+        return call_stdcall(c, b, cars_load32(b, cars_load32(b, self) + 4 * slot), args, RET);
     };
     CHECK(invoke(dev, 26, {dev, 128, D3DUSAGE_DYNAMIC, 0x44, D3DPOOL_DEFAULT, outp, 0}) == D3D_OK);
-    const u32 vb = dfd_load32(b, outp);
+    const u32 vb = cars_load32(b, outp);
     const u32 rejected = static_cast<u32>(D3DERR_INVALIDCALL);
     CHECK(invoke(vb, 11, {vb, 120, 12, outp, 0}) == rejected);
     CHECK(invoke(vb, 11, {vb, 4, 8, outp, D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE}) == rejected);
     CHECK(invoke(vb, 11, {vb, 4, 8, outp, D3DLOCK_DISCARD}) == D3D_OK);
-    const u32 shadow = dfd_load32(b, outp);
+    const u32 shadow = cars_load32(b, outp);
     CHECK(shadow >= 0x10000000 && shadow < rt.heap_end);
-    CHECK(dfd_load32(b, shadow) == 0 && dfd_load32(b, shadow + 4) == 0 && mock->dev->vb->locks == 0);
+    CHECK(cars_load32(b, shadow) == 0 && cars_load32(b, shadow + 4) == 0 && mock->dev->vb->locks == 0);
     CHECK(invoke(vb, 11, {vb, 4, 8, outp, 0}) == rejected);
-    dfd_store32(b, shadow, 0x12345678);
+    cars_store32(b, shadow, 0x12345678);
     CHECK(invoke(vb, 12, {vb}) == D3D_OK);
     CHECK(mock->dev->vb->bytes[4] == 0x78 && mock->dev->vb->bytes[3] == 0xCD);
     CHECK(mock->dev->vb->flags == D3DLOCK_DISCARD && mock->dev->vb->unlocks == 1);
@@ -195,13 +195,13 @@ int main() {
     CHECK(invoke(dev, 100, {dev, 0, vb, 4, 20}) == D3D_OK);
     CHECK(invoke(dev, 57, {dev, 7, 0}) == D3D_OK);
     CHECK(invoke(dev, 81, {dev, D3DPT_TRIANGLELIST, 2, 2}) == D3D_OK && mock->dev->buffered_draws == 1);
-    CHECK(invoke(vb, 2, {vb}) == 0 && dfd_load32(b, vb) == 0);
+    CHECK(invoke(vb, 2, {vb}) == 0 && cars_load32(b, vb) == 0);
     CHECK(invoke(dev, 27, {dev, 128, 0, D3DFMT_INDEX16, D3DPOOL_DEFAULT, outp, 0}) == D3D_OK);
-    const u32 ib = dfd_load32(b, outp);
+    const u32 ib = cars_load32(b, outp);
     CHECK(invoke(ib, 11, {ib, 20, 12, outp, 0}) == D3D_OK);
-    const u32 index_shadow = dfd_load32(b, outp);
-    CHECK(index_shadow >= 0x10000000 && index_shadow < rt.heap_end && !dfd_load32(b, index_shadow));
-    dfd_store32(b, index_shadow, 1);
+    const u32 index_shadow = cars_load32(b, outp);
+    CHECK(index_shadow >= 0x10000000 && index_shadow < rt.heap_end && !cars_load32(b, index_shadow));
+    cars_store32(b, index_shadow, 1);
     CHECK(invoke(ib, 12, {ib}) == D3D_OK);
     CHECK(invoke(dev, 104, {dev, ib}) == D3D_OK);
     CHECK(invoke(dev, 82, {dev, D3DPT_TRIANGLELIST, 4, 0, 4, 60, 2}) == rejected);
@@ -211,17 +211,17 @@ int main() {
     CHECK(invoke(dev, 104, {dev, 0}) == D3D_OK);
     CHECK(invoke(ib, 2, {ib}) == 0);
     // slot sem implementação -> trap explícito
-    try { call_stdcall(c, b, dfd_load32(b, dvt + 44 * 4), {dev}, RET); CHECK(false); } catch (const std::runtime_error& e) { CHECK(std::string(e.what()).find("slot 44") != std::string::npos); }
+    try { call_stdcall(c, b, cars_load32(b, dvt + 44 * 4), {dev}, RET); CHECK(false); } catch (const std::runtime_error& e) { CHECK(std::string(e.what()).find("slot 44") != std::string::npos); }
     c.esp = 0x002FFFF0;
     // this de outra interface -> erro, não UB
-    try { call_stdcall(c, b, dfd_load32(b, dvt + 0xAC), {d3d, 0, 0, 1, 0, 0, 0}, RET); CHECK(false); } catch (const std::runtime_error&) {}
+    try { call_stdcall(c, b, cars_load32(b, dvt + 0xAC), {d3d, 0, 0, 1, 0, 0, 0}, RET); CHECK(false); } catch (const std::runtime_error&) {}
     c.esp = 0x002FFFF0;
     // chamada vinda de fora do .text recompilado -> erro de proveniência
-    { c.eip_atual = 0; std::vector<u32> a{dev}; c.esp -= 8; dfd_store32(b, c.esp + 4, dev); dfd_store32(b, c.esp, RET);
-      try { c.eip_atual = 0x500000; x86_icall(c, b, dfd_load32(b, dvt + 0x08)); CHECK(false); } catch (const std::runtime_error& e) { CHECK(std::string(e.what()).find("fora do .text") != std::string::npos); } c.esp = 0x002FFFF0; }
-    CHECK(call_stdcall(c, b, dfd_load32(b, dvt + 8), {dev}, RET) == 0);        // Release do dispositivo -> 0
-    CHECK(dfd_load32(b, dev) == 0);                                            // vtbl zerada após o último Release
-    CHECK(call_stdcall(c, b, dfd_load32(b, vt + 8), {d3d}, RET) == 0);
+    { c.eip_atual = 0; std::vector<u32> a{dev}; c.esp -= 8; cars_store32(b, c.esp + 4, dev); cars_store32(b, c.esp, RET);
+      try { c.eip_atual = 0x500000; x86_icall(c, b, cars_load32(b, dvt + 0x08)); CHECK(false); } catch (const std::runtime_error& e) { CHECK(std::string(e.what()).find("fora do .text") != std::string::npos); } c.esp = 0x002FFFF0; }
+    CHECK(call_stdcall(c, b, cars_load32(b, dvt + 8), {dev}, RET) == 0);        // Release do dispositivo -> 0
+    CHECK(cars_load32(b, dev) == 0);                                            // vtbl zerada após o último Release
+    CHECK(call_stdcall(c, b, cars_load32(b, vt + 8), {d3d}, RET) == 0);
     CHECK(live_objects == 0 && rt.com.empty());
     std::puts("OK: HLE D3D9 (mock) — 120 frames, convenção stdcall, conversão de PP, handles, traps");
 }

@@ -42,8 +42,8 @@ jobs:
         shell: bash
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target dfdrecomp --parallel 2
-          ./build/dfdrecomp --emit upstream-result/d3d9-triangle.exe configs/example.toml \
+          cmake --build build --target carsrecomp --parallel 2
+          ./build/carsrecomp --emit upstream-result/d3d9-triangle.exe configs/example.toml \
             upstream-result/relatorio.json upstream-gen
           cp upstream-gen/instrucoes_nao_suportadas.txt upstream-result/
           wc -l upstream-result/instrucoes_nao_suportadas.txt
@@ -51,6 +51,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DFDRecomp-D3D9-Upstream-PE32
+          name: CarsRecomp-D3D9-Upstream-PE32
           path: upstream-result/
           if-no-files-found: error

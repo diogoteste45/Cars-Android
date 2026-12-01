@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-namespace dfd::hle {
+namespace cars::hle {
 Runtime* g_rt = nullptr;
 std::string lower(std::string s) { for (auto& c : s) c = char(std::tolower(static_cast<unsigned char>(c))); return s; }
 namespace {
@@ -16,15 +16,15 @@ Runtime& rt() { return *g_rt; }
 std::string hx(u32 v) { char b[16]; std::snprintf(b, sizeof b, "%08X", v); return b; }
 
 // ---- convenção x86 (stdcall): argumentos na pilha do convidado; [esp] = retorno; o callee desempilha 4 + 4*n.
-u32 arg(X86Context& c, std::uint8_t* b, unsigned i) { return dfd_load32(b, c.esp + 4 + 4 * i); }
+u32 arg(X86Context& c, std::uint8_t* b, unsigned i) { return cars_load32(b, c.esp + 4 + 4 * i); }
 void ret(X86Context& c, std::uint8_t* b, u32 eax, unsigned nargs) {
-    c.eax = eax; c.eip_atual = dfd_load32(b, c.esp); c.esp += 4 + 4 * nargs;   // espelha o RET imm16 do gerador
+    c.eax = eax; c.eip_atual = cars_load32(b, c.esp); c.esp += 4 + 4 * nargs;   // espelha o RET imm16 do gerador
 }
 void enter(X86Context& c, const char* name) {         // c.eip_atual == endereço da instrução CALL no convidado
     auto& r = rt();
     if (r.text_end && (c.eip_atual < r.text_begin || c.eip_atual >= r.text_end))
         throw std::runtime_error(std::string("HLE ") + name + " chamado fora do .text recompilado, eip=0x" + hx(c.eip_atual));
-    if (r.trace) std::fprintf(stderr, "[DFD] %-32s call-site=0x%s esp=0x%s\n", name, hx(c.eip_atual).c_str(), hx(c.esp).c_str());
+    if (r.trace) std::fprintf(stderr, "[CARS] %-32s call-site=0x%s esp=0x%s\n", name, hx(c.eip_atual).c_str(), hx(c.esp).c_str());
 }
 void read_guest(std::uint8_t* b, u32 addr, void* dst, std::size_t n) {
     if (std::uint64_t{addr} + n > (std::uint64_t{1} << 32)) throw std::runtime_error("leitura fora do espaço convidado");
@@ -49,10 +49,10 @@ u32 make_object(ComObject::Kind kind, void* real) {   // 8 bytes no convidado: [
     auto& r = rt();
     if (r.heap + 8 > r.heap_end) throw std::runtime_error("heap do convidado esgotado");
     const u32 g = r.heap; r.heap += 8;
-    dfd_store32(r.base, g, kind == ComObject::D3D9 ? r.vtbl_d3d9 :
+    cars_store32(r.base, g, kind == ComObject::D3D9 ? r.vtbl_d3d9 :
                       kind == ComObject::Device ? r.vtbl_dev :
                       kind == ComObject::VertexBuffer ? r.vtbl_vb : r.vtbl_ib);
-    dfd_store32(r.base, g + 4, 0);
+    cars_store32(r.base, g + 4, 0);
     r.com[g] = {kind, real};
     return g;
 }
@@ -80,7 +80,7 @@ void com_release(X86Context& c, std::uint8_t* b) {
     auto it = rt().com.find(g);
     if (it == rt().com.end()) throw std::runtime_error("Release em objeto desconhecido");
     const ULONG n = static_cast<IUnknown*>(it->second.real)->Release();
-    if (--it->second.guest_refs == 0) { dfd_store32(b, g, 0); rt().com.erase(it); }     // vtbl zerada: uso após Release vira trap, não UB silencioso
+    if (--it->second.guest_refs == 0) { cars_store32(b, g, 0); rt().com.erase(it); }     // vtbl zerada: uso após Release vira trap, não UB silencioso
     ret(c, b, static_cast<u32>(n), 1);
 }
 
@@ -116,8 +116,8 @@ void d3d9_create_device(X86Context& c, std::uint8_t* b) {
         g.MultiSampleType = h.MultiSampleType; g.SwapEffect = h.SwapEffect; g.Windowed = h.Windowed;
         g.PresentationInterval = h.PresentationInterval;                                       // hDeviceWindow permanece o handle convidado
         write_guest(b, pp_g, &g, sizeof g);
-        dfd_store32(b, out_g, make_object(ComObject::Device, dev));                          // só o endereço convidado vai para a memória do convidado
-    } else dfd_store32(b, out_g, 0);
+        cars_store32(b, out_g, make_object(ComObject::Device, dev));                          // só o endereço convidado vai para a memória do convidado
+    } else cars_store32(b, out_g, 0);
     ret(c, b, static_cast<u32>(hr), 7);
 }
 
@@ -187,7 +187,7 @@ void dev_clear(X86Context& c, std::uint8_t* b) {
     std::vector<D3DRECT> rects(count);
     if (count) read_guest(b, rects_g, rects.data(), count * sizeof(D3DRECT));
     if (flags & D3DCLEAR_TARGET) rt().last_color = color;
-    if (rt().trace) std::fprintf(stderr, "[DFD]   Clear flags=0x%x color=0x%08X z=%g\n", flags, color, z);
+    if (rt().trace) std::fprintf(stderr, "[CARS]   Clear flags=0x%x color=0x%08X z=%g\n", flags, color, z);
     ret(c, b, static_cast<u32>(dev->Clear(count, count ? rects.data() : nullptr, flags, color, z, stencil)), 7);
 }
 // ---- Present(this, pSrc, pDst, hDestWindowOverride, pDirtyRegion)  [5 dwords]
@@ -205,13 +205,13 @@ void dev_present(X86Context& c, std::uint8_t* b) {
         u32 triangle = 0;
         if (!read_pixels(dev, px, r.verify_triangle ? &triangle : nullptr, r.verify_indexed_quad)) throw std::runtime_error("verificação: leitura do back buffer falhou");
         const u32 want = r.expect_mul ? (0xFF000000u | ((r.presents * r.expect_mul) << 16) | (255u - r.presents * r.expect_mul)) : r.last_color;
-        if (r.trace || r.presents % 30 == 0) std::fprintf(stderr, "[DFD] frame %u: pixel(0,0)=0x%06X esperado=0x%06X cor-do-Clear=0x%06X\n", r.presents, px & 0xFFFFFF, want & 0xFFFFFF, r.last_color & 0xFFFFFF);
+        if (r.trace || r.presents % 30 == 0) std::fprintf(stderr, "[CARS] frame %u: pixel(0,0)=0x%06X esperado=0x%06X cor-do-Clear=0x%06X\n", r.presents, px & 0xFFFFFF, want & 0xFFFFFF, r.last_color & 0xFFFFFF);
         if ((px & 0xFFFFFF) != (want & 0xFFFFFF) || (r.last_color & 0xFFFFFF) != (want & 0xFFFFFF))
             throw std::runtime_error("verificação: pixel/cor divergem do esperado no frame " + std::to_string(r.presents));
         if (r.verify_triangle && (triangle & 0xFFFFFF) != 0x00FF00)
             throw std::runtime_error("O pixel interno do triângulo não ficou verde");
         if (r.verify_triangle)
-            std::fprintf(stderr, "[DFD] triângulo: fundo=0x%06X interior=0x%06X\n",
+            std::fprintf(stderr, "[CARS] triângulo: fundo=0x%06X interior=0x%06X\n",
                          px & 0xFFFFFF, triangle & 0xFFFFFF);
         ++r.verified;
     }
@@ -275,7 +275,7 @@ void register_buffer(ComObject::Kind kind, IUnknown* native, u32 length, u32 usa
     obj.usage = usage;
     obj.shadow = r.heap;
     r.heap += (length + 3u) & ~3u;
-    dfd_store32(r.base, out, guest);
+    cars_store32(r.base, out, guest);
 }
 
 void dev_create_vertex_buffer(X86Context& c, std::uint8_t* b) {
@@ -287,7 +287,7 @@ void dev_create_vertex_buffer(X86Context& c, std::uint8_t* b) {
         ret(c, b, invalid_call, 7);
         return;
     }
-    dfd_store32(b, out, 0);
+    cars_store32(b, out, 0);
     IDirect3DVertexBuffer9* vb = nullptr;
     const HRESULT hr = dev->CreateVertexBuffer(length, usage, arg(c, b, 3),
         static_cast<D3DPOOL>(arg(c, b, 4)), &vb, nullptr);
@@ -313,7 +313,7 @@ void buffer_lock(X86Context& c, std::uint8_t* b) {
     vb.lock_size = requested ? requested : vb.size - offset;
     vb.lock_flags = flags;
     std::memset(b + vb.shadow + offset, 0, vb.lock_size);
-    dfd_store32(b, out, vb.shadow + offset);
+    cars_store32(b, out, vb.shadow + offset);
     ret(c, b, D3D_OK, 5);
 }
 
@@ -344,7 +344,7 @@ void dev_create_index_buffer(X86Context& c, std::uint8_t* b) {
         ret(c, b, invalid_call, 7);
         return;
     }
-    dfd_store32(b, out, 0);
+    cars_store32(b, out, 0);
     IDirect3DIndexBuffer9* buffer = nullptr;
     const HRESULT hr = dev->CreateIndexBuffer(length, usage, D3DFMT_INDEX16,
         static_cast<D3DPOOL>(arg(c, b, 4)), &buffer, nullptr);
@@ -382,7 +382,7 @@ void dev_draw_indexed(X86Context& c, std::uint8_t* b) {
         return;
     }
     if (rt().trace || (rt().verify_indexed_quad && rt().presents == 0))
-        std::cerr << "[DFD] Índices: buffer=0x" << hx(device.index_buffer) << " offset=" << offset
+        std::cerr << "[CARS] Índices: buffer=0x" << hx(device.index_buffer) << " offset=" << offset
                   << " tipo=UINT16 count=" << count << " tamanho=" << it->second.size << '\n';
     ret(c, b, static_cast<u32>(dev->DrawIndexedPrimitive(type,
         static_cast<std::int32_t>(arg(c, b, 2)), arg(c, b, 3), arg(c, b, 4), start, primitives)), 7);
@@ -420,7 +420,7 @@ template <unsigned Iface, unsigned... I> std::array<X86Handler, sizeof...(I)> tr
 template <std::size_t N> u32 alloc_vtable(Runtime& r, const std::array<X86Handler, N>& h) {
     if (r.heap + 4 * N > r.heap_end) throw std::runtime_error("heap do convidado esgotado");
     const u32 v = r.heap; r.heap += static_cast<u32>(4 * N);
-    for (std::size_t i = 0; i < N; ++i) dfd_store32(r.base, v + static_cast<u32>(4 * i), alloc_thunk(r, h[i]));
+    for (std::size_t i = 0; i < N; ++i) cars_store32(r.base, v + static_cast<u32>(4 * i), alloc_thunk(r, h[i]));
     return v;
 }
 // Itanium ABI (Linux x64): ponteiro para método virtual = 1 + deslocamento na vtable. Confere os índices contra os headers reais.
@@ -457,7 +457,7 @@ void check_layout() {
 
 u32 alloc_thunk(Runtime& r, X86Handler h) {
     const u32 a = r.thunk; r.thunk += 16;
-    dfd_register(*r.table, a, h);                    // mesma tabela que x86_icall/dfd_lookup consultam
+    cars_register(*r.table, a, h);                    // mesma tabela que x86_icall/cars_lookup consultam
     return a;
 }
 void init_d3d9(Runtime& r, ImportTable& imports) {
@@ -495,4 +495,4 @@ void release_all(Runtime& r) {
         }
     if (g_rt == &r) g_rt = nullptr;
 }
-}  // namespace dfd::hle
+}  // namespace cars::hle

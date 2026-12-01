@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace dfd::software {
+namespace cars::software {
 namespace {
 constexpr HRESULT invalid = static_cast<HRESULT>(std::int32_t{-1});
 constexpr DWORD vertex_format = D3DFVF_XYZRHW | D3DFVF_DIFFUSE;
@@ -155,7 +155,7 @@ void set_present(Present present, void* context) {
 }
 }
 
-namespace dfd::graphics {
+namespace cars::graphics {
 // Implementação local desta interface para reaproveitar o runner PE32.
 struct DxvkD3d9::Impl {};
 DxvkD3d9::DxvkD3d9(const char*) : impl_(std::make_unique<Impl>()) {}

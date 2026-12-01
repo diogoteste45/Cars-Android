@@ -1,4 +1,4 @@
-#include "dfd_runtime.hpp"
+#include "cars_runtime.hpp"
 #include <array>
 #include <iostream>
 #include <string_view>
@@ -33,7 +33,7 @@ extern "C" void __imp__sub_00401028(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_00401030(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_00401038(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_0040100C(X86Context&, std::uint8_t*);
-void hook(X86Context& c,std::uint8_t* mem) {c.eax=99;c.eip_atual=dfd_load32(mem,c.esp);c.esp+=4;}
+void hook(X86Context& c,std::uint8_t* mem) {c.eax=99;c.eip_atual=cars_load32(mem,c.esp);c.esp+=4;}
 extern "C" void __imp__sub_00401060(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_00401065(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_0040106A(X86Context&, std::uint8_t*);
@@ -154,15 +154,15 @@ static int testar_flags_memoria() {
   ctx.cf=flags&1; ctx.pf=(flags>>2)&1; ctx.af=(flags>>4)&1;
   ctx.zf=(flags>>6)&1; ctx.sf=(flags>>7)&1; ctx.of=(flags>>11)&1;
   for(unsigned i=0;i<4;++i) mem[endereco+i]=static_cast<std::uint8_t>(dado>>(8*i));
-  dfd_store32(mem.data(),125,(eax & 0x800u)?~eax:eax);
-  if(forma==21 || forma==22) dfd_store32(mem.data(),ctx.esp,eax);
+  cars_store32(mem.data(),125,(eax & 0x800u)?~eax:eax);
+  if(forma==21 || forma==22) cars_store32(mem.data(),ctx.esp,eax);
   funcoes[forma](ctx,mem.data());
   const unsigned resultado=ctx.cf|(ctx.pf<<2)|(ctx.af<<4)|(ctx.zf<<6)|(ctx.sf<<7)|(ctx.of<<11);
-  std::cout<<ctx.eax<<' '<<dfd_load_n(mem.data(),endereco,4)<<' '<<resultado<<' '<<ctx.ebx<<' '<<ctx.esp
+  std::cout<<ctx.eax<<' '<<cars_load_n(mem.data(),endereco,4)<<' '<<resultado<<' '<<ctx.ebx<<' '<<ctx.esp
            <<' '<<ctx.esi<<' '<<ctx.edi<<' '<<ctx.ecx<<' '<<unsigned(ctx.df)
-           <<' '<<dfd_load32(mem.data(),125)<<' '<<dfd_load32(mem.data(),121)
-           <<' '<<dfd_load32(mem.data(),129)<<' '<<dfd_load32(mem.data(),117);
-  for(unsigned i=0;i<32;i+=4) std::cout<<' '<<dfd_load32(mem.data(),i);
+           <<' '<<cars_load32(mem.data(),125)<<' '<<cars_load32(mem.data(),121)
+           <<' '<<cars_load32(mem.data(),129)<<' '<<cars_load32(mem.data(),117);
+  for(unsigned i=0;i<32;i+=4) std::cout<<' '<<cars_load32(mem.data(),i);
   std::cout<<'\n';
  }
  return 0;
@@ -172,11 +172,11 @@ extern "C" void __imp__sub_004011AE(X86Context&, std::uint8_t*);
 static int testar_salto() {
  std::array<std::uint8_t,256> mem{};
  X86Dispatch table;
- dfd_registrar_funcoes(table);
+ cars_registrar_funcoes(table);
  X86Context ctx{};
  ctx.dispatch=&table;ctx.esp=32;ctx.ebx=101;
- dfd_store32(mem.data(),ctx.esp,0x400ff0);
- dfd_store32(mem.data(),ctx.ebx,0x4010a0);
+ cars_store32(mem.data(),ctx.esp,0x400ff0);
+ cars_store32(mem.data(),ctx.ebx,0x4010a0);
  __imp__sub_004011AE(ctx,mem.data());
  std::cout<<ctx.eax<<' '<<ctx.eip_atual<<' '<<ctx.esp<<' '<<ctx.ebx<<'\n';
  return 0;
@@ -203,10 +203,10 @@ extern "C" void __imp__sub_00401340(X86Context&, std::uint8_t*);
 static int testar_retorno_redirecionado() {
  std::array<std::uint8_t,256> mem{};
  X86Dispatch table;
- dfd_registrar_funcoes(table);
+ cars_registrar_funcoes(table);
  X86Context ctx{};
  ctx.dispatch=&table; ctx.esp=32;
- dfd_store32(mem.data(),ctx.esp,0x400ff0);
+ cars_store32(mem.data(),ctx.esp,0x400ff0);
  __imp__sub_00401340(ctx,mem.data());
  if(ctx.eip_atual!=0x401360 || ctx.esp!=32) return 1;
  x86_icall(ctx,mem.data(),ctx.eip_atual);
@@ -219,13 +219,13 @@ extern "C" void __imp__sub_00401380(X86Context&, std::uint8_t*);
 static int testar_divisao_de_bloco() {
  std::array<std::uint8_t,256> mem{};
  X86Dispatch table;
- dfd_registrar_funcoes(table);
+ cars_registrar_funcoes(table);
  for(const auto [fn,zf] : std::array<std::pair<X86Handler,unsigned>,4>{{
       {__imp__sub_00401368,0}, {__imp__sub_00401378,0},
       {__imp__sub_00401380,0}, {__imp__sub_00401380,1}}}) {
   X86Context ctx{};
   ctx.dispatch=&table; ctx.esp=32; ctx.zf=zf;
-  dfd_store32(mem.data(),ctx.esp,0x400ff0);
+  cars_store32(mem.data(),ctx.esp,0x400ff0);
   fn(ctx,mem.data());
   std::cout<<ctx.eax<<' '<<ctx.eip_atual<<' '<<ctx.esp<<' '<<unsigned(ctx.zf)<<'\n';
  }
@@ -240,12 +240,12 @@ static int testar_x87() {
   ctx.esp=32; ctx.ebx=96; ctx.eax=0xabcdef00;
   const auto init=[&](unsigned off,double value) {
    const auto bits=std::bit_cast<std::uint64_t>(value);
-   dfd_store32(mem.data(),96+off,std::uint32_t(bits));
-   dfd_store32(mem.data(),100+off,std::uint32_t(bits>>32));
+   cars_store32(mem.data(),96+off,std::uint32_t(bits));
+   cars_store32(mem.data(),100+off,std::uint32_t(bits>>32));
   };
   init(0,first); init(8,second); init(16,third); init(32,reference);
   __imp__sub_00401390(ctx,mem.data());
-  const auto bits=std::uint64_t(dfd_load32(mem.data(),120))|(std::uint64_t(dfd_load32(mem.data(),124))<<32);
+  const auto bits=std::uint64_t(cars_load32(mem.data(),120))|(std::uint64_t(cars_load32(mem.data(),124))<<32);
   std::cout<<ctx.eax<<' '<<bits<<' '<<unsigned(ctx.x87_used)<<' '<<ctx.esp<<'\n';
  }
  return 0;
@@ -299,8 +299,8 @@ for (const auto zf : {0,1}) {
     if(cmov.eax!=(zf ? 0xabcd5678u : 0xabcd1234u) ||
        cmov.edx!=(zf ? 7u : 0xabcd1234u) || cmov.cf!=1 || cmov.zf!=zf) return 42;
 }
-X86Dispatch table;dfd_registrar_funcoes(table);X86Context indirect;indirect.dispatch=&table;indirect.esp=32;indirect.eax=0x4010a0;__imp__sub_00401120(indirect,mem.data());if(indirect.eax!=41 || indirect.esp!=36)return 9;
-dfd_register(table,0x4010a0,&hook);X86Context patch;patch.dispatch=&table;patch.esp=32;__imp__sub_00401080(patch,mem.data());if(patch.eax!=100 || patch.esp!=36)return 10;
+X86Dispatch table;cars_registrar_funcoes(table);X86Context indirect;indirect.dispatch=&table;indirect.esp=32;indirect.eax=0x4010a0;__imp__sub_00401120(indirect,mem.data());if(indirect.eax!=41 || indirect.esp!=36)return 9;
+cars_register(table,0x4010a0,&hook);X86Context patch;patch.dispatch=&table;patch.esp=32;__imp__sub_00401080(patch,mem.data());if(patch.eax!=100 || patch.esp!=36)return 10;
 X86Context missing;missing.dispatch=&table;missing.esp=32;missing.eax=0x123;try {__imp__sub_00401120(missing,mem.data());return 11;} catch(const std::runtime_error&) {if(missing.eip_atual!=0x123)return 12;}
 try {__imp__sub_004010C0(call,mem.data());return 6;} catch(const std::runtime_error&) {if(call.eip_atual!=0x4010c0)return 7;}
 try {__imp__sub_00401020(c,mem.data());return 2;} catch(const std::runtime_error&) {if(c.eip_atual!=0x401020)return 3;}return 0;}

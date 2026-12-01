@@ -1,7 +1,7 @@
-// dfd_poc_run <jogo.exe> <libdxvk_d3d9.so>: mapeia o PE32 no espaço convidado, liga as importações ao dispatch e executa o entry recompilado.
+// cars_poc_run <jogo.exe> <libdxvk_d3d9.so>: mapeia o PE32 no espaço convidado, liga as importações ao dispatch e executa o entry recompilado.
 #include "hle.hpp"
 #include "import_abi.hpp"
-#include "dfd/pe.hpp"
+#include "cars/pe.hpp"
 #include "dxvk_d3d9.hpp"
 #include <algorithm>
 #include <cstdlib>
@@ -32,7 +32,7 @@ void signal_snapshot(int number, siginfo_t* info, void*) {
             for (unsigned i = width; i > 0; --i)
                 *cursor++ = "0123456789abcdef"[(value >> ((i - 1) * 4)) & 15];
         };
-        append("[DFD] Snapshot Linux");
+        append("[CARS] Snapshot Linux");
         hex(" sinal=0x", static_cast<unsigned>(number), 2);
         if (number != SIGUSR1 && info) hex(" host_va=0x", reinterpret_cast<std::uintptr_t>(info->si_addr), sizeof(std::uintptr_t) * 2);
         hex(" EIP=0x", ctx->eip_atual, 8);
@@ -89,7 +89,7 @@ std::uint32_t address_from_env(const char* key) {
     return static_cast<std::uint32_t>(value);
 }
 void trace_winmain(X86Context& ctx, std::uint8_t* base) {
-    const auto& rt = *dfd::hle::g_rt;
+    const auto& rt = *cars::hle::g_rt;
     if (ctx.eip_atual == rt.winmain_callsite) {
         std::cerr << "[MARCO A] WinMain 0x" << std::hex << rt.winmain_address
                   << " chamado de 0x" << rt.winmain_callsite << std::dec << '\n';
@@ -98,8 +98,8 @@ void trace_winmain(X86Context& ctx, std::uint8_t* base) {
     rt.winmain(ctx, base);
 }
 void trace_missing(const X86Context& ctx, const std::uint8_t* base, std::uint32_t target) {
-    const auto& rt = *dfd::hle::g_rt;
-    std::cerr << "[DFD] Alvo indireto 0x" << std::hex << target << " desde 0x" << ctx.eip_atual << std::dec;
+    const auto& rt = *cars::hle::g_rt;
+    std::cerr << "[CARS] Alvo indireto 0x" << std::hex << target << " desde 0x" << ctx.eip_atual << std::dec;
     for (const auto& section : rt.code_regions) {
         if (target < section.first || target >= section.end) continue;
         const auto offset = target - section.first;
@@ -119,28 +119,28 @@ void trace_missing(const X86Context& ctx, const std::uint8_t* base, std::uint32_
     std::cerr << ", fora das seções executáveis do PE\n";
 }
 void trace_return(const X86Context& ctx, std::uint32_t callsite, std::uint32_t expected) {
-    std::cerr << "[DFD] RET de CALL em 0x" << std::hex << callsite << " esperava 0x" << expected
+    std::cerr << "[CARS] RET de CALL em 0x" << std::hex << callsite << " esperava 0x" << expected
               << " mas seguiu para 0x" << ctx.eip_atual << " (ESP=0x" << ctx.esp << ')'
               << std::dec << '\n';
 }
 void trace_api(const X86Context& ctx, std::uint32_t target) {
-    const auto& labels = dfd::hle::g_rt->api_labels;
+    const auto& labels = cars::hle::g_rt->api_labels;
     const auto it = labels.find(target);
     if (it == labels.end()) return;
     std::cerr << "[API] " << it->second;
     log_registers(ctx);
 }
 void missing_import(X86Context& ctx, std::uint8_t* base) {
-    const auto& pending = dfd::hle::g_rt->unresolved_imports;
+    const auto& pending = cars::hle::g_rt->unresolved_imports;
     const auto it = pending.find(ctx.indirect_target);
     if (it == pending.end()) throw std::runtime_error("Thunk de importação sem identificação");
-    if (dfd::hle::g_rt->lenient_imports) {
-        const auto key = dfd::hle::lower(it->second);
-        for (const auto& abi : dfd::hle::import_abi) {
-            if (dfd::hle::lower(std::string(abi.name)) != key) continue;
+    if (cars::hle::g_rt->lenient_imports) {
+        const auto key = cars::hle::lower(it->second);
+        for (const auto& abi : cars::hle::import_abi) {
+            if (cars::hle::lower(std::string(abi.name)) != key) continue;
             std::cerr << "[FALTA] " << it->second << " (chamado de 0x" << std::hex
                       << ctx.eip_atual << std::dec << ")\n";
-            dfd::hle::return_missing_import(ctx, base, abi);
+            cars::hle::return_missing_import(ctx, base, abi);
             return;
         }
     }
@@ -149,8 +149,8 @@ void missing_import(X86Context& ctx, std::uint8_t* base) {
 }
 }
 
-int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBackend& window, bool lenient_imports) {
-    using namespace dfd;
+int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBackend& window, bool lenient_imports) {
+    using namespace cars;
     try {
         const auto pe = Pe::load(pe_path);
         hle::GuestSpace gs;
@@ -179,14 +179,14 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
             throw std::runtime_error("Imagem PE sobrepõe o TEB, PEB ou a pilha do convidado");
         gs.map_rw(teb, stack_limit - teb);
         gs.map_rw(stack_limit, stack_base - stack_limit);
-        dfd_store32(rt.base, teb + 0x00, 0xffffffffu);          // fim da cadeia de registros SEH
-        dfd_store32(rt.base, teb + 0x04, stack_base);
-        dfd_store32(rt.base, teb + 0x08, stack_limit);
-        dfd_store32(rt.base, teb + 0x18, teb);
-        dfd_store32(rt.base, teb + 0x20, 4);                  // ID do processo convidado
-        dfd_store32(rt.base, teb + 0x24, 8);                  // ID da thread inicial
-        dfd_store32(rt.base, teb + 0x30, peb);
-        dfd_store32(rt.base, peb + 0x08, pe.image_base);
+        cars_store32(rt.base, teb + 0x00, 0xffffffffu);          // fim da cadeia de registros SEH
+        cars_store32(rt.base, teb + 0x04, stack_base);
+        cars_store32(rt.base, teb + 0x08, stack_limit);
+        cars_store32(rt.base, teb + 0x18, teb);
+        cars_store32(rt.base, teb + 0x20, 4);                  // ID do processo convidado
+        cars_store32(rt.base, teb + 0x24, 8);                  // ID da thread inicial
+        cars_store32(rt.base, teb + 0x30, peb);
+        cars_store32(rt.base, peb + 0x08, pe.image_base);
         gs.map_rw(rt.heap, rt.heap_end - rt.heap);             // objetos COM e vtables
         if (pe.image_base < rt.heap_arena_end && u64(pe.image_base) + pe.image_size > rt.heap_arena_begin)
             throw std::runtime_error("Imagem PE sobrepõe a arena dos heaps convidados");
@@ -198,16 +198,16 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
         std::memcpy(rt.base + rt.command_line, command_line.c_str(), command_line.size() + 1);
         rt.heap += static_cast<u32>((command_line.size() + 16) & ~std::size_t{15});
         auto table = std::make_unique<X86Dispatch>();          // 8 MiB: fora da pilha do host
-        dfd_registrar_funcoes(*table);                         // funções geradas, por endereço x86
+        cars_registrar_funcoes(*table);                         // funções geradas, por endereço x86
         rt.table = table.get();
 
         rt.window = &window;
         graphics::DxvkD3d9 backend(library_path);
         rt.create_d3d9 = [&](unsigned sdk) -> void* { return backend.create_instance(sdk); };
-        rt.trace = std::getenv("DFD_TRACE") != nullptr; rt.verify = std::getenv("DFD_VERIFY") != nullptr;
-        rt.verify_triangle = rt.verify && std::getenv("DFD_VERIFY_TRIANGLE") != nullptr;
-        rt.verify_indexed_quad = rt.verify && std::getenv("DFD_VERIFY_INDEXED_QUAD") != nullptr;
-        if (const char* m = std::getenv("DFD_EXPECT_MUL")) rt.expect_mul = std::atoi(m);
+        rt.trace = std::getenv("CARS_TRACE") != nullptr; rt.verify = std::getenv("CARS_VERIFY") != nullptr;
+        rt.verify_triangle = rt.verify && std::getenv("CARS_VERIFY_TRIANGLE") != nullptr;
+        rt.verify_indexed_quad = rt.verify && std::getenv("CARS_VERIFY_INDEXED_QUAD") != nullptr;
+        if (const char* m = std::getenv("CARS_EXPECT_MUL")) rt.expect_mul = std::atoi(m);
 
         struct Cleanup {
             hle::Runtime& rt;
@@ -237,14 +237,14 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
                 auto [thunk, inserted] = rt.import_thunks.try_emplace(it->first, 0);
                 if (inserted) thunk->second = hle::alloc_thunk(rt, it->second);
                 if (rt.trace) rt.api_labels.try_emplace(thunk->second, imp.dll + "!" + imp.name);
-                dfd_store32(rt.base, imp.iat_va, thunk->second);
+                cars_store32(rt.base, imp.iat_va, thunk->second);
                 continue;
             }
             const auto thunk = hle::alloc_thunk(rt, &missing_import);
             const auto name = imp.dll + "!" + imp.name;
             rt.unresolved_imports.emplace(thunk, name);
             if (rt.trace) rt.api_labels.emplace(thunk, name);
-            dfd_store32(rt.base, imp.iat_va, thunk);
+            cars_store32(rt.base, imp.iat_va, thunk);
         }
 
         X86Context ctx; ctx.dispatch = table.get(); ctx.fs_base = teb;
@@ -254,21 +254,21 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
             ctx.observe_return = &trace_return;
         }
         constexpr u32 sentinel = 0x7EFF0000;
-        ctx.esp = stack_base - 0x10 - 4; dfd_store32(rt.base, ctx.esp, sentinel);
-        rt.winmain_address = address_from_env("DFD_WINMAIN_VA");
-        rt.winmain_callsite = address_from_env("DFD_WINMAIN_CALLSITE");
+        ctx.esp = stack_base - 0x10 - 4; cars_store32(rt.base, ctx.esp, sentinel);
+        rt.winmain_address = address_from_env("CARS_WINMAIN_VA");
+        rt.winmain_callsite = address_from_env("CARS_WINMAIN_CALLSITE");
         if (rt.winmain_address || rt.winmain_callsite) {
             if (!rt.winmain_address || !rt.winmain_callsite)
                 throw std::runtime_error("Sondagem do WinMain exige endereço e origem da chamada");
-            rt.winmain = dfd_lookup(ctx, rt.winmain_address);
+            rt.winmain = cars_lookup(ctx, rt.winmain_address);
             if (!rt.winmain) throw std::runtime_error("WinMain da sondagem sem função gerada");
-            dfd_register(*table, rt.winmain_address, &trace_winmain);
+            cars_register(*table, rt.winmain_address, &trace_winmain);
         }
-        auto entry = dfd_lookup(ctx, pe.image_base + pe.entry_rva);
+        auto entry = cars_lookup(ctx, pe.image_base + pe.entry_rva);
         if (!entry) throw std::runtime_error("entry sem função gerada");
         int code = 0;
         try {
-            if (rt.trace) std::cerr << "[DFD] Entrada PE 0x" << std::hex << pe.image_base + pe.entry_rva
+            if (rt.trace) std::cerr << "[CARS] Entrada PE 0x" << std::hex << pe.image_base + pe.entry_rva
                                     << std::dec << ", imports sem HLE=" << rt.unresolved_imports.size() << '\n';
 #ifndef __ANDROID__
             const GuestSignalProbe signals(rt.trace ? &ctx : nullptr);
@@ -279,13 +279,13 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
             code = static_cast<int>(ctx.eax);
         } catch (const hle::GuestExit& e) { code = e.code; }
         catch (const std::exception&) {
-            std::cerr << "[DFD] Estado na interrupção:";
+            std::cerr << "[CARS] Estado na interrupção:";
             log_registers(ctx);
             throw;
         }
-        std::cerr << "[DFD] Presents=" << rt.presents << " verificados=" << rt.verified << " saída=" << code << '\n';
+        std::cerr << "[CARS] Presents=" << rt.presents << " verificados=" << rt.verified << " saída=" << code << '\n';
         if (rt.verify && (rt.verified != rt.presents || !rt.presents)) return 3;
-        if (const char* expected = std::getenv("DFD_EXPECT_FRAMES"); expected && rt.verify) {
+        if (const char* expected = std::getenv("CARS_EXPECT_FRAMES"); expected && rt.verify) {
             const auto count = std::strtoul(expected, nullptr, 10);
             if (rt.presents != count || rt.verified != count) {
                 std::cerr << "[ERRO] Quantidade de quadros verificados divergente. Esperado: " << count << '\n';
@@ -296,7 +296,7 @@ int dfd::hle::run_guest(const char* pe_path, const char* library_path, WindowBac
     } catch (const std::exception& e) { std::cerr << "[ERRO] " << e.what() << '\n'; return 2; }
 }
 
-#if !defined(__ANDROID__) && !defined(DFD_RUNNER_NO_MAIN)
+#if !defined(__ANDROID__) && !defined(CARS_RUNNER_NO_MAIN)
 int main(int argc, char** argv) {
     const bool lenient = argc == 4 && std::string_view(argv[3]) == "--lenient-imports";
     if (lenient) {
@@ -306,14 +306,14 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (argc != 3 && !lenient) { std::cerr << "Uso: dfd_poc_run <jogo.exe> <libdxvk_d3d9.so>\n"; return 2; }
+    if (argc != 3 && !lenient) { std::cerr << "Uso: cars_poc_run <jogo.exe> <libdxvk_d3d9.so>\n"; return 2; }
     if (setenv("DXVK_WSI_DRIVER", "SDL2", 1) != 0) {
         std::cerr << "Falha ao selecionar o backend SDL2 do DXVK Native\n";
         return 2;
     }
     try {
-        auto window = dfd::hle::make_sdl2_window();
-        return dfd::hle::run_guest(argv[1], argv[2], *window, lenient);
+        auto window = cars::hle::make_sdl2_window();
+        return cars::hle::run_guest(argv[1], argv[2], *window, lenient);
     } catch (const std::exception& e) {
         std::cerr << "[ERRO] " << e.what() << '\n';
         return 2;

@@ -18,15 +18,15 @@ replace(source, "#include <algorithm>", """#include <algorithm>
 #include <atomic>""")
 replace(source, "namespace dxvk {", """namespace dxvk {
 #ifdef __ANDROID__
-  static std::atomic<uint64_t> dfdPresentCount{0u};
+  static std::atomic<uint64_t> carsPresentCount{0u};
 
   extern "C" __attribute__((visibility("default")))
-  uint64_t dfd_dxvk_present_count() {
-    return dfdPresentCount.load(std::memory_order_relaxed);
+  uint64_t cars_dxvk_present_count() {
+    return carsPresentCount.load(std::memory_order_relaxed);
   }
 #endif""")
-replace("src/d3d9/d3d9.sym", "    dfd_dxvk_set_vulkan_proc;", """    dfd_dxvk_set_vulkan_proc;
-    dfd_dxvk_present_count;""")
+replace("src/d3d9/d3d9.sym", "    cars_dxvk_set_vulkan_proc;", """    cars_dxvk_set_vulkan_proc;
+    cars_dxvk_present_count;""")
 replace("src/dxvk/dxvk_presenter.h", "    void updateSwapChain();", """#ifdef __ANDROID__
     VkSurfaceCapabilitiesKHR m_androidCaps = {};
     bool m_reportedSuboptimal = false;
@@ -48,7 +48,7 @@ replace(source, """    if (status >= 0) {
       m_acquireStatus""", """#ifdef __ANDROID__
     const bool suboptimal = status == VK_SUBOPTIMAL_KHR || m_acquireStatus == VK_SUBOPTIMAL_KHR;
     if (status == VK_SUCCESS || status == VK_SUBOPTIMAL_KHR)
-      dfdPresentCount.fetch_add(1u, std::memory_order_relaxed);
+      carsPresentCount.fetch_add(1u, std::memory_order_relaxed);
     else
       Logger::err(str::format("vkQueuePresentKHR VkResult=", int32_t(status)));
 #endif

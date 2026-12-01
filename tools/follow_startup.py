@@ -7,7 +7,7 @@ import tempfile
 from zipfile import ZipFile
 
 TARGET = re.compile(
-    r"\[DFD\] Alvo indireto (0x[0-9a-f]+) desde (0x[0-9a-f]+), "
+    r"\[CARS\] Alvo indireto (0x[0-9a-f]+) desde (0x[0-9a-f]+), "
     r"seção ([^,\n]+), bytes divergentes do PE=0/([1-9][0-9]*)"
 )
 TRAP = re.compile(r"\[ERRO\] Instrução x86 não implementada: .*? em (\d+)\s*$", re.M)
@@ -28,7 +28,7 @@ def main():
     if not SEEDS.search(source):
         parser.error("o TOML deve declarar functions_va")
     report = ["rodada\tcódigo\talvo\torigem\tseção"]
-    with tempfile.TemporaryDirectory(prefix="dfd-follow-") as directory:
+    with tempfile.TemporaryDirectory(prefix="cars-follow-") as directory:
         work = Path(directory)
         config = work / "discovery.toml"
         for index in range(1, args.rounds + 1):
@@ -46,7 +46,7 @@ def main():
                     with bundle.open("instrucoes_nao_suportadas.txt") as inventory:
                         for row in inventory:
                             if address in row:
-                                print("[DFD] Forma no inventário: " + row.decode("utf-8", errors="replace").strip(), flush=True)
+                                print("[CARS] Forma no inventário: " + row.decode("utf-8", errors="replace").strip(), flush=True)
                                 break
             confirmed = list(TARGET.finditer(run_log))
             target = confirmed[-1] if confirmed else None
@@ -68,7 +68,7 @@ def main():
             listing = current[2].strip().rstrip(",")
             new_list = f"{listing}, 0x{value:08X}" if listing else f"0x{value:08X}"
             source = source[:current.start(2)] + new_list + source[current.end(2):]
-            print(f"[DFD] Rodada {index}: próxima semente 0x{value:08X}", flush=True)
+            print(f"[CARS] Rodada {index}: próxima semente 0x{value:08X}", flush=True)
         with ZipFile(archive, "a") as bundle:
             bundle.writestr("rodadas.tsv", "\n".join(report) + "\n")
             bundle.writestr("descoberta-final.toml", config.read_text(encoding="utf-8"))

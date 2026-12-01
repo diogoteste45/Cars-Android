@@ -1,10 +1,10 @@
 #pragma once
-#include "dfd/pe.hpp"
+#include "cars/pe.hpp"
 #include <algorithm>
 #include <initializer_list>
 namespace fixture {
-inline std::vector<dfd::u8> make() {
-    using namespace dfd; std::vector<u8> b(0xc00);
+inline std::vector<cars::u8> make() {
+    using namespace cars; std::vector<u8> b(0xc00);
     auto w16=[&](std::size_t p,u16 v){for(unsigned i=0;i<2;++i)b[p+i]=u8(v>>(8*i));};
     auto w32=[&](std::size_t p,u32 v){for(unsigned i=0;i<4;++i)b[p+i]=u8(v>>(8*i));};
     auto str=[&](std::size_t p,const char* s){while(*s)b[p++]=u8(*s++);};

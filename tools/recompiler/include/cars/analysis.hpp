@@ -1,8 +1,8 @@
 #pragma once
-#include "dfd/pe.hpp"
+#include "cars/pe.hpp"
 #include <map>
 #include <set>
-namespace dfd {
+namespace cars {
 struct Config {
     std::vector<u32> functions_va, functions_rva;
     bool scan_rdata=true, scan_relocations=true, pdata_rva12=false;
