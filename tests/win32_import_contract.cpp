@@ -76,6 +76,12 @@ int main() {
             expected=0xffffffffu; // null pointer
         } else if(key.find("advapi32.dll!reg")==0) {
             expected=6; // invalid key handle
+        } else if(key.ends_with("!createmutexa")||key.ends_with("!createeventa")) {
+            expected=runtime.next_sync_handle;
+        } else if(key.ends_with("!waitforsingleobject")||key.ends_with("!waitformultipleobjects")) {
+            expected=0xffffffffu;
+        } else if(key.ends_with("!releasemutex")||key.ends_with("!setevent")||key.ends_with("!resetevent")) {
+            expected=0;
         } else if(key.ends_with("!createwindowexa")) {
             std::memcpy(b + 0x11000, "STATIC", 7);
             set(1, 0x11000);
@@ -416,6 +422,25 @@ int main() {
     const auto ro=cars_load32(b,0x11080);
     assert(reg("regsetvalueexa",{ro,0x11020,0,4,0x11040,4})==5);
     assert(reg("regclosekey",{ro})==0);
+    std::memcpy(b+0x11000,"TestMutex",10);
+    const auto mx=invoke("createmutexa",{0,1,0x11000});
+    const auto mx2=invoke("createmutexa",{0,0,0x11000});
+    assert(mx!=mx2&&cars_load32(b,ctx.fs_base+0x34)==183);
+    assert(invoke("waitforsingleobject",{mx2,0})==0);
+    assert(invoke("releasemutex",{mx})==1&&invoke("releasemutex",{mx2})==1);
+    assert(invoke("releasemutex",{mx})==0);
+    assert(invoke("closehandle",{mx})==1&&invoke("closehandle",{mx2})==1);
+    const auto ev=invoke("createeventa",{0,0,0,0});
+    assert(invoke("waitforsingleobject",{ev,0})==258);
+    assert(invoke("setevent",{ev})==1&&invoke("waitforsingleobject",{ev,0})==0);
+    assert(invoke("waitforsingleobject",{ev,0})==258);
+    const auto manual=invoke("createeventa",{0,1,1,0});
+    cars_store32(b,0x11000,ev);cars_store32(b,0x11004,manual);
+    assert(invoke("waitformultipleobjects",{2,0x11000,0,0})==1);
+    assert(invoke("waitformultipleobjects",{2,0x11000,1,0})==258);
+    assert(invoke("setevent",{ev})==1&&invoke("waitformultipleobjects",{2,0x11000,1,0})==0);
+    assert(invoke("resetevent",{manual})==1&&invoke("waitforsingleobject",{manual,0})==258);
+    assert(invoke("closehandle",{ev})==1&&invoke("closehandle",{manual})==1);
     unsigned signatures = 0;
     for (const auto& abi : import_abi) {
         ++signatures;

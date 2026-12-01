@@ -1035,7 +1035,13 @@ void create_file(X86Context& c,std::uint8_t* b,bool wide){
 }
 void CreateFileA(X86Context& c,std::uint8_t* b){create_file(c,b,false);}
 void CreateFileW(X86Context& c,std::uint8_t* b){create_file(c,b,true);}
-void CloseHandle(X86Context& c,std::uint8_t* b){if(!rt().file_handles.erase(arg(c,b,0)))return file_fail(c,b,6,1);ret(c,b,1,1);}
+void CloseHandle(X86Context& c,std::uint8_t* b){
+    const auto h=arg(c,b,0);
+    if(rt().file_handles.erase(h))return ret(c,b,1,1);
+    std::lock_guard lock(rt().sync_mutex);
+    if(rt().sync_handles.erase(h))return ret(c,b,1,1);
+    return file_fail(c,b,6,1);
+}
 void file_io(X86Context& c,std::uint8_t* b,bool writing){
     const auto fd=guest_fd(arg(c,b,0));const auto data=arg(c,b,1),n=arg(c,b,2),done=arg(c,b,3),overlap=arg(c,b,4);
     if(!valid_buffer(done,4))return file_fail(c,b,87,5);
@@ -1155,6 +1161,85 @@ void RegQueryValueExA(X86Context& c,std::uint8_t* b){
     if(data&&length)std::memcpy(b+data,v->second.data.data(),length);
     ret(c,b,0,6);
 }
+
+// Win32 synchronization objects, scoped to the guest process.
+// Guest thread scheduling is not implemented yet; waits never pretend to succeed.
+u32 sync_tid(X86Context& c,std::uint8_t* b){return cars_load32(b,cars_fs_base(c)+0x24);}
+void sync_create(X86Context& c,std::uint8_t* b,bool event){
+    const unsigned argc=event?4:3;
+    const auto namep=arg(c,b,argc-1);
+    std::string name;
+    if(!registry_string(b,namep,name))return file_fail(c,b,87,argc);
+    std::lock_guard lock(rt().sync_mutex);
+    std::shared_ptr<Runtime::SyncObject> obj;
+    if(!name.empty()){
+        auto it=rt().sync_names.find(name);
+        if(it!=rt().sync_names.end())obj=it->second.lock();
+    }
+    const bool existed=bool(obj);
+    if(obj&&obj->event!=event)return file_fail(c,b,6,argc);
+    if(!obj){
+        obj=std::make_shared<Runtime::SyncObject>();
+        obj->event=event;
+        if(event){obj->manual=arg(c,b,1)!=0;obj->signaled=arg(c,b,2)!=0;}
+        else if(arg(c,b,1)){obj->owner=sync_tid(c,b);obj->depth=1;}
+        if(!name.empty())rt().sync_names[name]=obj;
+    }
+    const auto handle=rt().next_sync_handle++;
+    rt().sync_handles.emplace(handle,obj);
+    if(rt().trace)std::cerr<<"[SYNC] "<<(event?"event":"mutex")<<" handle=0x"<<std::hex<<handle<<std::dec<<" existing="<<existed<<"\n";
+    cars_store32(b,cars_fs_base(c)+0x34,existed?183:0);
+    ret(c,b,handle,argc);
+}
+void CreateMutexA(X86Context& c,std::uint8_t* b){sync_create(c,b,false);}
+void CreateEventA(X86Context& c,std::uint8_t* b){sync_create(c,b,true);}
+void ReleaseMutex(X86Context& c,std::uint8_t* b){
+    std::lock_guard lock(rt().sync_mutex);
+    const auto it=rt().sync_handles.find(arg(c,b,0));
+    if(it==rt().sync_handles.end()||it->second->event)return file_fail(c,b,6,1);
+    auto& o=*it->second;
+    if(!o.depth||o.owner!=sync_tid(c,b))return file_fail(c,b,288,1);
+    if(!--o.depth)o.owner=0;
+    rt().sync_cv.notify_all();ret(c,b,1,1);
+}
+void event_state(X86Context& c,std::uint8_t* b,bool signaled){
+    std::lock_guard lock(rt().sync_mutex);
+    const auto it=rt().sync_handles.find(arg(c,b,0));
+    if(it==rt().sync_handles.end()||!it->second->event)return file_fail(c,b,6,1);
+    it->second->signaled=signaled;if(signaled)rt().sync_cv.notify_all();ret(c,b,1,1);
+}
+void SetEvent(X86Context& c,std::uint8_t* b){event_state(c,b,true);}
+void ResetEvent(X86Context& c,std::uint8_t* b){event_state(c,b,false);}
+void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
+    const unsigned argc=multiple?4:2;
+    const auto count=multiple?arg(c,b,0):1u, array=multiple?arg(c,b,1):0u;
+    const auto timeout=arg(c,b,argc-1);
+    const bool all=multiple&&arg(c,b,2)!=0;
+    if(!count||count>64||(multiple&&!valid_buffer(array,count*4)))return file_fail(c,b,87,argc,0xffffffffu);
+    const auto tid=sync_tid(c,b);
+    std::unique_lock lock(rt().sync_mutex);
+    std::vector<std::shared_ptr<Runtime::SyncObject>> objects;
+    for(u32 i=0;i<count;++i){
+        const auto h=multiple?cars_load32(b,array+i*4):arg(c,b,0);
+        auto it=rt().sync_handles.find(h);
+        if(it==rt().sync_handles.end())return file_fail(c,b,6,argc,0xffffffffu);
+        if(all&&std::find(objects.begin(),objects.end(),it->second)!=objects.end())return file_fail(c,b,87,argc,0xffffffffu);
+        objects.push_back(it->second);
+    }
+    auto ready=[&](const auto& o){return o->event?o->signaled:!o->depth||o->owner==tid;};
+    auto available=[&]{return all?std::all_of(objects.begin(),objects.end(),ready):std::any_of(objects.begin(),objects.end(),ready);};
+    if(!available()){
+        if(!timeout)return ret(c,b,258,argc);
+        if(timeout==0xffffffffu)throw std::runtime_error("Infinite wait on unsignaled object: guest thread scheduler required");
+        if(!rt().sync_cv.wait_for(lock,std::chrono::milliseconds(timeout),available))return ret(c,b,258,argc);
+    }
+    auto acquire=[&](auto& o){if(o->event){if(!o->manual)o->signaled=false;}else{o->owner=tid;++o->depth;}};
+    if(all){for(auto& o:objects)acquire(o);return ret(c,b,0,argc);}
+    for(u32 i=0;i<count;++i)if(ready(objects[i])){acquire(objects[i]);return ret(c,b,i,argc);}
+    return file_fail(c,b,6,argc,0xffffffffu);
+}
+void WaitForSingleObject(X86Context& c,std::uint8_t* b){wait_objects(c,b,false);}
+void WaitForMultipleObjects(X86Context& c,std::uint8_t* b){wait_objects(c,b,true);}
 
 void InterlockedIncrement(X86Context& c, std::uint8_t* b) {
     const auto old = cars_atomic_update(c, b, arg(c, b, 0), 4, [](u32 value) { return value + 1; });

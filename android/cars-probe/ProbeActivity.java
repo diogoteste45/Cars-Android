@@ -18,7 +18,7 @@ public class ProbeActivity extends Activity {
                 if(line.startsWith("[API]"))calls++;
                 else if(line.startsWith("[ERRO]")||line.startsWith("[MEM-FAULT]")||line.startsWith("[STACK]")||line.startsWith("[EXIT]")||line.contains("Estado na interrupção")||line.startsWith("[SEH]")||line.startsWith("[FALTA]")){
                     if(errors.size()==20)errors.removeFirst();errors.addLast(line);
-                }else if(line.startsWith("[FILE]")||line.startsWith("[REG]")||line.contains("sem HLE")||line.contains("caminho não encontrado")){
+                }else if(line.startsWith("[FILE]")||line.startsWith("[REG]")||line.startsWith("[SYNC]")||line.contains("sem HLE")||line.contains("caminho não encontrado")){
                     if(files.size()==24)files.removeFirst();files.addLast(line);
                 }
                 if(tail.size()==8)tail.removeFirst();tail.addLast(line);

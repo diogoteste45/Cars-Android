@@ -10,6 +10,7 @@
 #include <memory>
 #include <filesystem>
 #include <mutex>
+#include <condition_variable>
 #include <atomic>
 #include <bitset>
 #include <chrono>
@@ -103,6 +104,12 @@ struct Runtime {
     std::map<std::string,std::map<std::string,RegistryValue>> registry_keys;
     std::map<u32,RegistryHandle> registry_handles;
     u32 next_registry_handle=0x79000000;
+    struct SyncObject {bool event=false,manual=false,signaled=false;u32 owner=0,depth=0;};
+    std::mutex sync_mutex;
+    std::condition_variable sync_cv;
+    std::map<u32,std::shared_ptr<SyncObject>> sync_handles;
+    std::map<std::string,std::weak_ptr<SyncObject>> sync_names;
+    u32 next_sync_handle=0x78000000;
     std::filesystem::path game_root;
     std::filesystem::path game_cwd;
     std::map<std::string, X86Handler> exports;
