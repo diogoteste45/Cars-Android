@@ -95,12 +95,14 @@ void com_release(X86Context& c, std::uint8_t* b) {
     const u32 g = arg(c, b, 0);
     auto it = rt().com.find(g);
     if (it == rt().com.end()) throw std::runtime_error("Release em objeto desconhecido");
-#ifdef CARS_REAL_D3D9
     if(it->second.guest_refs==1&&it->second.locked_native){
-        if(it->second.kind==ComObject::Texture)static_cast<IDirect3DTexture9*>(it->second.real)->UnlockRect(it->second.locked_level);
+        if(it->second.kind==ComObject::VertexBuffer)static_cast<IDirect3DVertexBuffer9*>(it->second.real)->Unlock();
+        else if(it->second.kind==ComObject::IndexBuffer)static_cast<IDirect3DIndexBuffer9*>(it->second.real)->Unlock();
+#ifdef CARS_REAL_D3D9
+        else if(it->second.kind==ComObject::Texture)static_cast<IDirect3DTexture9*>(it->second.real)->UnlockRect(it->second.locked_level);
         else if(it->second.kind==ComObject::Surface)static_cast<IDirect3DSurface9*>(it->second.real)->UnlockRect();
-    }
 #endif
+    }
     const ULONG n = static_cast<IUnknown*>(it->second.real)->Release();
     if (--it->second.guest_refs == 0) { cars_store32(b, g, 0); rt().com.erase(it); }     // vtbl zerada: uso após Release vira trap, não UB silencioso
     ret(c, b, static_cast<u32>(n), 1);
@@ -442,36 +444,50 @@ void buffer_lock(X86Context& c, std::uint8_t* b) {
     const u32 offset = arg(c, b, 1), requested = arg(c, b, 2);
     const u32 out = arg(c, b, 3), flags = arg(c, b, 4);
     constexpr u32 modes = D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE;
-    if (!out || vb.lock_size || offset >= vb.size || requested > vb.size - offset ||
-        (flags & ~modes) || (flags & modes) == modes ||
-        ((flags & modes) && !(vb.usage & D3DUSAGE_DYNAMIC))) {
-        ret(c, b, invalid_call, 5);
-        return;
+    // D3DLOCK_NOSYSLOCK=0x800, D3DLOCK_READONLY=0x10,
+    // D3DLOCK_DONOTWAIT=0x4000, D3DLOCK_NO_DIRTY_UPDATE=0x8000.
+    constexpr u32 allowed = modes | 0x800u | 0x10u | 0x4000u | 0x8000u;
+    const bool valid_out=out&&(!rt().mapped||rt().mapped(out,4));
+    auto finish=[&](u32 hr,const char* reason,u32 ptr=0){
+        if(valid_out)cars_store32(b,out,ptr);
+        if(rt().trace||hr)std::fprintf(stderr,"[D3D9] BufferLock %s object=0x%08x offset=%u requested=%u total=%u usage=0x%x flags=0x%x out=0x%08x guest=0x%08x hr=0x%08x\n",
+            reason,arg(c,b,0),offset,requested,vb.size,vb.usage,flags,out,ptr,hr);
+        ret(c,b,hr,5);
+    };
+    if(!valid_out||vb.locked_native||offset>=vb.size||requested>vb.size-offset||
+        (flags&~allowed)||(flags&modes)==modes||
+        ((flags&modes)&&!(vb.usage&D3DUSAGE_DYNAMIC))||
+        ((flags&0x10u)&&((flags&modes)||(vb.usage&8u))))
+        return finish(invalid_call,"invalid request");
+    const auto size=requested?requested:vb.size-offset;
+    const auto ptr=vb.shadow+offset;
+    if(!vb.shadow||(rt().mapped&&!rt().mapped(ptr,size)))return finish(invalid_call,"shadow unavailable");
+    void* native=nullptr;HRESULT hr;
+    if constexpr(Kind==ComObject::IndexBuffer)hr=static_cast<IDirect3DIndexBuffer9*>(vb.real)->Lock(offset,size,&native,flags);
+    else hr=static_cast<IDirect3DVertexBuffer9*>(vb.real)->Lock(offset,size,&native,flags);
+    if(FAILED(hr))return finish(static_cast<u32>(hr),"native rejected");
+    if(!native){
+        if constexpr(Kind==ComObject::IndexBuffer)static_cast<IDirect3DIndexBuffer9*>(vb.real)->Unlock();
+        else static_cast<IDirect3DVertexBuffer9*>(vb.real)->Unlock();
+        return finish(invalid_call,"native returned null");
     }
-    vb.lock_offset = offset;
-    vb.lock_size = requested ? requested : vb.size - offset;
-    vb.lock_flags = flags;
-    std::memset(b + vb.shadow + offset, 0, vb.lock_size);
-    cars_store32(b, out, vb.shadow + offset);
-    ret(c, b, D3D_OK, 5);
+    vb.locked_native=native;vb.lock_offset=offset;vb.lock_size=size;vb.lock_flags=flags;
+    // Preserve existing bytes on readable locks, never read a discarded range
+    // or a buffer created with D3DUSAGE_WRITEONLY.
+    if((flags&D3DLOCK_DISCARD)||(vb.usage&8u))std::memset(b+ptr,0,size);
+    else std::memcpy(b+ptr,native,size);
+    finish(D3D_OK,"native accepted",ptr);
 }
-
 template<ComObject::Kind Kind, class Native>
 void buffer_unlock(X86Context& c, std::uint8_t* b) {
     enter(c, Kind == ComObject::IndexBuffer ? "IDirect3DIndexBuffer9::Unlock" : "IDirect3DVertexBuffer9::Unlock");
-    auto& vb = object(arg(c, b, 0), Kind);
-    if (!vb.lock_size) { ret(c, b, invalid_call, 1); return; }
-    auto* real = static_cast<Native*>(vb.real);
-    void* destination = nullptr;
-    HRESULT hr = real->Lock(vb.lock_offset, vb.lock_size, &destination, vb.lock_flags);
-    if (SUCCEEDED(hr)) {
-        if (destination)
-            std::memcpy(destination, b + vb.shadow + vb.lock_offset, vb.lock_size);
-        hr = real->Unlock();
-        if (!destination && SUCCEEDED(hr)) hr = D3DERR_INVALIDCALL;
-    }
-    vb.lock_size = 0;
-    ret(c, b, static_cast<u32>(hr), 1);
+    auto& vb=object(arg(c,b,0),Kind);
+    if(!vb.locked_native||!vb.lock_size)return ret(c,b,invalid_call,1);
+    if(!(vb.lock_flags&0x10u))std::memcpy(vb.locked_native,b+vb.shadow+vb.lock_offset,vb.lock_size);
+    HRESULT hr=static_cast<Native*>(vb.real)->Unlock();
+    vb.locked_native=nullptr;vb.lock_size=0;
+    if(rt().trace||FAILED(hr))std::fprintf(stderr,"[D3D9] BufferUnlock hr=0x%08x\n",static_cast<u32>(hr));
+    ret(c,b,static_cast<u32>(hr),1);
 }
 
 void dev_create_index_buffer(X86Context& c, std::uint8_t* b) {
@@ -963,12 +979,14 @@ void release_all(Runtime& r) {
     for (auto kind : {ComObject::Surface, ComObject::Texture, ComObject::VertexDeclaration, ComObject::VertexShader, ComObject::PixelShader, ComObject::IndexBuffer, ComObject::VertexBuffer, ComObject::Device, ComObject::D3D9})
         for (auto it = r.com.begin(); it != r.com.end();) {
             if (it->second.kind != kind) { ++it; continue; }
-#ifdef CARS_REAL_D3D9
             if(it->second.locked_native){
-                if(kind==ComObject::Texture)static_cast<IDirect3DTexture9*>(it->second.real)->UnlockRect(it->second.locked_level);
+                if(kind==ComObject::VertexBuffer)static_cast<IDirect3DVertexBuffer9*>(it->second.real)->Unlock();
+                else if(kind==ComObject::IndexBuffer)static_cast<IDirect3DIndexBuffer9*>(it->second.real)->Unlock();
+#ifdef CARS_REAL_D3D9
+                else if(kind==ComObject::Texture)static_cast<IDirect3DTexture9*>(it->second.real)->UnlockRect(it->second.locked_level);
                 else if(kind==ComObject::Surface)static_cast<IDirect3DSurface9*>(it->second.real)->UnlockRect();
-            }
 #endif
+            }
             for (unsigned ref = 0; ref < it->second.guest_refs; ++ref)
                 static_cast<IUnknown*>(it->second.real)->Release();
             it = r.com.erase(it);

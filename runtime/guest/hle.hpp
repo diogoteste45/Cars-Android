@@ -121,6 +121,7 @@ struct Runtime {
         int priority=0;
     };
     u32 next_tid=12;
+    std::map<u32,std::shared_ptr<SyncObject>> threads_by_tid;
     std::function<void(X86Context&,u32,u32,u32,u32,u32,std::shared_ptr<SyncObject>)> spawn_thread;
     std::function<bool(X86Context&,u32)> defer_wait;
     std::function<void(X86Context&,u32)> sleep_thread;

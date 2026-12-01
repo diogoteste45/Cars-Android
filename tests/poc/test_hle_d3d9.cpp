@@ -26,6 +26,7 @@ struct MockBuffer : Interface {
     std::vector<std::uint8_t> bytes;
     unsigned locks = 0, unlocks = 0;
     DWORD flags = 0;
+    bool reject_next=false;
 
     explicit MockBuffer(UINT size) : bytes(size, 0xCD) { ++live_objects; }
     ~MockBuffer() { --live_objects; }
@@ -36,6 +37,7 @@ struct MockBuffer : Interface {
         CHECK(size && offset + size <= bytes.size());
         ++locks;
         flags = flag;
+        if(reject_next){reject_next=false;*out=nullptr;return D3DERR_INVALIDCALL;}
         *out = bytes.data() + offset;
         return D3D_OK;
     }
@@ -237,18 +239,24 @@ int main() {
     const u32 rejected = static_cast<u32>(D3DERR_INVALIDCALL);
     CHECK(invoke(vb, 11, {vb, 120, 12, outp, 0}) == rejected);
     CHECK(invoke(vb, 11, {vb, 4, 8, outp, D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE}) == rejected);
-    CHECK(invoke(vb, 11, {vb, 4, 8, outp, D3DLOCK_DISCARD}) == D3D_OK);
+    mock->dev->vb->reject_next=true;
+    CHECK(invoke(vb,11,{vb,4,8,outp,0x800u})==rejected&&cars_load32(b,outp)==0);
+    CHECK(invoke(vb, 11, {vb, 4, 8, outp, D3DLOCK_DISCARD | 0x800u}) == D3D_OK);
     const u32 shadow = cars_load32(b, outp);
     CHECK(shadow >= 0x10000000 && shadow < rt.heap_end);
-    CHECK(cars_load32(b, shadow) == 0 && cars_load32(b, shadow + 4) == 0 && mock->dev->vb->locks == 0);
+    CHECK(cars_load32(b, shadow) == 0 && cars_load32(b, shadow + 4) == 0 && mock->dev->vb->locks == 2);
     CHECK(invoke(vb, 11, {vb, 4, 8, outp, 0}) == rejected);
     cars_store32(b, shadow, 0x12345678);
     CHECK(invoke(vb, 12, {vb}) == D3D_OK);
     CHECK(mock->dev->vb->bytes[4] == 0x78 && mock->dev->vb->bytes[3] == 0xCD);
-    CHECK(mock->dev->vb->flags == D3DLOCK_DISCARD && mock->dev->vb->unlocks == 1);
+    CHECK(mock->dev->vb->flags == (D3DLOCK_DISCARD | 0x800u) && mock->dev->vb->unlocks == 1);
     CHECK(invoke(vb, 12, {vb}) == rejected);
     CHECK(invoke(vb, 11, {vb, 8, 0, outp, D3DLOCK_NOOVERWRITE}) == D3D_OK);
     CHECK(invoke(vb, 12, {vb}) == D3D_OK && mock->dev->vb->flags == D3DLOCK_NOOVERWRITE);
+    CHECK(invoke(vb,11,{vb,4,4,outp,0x10u|0x800u})==D3D_OK);
+    CHECK(cars_load32(b,cars_load32(b,outp))==0x12345678u);
+    cars_store32(b,cars_load32(b,outp),0);
+    CHECK(invoke(vb,12,{vb})==D3D_OK&&mock->dev->vb->bytes[4]==0x78);
     CHECK(invoke(dev, 100, {dev, 0, vb, 4, 20}) == D3D_OK);
     CHECK(invoke(dev, 57, {dev, 7, 0}) == D3D_OK);
     CHECK(invoke(dev, 81, {dev, D3DPT_TRIANGLELIST, 2, 2}) == D3D_OK && mock->dev->buffered_draws == 1);
@@ -257,7 +265,7 @@ int main() {
     const u32 ib = cars_load32(b, outp);
     CHECK(invoke(ib, 11, {ib, 20, 12, outp, 0}) == D3D_OK);
     const u32 index_shadow = cars_load32(b, outp);
-    CHECK(index_shadow >= 0x10000000 && index_shadow < rt.heap_end && !cars_load32(b, index_shadow));
+    CHECK(index_shadow >= 0x10000000 && index_shadow < rt.heap_end && cars_load32(b, index_shadow)==0xcdcdcdcdu);
     cars_store32(b, index_shadow, 1);
     CHECK(invoke(ib, 12, {ib}) == D3D_OK);
     CHECK(invoke(dev, 104, {dev, ib}) == D3D_OK);

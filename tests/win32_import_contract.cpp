@@ -700,6 +700,20 @@ int main() {
         assert(invoke("heapdestroy",{h2})==1);
         assert(runtime.heap_free_ranges.size()==runtime.heap_free_sizes.size());
     }
+    // DuplicateHandle must turn the current-thread pseudo handle into a
+    // real waitable handle, referencing the same scheduler object.
+    {
+        auto current=std::make_shared<Runtime::SyncObject>();
+        current->thread=true;current->event=true;current->manual=true;
+        current->tid=cars_load32(b,ctx.fs_base+0x24);
+        runtime.threads_by_tid[current->tid]=current;
+        assert(invoke("duplicatehandle",{0xffffffffu,0xfffffffeu,0xffffffffu,0x11100,0,0,2})==1);
+        const auto handle=cars_load32(b,0x11100);
+        assert(runtime.sync_handles.at(handle)==current);
+        assert(invoke("getexitcodethread",{handle,0x11104})==1&&cars_load32(b,0x11104)==259);
+        assert(invoke("closehandle",{handle})==1);
+        runtime.threads_by_tid.clear();
+    }
     unsigned signatures = 0;
     for (const auto& abi : import_abi) {
         ++signatures;

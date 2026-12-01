@@ -1410,7 +1410,8 @@ void GetExitCodeThread(X86Context& c,std::uint8_t* b){
 void ResumeThread(X86Context& c,std::uint8_t* b){
     auto obj=thread_handle(arg(c,b,0));
     if(!obj||obj->signaled)return file_fail(c,b,6,1,0xffffffffu);
-    auto old=obj->suspend;if(old)--obj->suspend;ret(c,b,old,1);
+    auto old=obj->suspend;if(old)--obj->suspend;
+    std::cerr<<"[THREAD] resume tid="<<obj->tid<<" previous="<<old<<"\n";ret(c,b,old,1);
 }
 void SuspendThread(X86Context& c,std::uint8_t* b){
     auto obj=thread_handle(arg(c,b,0));
@@ -1639,9 +1640,14 @@ void DuplicateHandle(X86Context& c,std::uint8_t* b){
     }else{
         std::lock_guard lock(rt().sync_mutex);
         auto it=rt().sync_handles.find(source);
-        if(it==rt().sync_handles.end())return file_fail(c,b,6,7);
-        result=rt().next_sync_handle++;rt().sync_handles.emplace(result,it->second);
-        if(flags&1)rt().sync_handles.erase(it);
+        std::shared_ptr<Runtime::SyncObject> obj;
+        if(source==0xfffffffeu){
+            auto t=rt().threads_by_tid.find(cars_load32(b,cars_fs_base(c)+0x24));
+            if(t!=rt().threads_by_tid.end())obj=t->second;
+        }else if(it!=rt().sync_handles.end())obj=it->second;
+        if(!obj)return file_fail(c,b,6,7);
+        result=rt().next_sync_handle++;rt().sync_handles.emplace(result,obj);
+        if((flags&1)&&it!=rt().sync_handles.end())rt().sync_handles.erase(it);
     }
     cars_store32(b,out,result);ret(c,b,1,7);
 }

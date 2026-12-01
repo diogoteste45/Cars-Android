@@ -145,6 +145,7 @@ public:
     t.context.observe_slot_change=parent.observe_slot_change;t.context.observe_return=parent.observe_return;
     t.context.observe_thunk=parent.observe_thunk;
     cars_store32(gs.base,top-8,end);cars_store32(gs.base,top-4,param);
+    rt.threads_by_tid[obj->tid]=obj;
     t.object=std::move(obj);t.block=block;threads.emplace(teb,std::move(t));
    };
    rt.defer_wait=[this](X86Context& c,u32 ms){
@@ -209,6 +210,8 @@ public:
   const u32 main_teb=c.fs_base;
   auto& main=threads[main_teb];main.context=c;main.context.eip_atual=entry;
   main.object=std::make_shared<Runtime::SyncObject>();main.object->tid=cars_load32(gs.base,main_teb+0x24);
+  main.object->thread=true;main.object->event=true;main.object->manual=true;
+  rt.threads_by_tid[main.object->tid]=main.object;
   while(!main.object->signaled){
    report();
    bool runnable=false;auto now=Clock::now();auto next=Clock::time_point::max();
@@ -221,6 +224,7 @@ public:
      auto& x=t.context;
      try{step(x,budget);}
      catch(const GuestThreadExit& e){finish(t,e.code);break;}
+     catch(...){c=x;std::fprintf(stderr,"[THREAD] fault tid=%u EIP=0x%08x ESP=0x%08x\n",t.object->tid,x.eip_atual,x.esp);throw;}
      if(x.eip_atual==end){finish(t,x.eax);break;}
      if(t.wait_pc&&x.eip_atual!=t.wait_pc)t.wait_pc=0;
      if(t.wake>Clock::now())break;
