@@ -677,6 +677,29 @@ int main() {
     bool terminated=false;
     try{invoke("terminateprocess",{0xffffffffu,17});}catch(const GuestExit& ex){terminated=ex.code==17;}
     assert(terminated);
+    // Indexed heap regression: mixed sizes, coalescing, moving and in-place resize.
+    {
+        const auto h=invoke("heapcreate",{0,0,4096});
+        assert(h);
+        const auto a=invoke("heapalloc",{h,8,64}), b2=invoke("heapalloc",{h,8,128}), d=invoke("heapalloc",{h,0,64});
+        assert(a&&b2&&d&&a!=b2&&b2!=d);
+        b[a]=0x7b;
+        assert(invoke("heapfree",{h,0,b2})==1);
+        assert(invoke("heaprealloc",{h,16,a,128})==a&&b[a]==0x7b);
+        assert(invoke("heaprealloc",{h,0,a,32})==a);
+        const auto moved=invoke("heaprealloc",{h,8,a,512});
+        assert(moved&&b[moved]==0x7b&&b[moved+511]==0);
+        assert(invoke("heapalloc",{h,0,4096})==0);
+        assert(invoke("heapfree",{h,0,d})==1&&invoke("heapfree",{h,0,moved})==1);
+        assert(invoke("heapdestroy",{h})==1);
+        const auto h2=invoke("heapcreate",{0,0,0});
+        std::vector<u32> ptrs;
+        for(unsigned i=0;i<512;++i){auto p=invoke("heapalloc",{h2,0,8});assert(p);ptrs.push_back(p);}
+        for(unsigned i=0;i<ptrs.size();i+=2)assert(invoke("heapfree",{h2,0,ptrs[i]})==1);
+        for(unsigned i=0;i<256;++i)assert(invoke("heapalloc",{h2,0,8}));
+        assert(invoke("heapdestroy",{h2})==1);
+        assert(runtime.heap_free_ranges.size()==runtime.heap_free_sizes.size());
+    }
     unsigned signatures = 0;
     for (const auto& abi : import_abi) {
         ++signatures;

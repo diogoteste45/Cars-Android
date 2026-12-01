@@ -220,6 +220,9 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         cars_store32(rt.base, peb + 0x08, pe.image_base);
 #ifdef CARS_REAL_D3D9
         rt.heap_end=0x11000000; // 16 MiB bounded COM/shadow arena; stops before the Win32 heap.
+#ifdef __ANDROID__
+        rt.heap_arena_end=0x21000000; // 256 MiB demand-paged Win32 heap; not precommitted.
+#endif
 #endif
         gs.map_rw(rt.heap, rt.heap_end - rt.heap);             // objetos COM e vtables
         if (pe.image_base < rt.heap_arena_end && u64(pe.image_base) + pe.image_size > rt.heap_arena_begin)

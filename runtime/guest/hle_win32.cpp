@@ -269,22 +269,85 @@ u32 heap_capacity(u32 size) {
     if (size > rt().heap_arena_end - rt().heap_arena_begin) return 0;
     return (std::max(size, 1u) + 7) & ~7u;
 }
-bool heap_has_room(u32 owner, u32 capacity, u32 credit = 0) {
-    const auto limit = rt().heap_limits.find(owner);
-    if (limit == rt().heap_limits.end() || !capacity) return false;
-    if (!limit->second) return true;
-    std::uint64_t used = 0;
-    for (const auto& [a, block] : rt().heap_blocks)
-        if (block.owner == owner) used += block.capacity;
-    return used - credit + capacity <= limit->second;
+void heap_add_range(u32 addr,u32 size) {
+    if(!size)return;
+    auto [i,ok]=rt().heap_free_ranges.emplace(addr,size);
+    if(!ok)throw std::runtime_error("duplicate heap free range");
+    rt().heap_free_sizes.emplace(size,addr);
 }
-u32 find_heap_gap(u32 capacity) {
-    auto address = rt().heap_arena_begin;
-    for (const auto& [a, block] : rt().heap_blocks) {
-        if (capacity <= a - address) return address;
-        address = a + block.capacity;
+void heap_remove_range(std::map<u32,u32>::iterator it) {
+    rt().heap_free_sizes.erase({it->second,it->first});
+    rt().heap_free_ranges.erase(it);
+}
+void heap_init_index() {
+    if(rt().heap_index_initialized)return;
+    u32 pos=rt().heap_arena_begin;
+    for(const auto& [addr,block]:rt().heap_blocks){
+        if(addr<pos||addr>rt().heap_arena_end||block.capacity>rt().heap_arena_end-addr)
+            throw std::runtime_error("invalid initial heap layout");
+        heap_add_range(pos,addr-pos);
+        rt().heap_used[block.owner]+=block.capacity;
+        pos=addr+block.capacity;
     }
-    return capacity <= rt().heap_arena_end - address ? address : 0;
+    heap_add_range(pos,rt().heap_arena_end-pos);
+    rt().heap_index_initialized=true;
+}
+bool heap_has_room(u32 owner,u32 capacity,u32 credit=0) {
+    heap_init_index();
+    auto limit=rt().heap_limits.find(owner);
+    if(limit==rt().heap_limits.end()||!capacity)return false;
+    if(!limit->second)return true;
+    const auto used=rt().heap_used[owner];
+    return used>=credit&&used-credit+capacity<=limit->second;
+}
+// Lookup does not reserve; heap_insert_block reserves the selected range.
+u32 find_heap_gap(u32 capacity) {
+    heap_init_index();
+    if(!capacity)return 0;
+    auto it=rt().heap_free_sizes.lower_bound({capacity,0});
+    return it==rt().heap_free_sizes.end()?0:it->second;
+}
+bool heap_take_range(u32 addr,u32 size) {
+    if(!size)return true;
+    auto it=rt().heap_free_ranges.upper_bound(addr);
+    if(it==rt().heap_free_ranges.begin())return false;
+    --it;
+    const u32 first=it->first,n=it->second;
+    if(addr-first>n||size>n-(addr-first))return false;
+    heap_remove_range(it);
+    heap_add_range(first,addr-first);
+    heap_add_range(addr+size,n-(addr-first)-size);
+    return true;
+}
+void heap_return_range(u32 addr,u32 size) {
+    if(!size)return;
+    auto right=rt().heap_free_ranges.lower_bound(addr);
+    if(right!=rt().heap_free_ranges.begin()){
+        auto left=std::prev(right);
+        if(left->first+left->second>addr)throw std::runtime_error("overlapping heap free");
+        if(left->first+left->second==addr){
+            addr=left->first;size+=left->second;heap_remove_range(left);
+        }
+    }
+    if(right!=rt().heap_free_ranges.end()){
+        if(addr+size>right->first)throw std::runtime_error("overlapping heap free");
+        if(addr+size==right->first){size+=right->second;heap_remove_range(right);}
+    }
+    heap_add_range(addr,size);
+}
+void heap_insert_block(u32 addr,Runtime::HeapBlock block) {
+    heap_init_index();
+    if(!heap_take_range(addr,block.capacity))throw std::runtime_error("heap allocation outside free range");
+    if(!rt().heap_blocks.emplace(addr,block).second)throw std::runtime_error("duplicate heap allocation");
+    rt().heap_used[block.owner]+=block.capacity;
+}
+void heap_erase_block(std::map<u32,Runtime::HeapBlock>::iterator it) {
+    heap_init_index();
+    const auto addr=it->first;
+    const auto block=it->second;
+    rt().heap_blocks.erase(it);
+    rt().heap_used.at(block.owner)-=block.capacity;
+    heap_return_range(addr,block.capacity);
 }
 void GetProcessHeap(X86Context& c, std::uint8_t* b) { ret(c, b, Runtime::process_heap, 0); }
 void HeapCreate(X86Context& c, std::uint8_t* b) {
@@ -299,7 +362,11 @@ void HeapCreate(X86Context& c, std::uint8_t* b) {
 void HeapDestroy(X86Context& c, std::uint8_t* b) {
     const auto owner = arg(c, b, 0);
     if (owner == Runtime::process_heap || !rt().heap_limits.erase(owner)) return fail(c, b, 6, 1);
-    std::erase_if(rt().heap_blocks, [owner](const auto& item) { return item.second.owner == owner; });
+    heap_init_index();
+    for(auto it=rt().heap_blocks.begin();it!=rt().heap_blocks.end();){
+        if(it->second.owner==owner){auto old=it++;heap_erase_block(old);}else ++it;
+    }
+    rt().heap_used.erase(owner);
     ret(c, b, 1, 1);
 }
 void HeapAlloc(X86Context& c, std::uint8_t* b) {
@@ -308,9 +375,10 @@ void HeapAlloc(X86Context& c, std::uint8_t* b) {
     const auto capacity = heap_capacity(size);
     const auto address = heap_has_room(owner, capacity) ? find_heap_gap(capacity) : 0;
     if (address) {
-        rt().heap_blocks.emplace(address, Runtime::HeapBlock{owner, capacity, size});
+        heap_insert_block(address, Runtime::HeapBlock{owner, capacity, size});
         if (flags & heap_zero_memory) std::memset(b + address, 0, size);
     }
+    if(!address&&rt().trace)std::cerr<<"[HEAP] allocation failed owner="<<owner<<" bytes="<<size<<" active="<<rt().heap_blocks.size()<<"\n";
     ret(c, b, address, 3);
 }
 void HeapFree(X86Context& c, std::uint8_t* b) {
@@ -318,7 +386,7 @@ void HeapFree(X86Context& c, std::uint8_t* b) {
     check_heap_flags(flags, 1, "HeapFree");
     const auto block = rt().heap_blocks.find(address);
     if (block == rt().heap_blocks.end() || block->second.owner != owner) return fail(c, b, 87, 3);
-    rt().heap_blocks.erase(block);
+    heap_erase_block(block);
     ret(c, b, 1, 3);
 }
 void HeapSize(X86Context& c, std::uint8_t* b) {
@@ -347,9 +415,14 @@ void HeapReAlloc(X86Context& c, std::uint8_t* b) {
         destination = flags & heap_in_place ? 0 : find_heap_gap(capacity);
         if (!destination) return ret(c, b, 0, 4);
         std::memcpy(b + destination, b + address, old.size);
-        rt().heap_blocks.emplace(destination, Runtime::HeapBlock{owner, capacity, size});
-        rt().heap_blocks.erase(block);
+        heap_insert_block(destination, Runtime::HeapBlock{owner, capacity, size});
+        heap_erase_block(block);
     } else {
+        if(capacity>old.capacity){
+            if(!heap_take_range(address+old.capacity,capacity-old.capacity))
+                throw std::runtime_error("heap resize index mismatch");
+        }else if(capacity<old.capacity)heap_return_range(address+capacity,old.capacity-capacity);
+        rt().heap_used[owner]=rt().heap_used[owner]-old.capacity+capacity;
         block->second = {owner, capacity, size};
     }
     if ((flags & heap_zero_memory) && size > old.size)
@@ -441,7 +514,7 @@ void environment_strings(X86Context& c, std::uint8_t* b, bool wide) {
     const auto capacity = heap_capacity(bytes);
     const auto address = find_heap_gap(capacity);
     if (!address) return fail(c, b, 8, 0);
-    rt().heap_blocks.emplace(address, Runtime::HeapBlock{Runtime::process_heap, capacity, bytes});
+    heap_insert_block(address, Runtime::HeapBlock{Runtime::process_heap, capacity, bytes});
     rt().environment_blocks.emplace(address, wide);
     if (wide) {
         for (u32 i = 0; i < raw.size(); ++i)
@@ -458,7 +531,7 @@ void free_environment_strings(X86Context& c, std::uint8_t* b, bool wide) {
     const auto block = rt().environment_blocks.find(address);
     if (block == rt().environment_blocks.end() || block->second != wide) return fail(c, b, 87, 1);
     rt().environment_blocks.erase(block);
-    rt().heap_blocks.erase(address);
+    if(auto h=rt().heap_blocks.find(address);h!=rt().heap_blocks.end())heap_erase_block(h);
     ret(c, b, 1, 1);
 }
 void FreeEnvironmentStringsA(X86Context& c, std::uint8_t* b) { free_environment_strings(c, b, false); }
@@ -1304,7 +1377,7 @@ void CreateThread(X86Context& c,std::uint8_t* b){
     const auto capacity=heap_capacity(bytes);
     auto block=heap_has_room(Runtime::process_heap,capacity)?find_heap_gap(capacity):0;
     if(!block||!valid_buffer(block,bytes))return file_fail(c,b,8,6);
-    rt().heap_blocks.emplace(block,Runtime::HeapBlock{Runtime::process_heap,capacity,bytes});
+    heap_insert_block(block,Runtime::HeapBlock{Runtime::process_heap,capacity,bytes});
     const u32 teb=(block+4095)&~4095u,limit=teb+4096,top=limit+stack;
     std::memset(b+teb,0,4096);
     auto obj=std::make_shared<Runtime::SyncObject>();obj->thread=true;obj->event=true;obj->manual=true;obj->tid=rt().next_tid;rt().next_tid+=4;obj->suspend=(flags&4)?1:0;
@@ -1313,7 +1386,7 @@ void CreateThread(X86Context& c,std::uint8_t* b){
     cars_store32(b,teb+0x24,obj->tid);cars_store32(b,teb+0x30,cars_load32(b,cars_fs_base(c)+0x30));
     rt().tls_tebs.insert(teb);
     try{rt().spawn_thread(c,entry,param,teb,top,block,obj);}
-    catch(...){rt().tls_tebs.erase(teb);rt().heap_blocks.erase(block);throw;}
+    catch(...){rt().tls_tebs.erase(teb);heap_erase_block(rt().heap_blocks.find(block));throw;}
     const auto handle=rt().next_sync_handle++;rt().sync_handles.emplace(handle,obj);
     if(out)cars_store32(b,out,obj->tid);
     std::cerr<<"[THREAD] created tid="<<obj->tid<<" entry=0x"<<std::hex<<entry<<" param=0x"<<param<<" teb=0x"<<teb<<std::dec<<" suspended="<<obj->suspend<<"\n";

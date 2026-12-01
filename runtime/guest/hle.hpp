@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <filesystem>
 #include <mutex>
@@ -85,6 +86,11 @@ struct Runtime {
     u32 heap_arena_begin = 0x11000000, heap_arena_end = 0x13000000;
     u32 next_heap = process_heap + 1;
     std::map<u32, HeapBlock> heap_blocks;
+    // Two indexes: address for coalescing, (size,address) for best fit.
+    std::map<u32,u32> heap_free_ranges;
+    std::set<std::pair<u32,u32>> heap_free_sizes;
+    std::map<u32,std::uint64_t> heap_used;
+    bool heap_index_initialized=false;
     std::map<u32, u32> heap_limits{{process_heap, 0}};
     std::map<std::string, std::string> environment{
         {"SYSTEMROOT", "C:\\WINDOWS"}, {"WINDIR", "C:\\WINDOWS"}};
