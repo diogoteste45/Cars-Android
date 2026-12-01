@@ -168,6 +168,7 @@ static int testar_flags_memoria() {
  return 0;
 }
 
+extern "C" void __imp__sub_004013B0(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_004011AE(X86Context&, std::uint8_t*);
 static int testar_salto() {
  std::array<std::uint8_t,256> mem{};
@@ -323,6 +324,11 @@ static int testar_x87_golden(){
  }return 0;
 }
 int main(int argc,char** argv) {
+ if(argc==2 && std::string_view(argv[1])=="--unresolved-jmp"){
+  X86Dispatch t;cars_registrar_funcoes(t);X86Context c;c.dispatch=&t;c.eax=0x4010a0;c.esp=32;
+  std::array<std::uint8_t,256> mem{};
+  try{__imp__sub_004013B0(c,mem.data());return 1;}catch(const std::runtime_error&){return c.eip_atual==0x4013b0&&c.indirect_target==0x4010a0&&c.eax==0x4010a0&&c.esp==32?0:2;}
+ }
  if(argc==2 && std::string_view(argv[1])=="--sse-golden")return testar_sse(true);
  if(argc==2 && std::string_view(argv[1])=="--x87-golden")return testar_x87_golden();
  if(argc==2 && std::string_view(argv[1])=="--alu-table")return testar_alu_table();

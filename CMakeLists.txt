@@ -68,6 +68,7 @@ if(BUILD_TESTING)
       target_compile_options(codegen_run PRIVATE /EHs)
     endif()
     add_test(NAME executar_cpp_gerado COMMAND codegen_run)
+    add_test(NAME jmp_indireto_sem_prova COMMAND codegen_run --unresolved-jmp)
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND
        CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT WIN32)
       add_executable(x87_rounding tests/x87_rounding.cpp)

@@ -195,6 +195,9 @@ def analyse(args, work, output):
         trap_file = generated / "instrucoes_nao_suportadas.txt"
         if trap_file.is_file():
             shutil.copyfile(trap_file, output / trap_file.name)
+        jump_file = generated / "saltos_indiretos.tsv"
+        if jump_file.is_file():
+            shutil.copyfile(jump_file, output / jump_file.name)
         traps = trap_report(trap_file, output / "traps-por-mnemonico.tsv", report)
         summary.append(f"Ocorrências com trap: {traps if traps is not None else 'indisponível'}")
 

@@ -1,5 +1,6 @@
 #include "cars/codegen.hpp"
 #include <Zydis/Zydis.h>
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <string_view>
@@ -184,7 +185,7 @@ bool emit_x87_extra(std::ostream& out,const ZydisDecodedInstruction& ins,const Z
  }
  if(m=="fchs"||m=="fabs"){out<<"  cars_x87_change_sign(ctx,"<<(m=="fabs"?"true":"false")<<");\n";return true;}
  if(m=="fxch" && n>=1 && st(ops[n-1])>=0){out<<"  cars_x87_exchange(ctx,"<<st(ops[n-1])<<"u);\n";return true;}
- if(m=="fcompp"){out<<"  cars_x87_compare(ctx,cars_x87_get(ctx,1)); cars_x87_pop(ctx); cars_x87_pop(ctx);\n";return true;}
+ if(m=="fcompp"||m=="fucompp"){out<<"  cars_x87_compare(ctx,cars_x87_get(ctx,1),"<<(m=="fucompp"?"true":"false")<<"); cars_x87_pop(ctx); cars_x87_pop(ctx);\n";return true;}
  if((m=="fcomip"||m=="fucomip")&&n>=1&&st(ops[n-1])>=0){
   out<<"  cars_x87_compare_flags(ctx,"<<st(ops[n-1])<<"u,"<<(m=="fucomip"?"true":"false")<<");\n";return true;
  }
@@ -604,19 +605,26 @@ inline void cars_x87_store(X86Context& c,std::uint8_t* b,std::uint32_t addr,unsi
 enum class CarsX87Op { add, mul, sub, subr, div, divr };
 inline void cars_x87_binary(X86Context& c,unsigned dst,long double source,CarsX87Op kind) {
  CarsX87Host host(c);
- volatile long double a=cars_x87_get(c,dst), b=source, value=0;
- switch(kind) {
-  case CarsX87Op::add: value=a+b; break;
-  case CarsX87Op::mul: value=a*b; break;
-  case CarsX87Op::sub: value=a-b; break;
-  case CarsX87Op::subr: value=b-a; break;
-  case CarsX87Op::div: value=a/b; break;
-  case CarsX87Op::divr: value=b/a; break;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+ const auto a=cars_x87_get(c,dst),b=source;
+ long double value{};std::uint16_t flags{};
+ // Capture status immediately after arithmetic: a later FSTP overwrites C1.
+#define CARS_NATIVE_X87(OP) __asm__ volatile("fldt %3; fldt %2; " #OP " %%st(1),%%st; fnstsw %1; fstpt %0; fstp %%st(0)" : "=m"(value),"=am"(flags):"m"(a),"m"(b):"st","st(1)")
+ switch(kind){
+ case CarsX87Op::add:CARS_NATIVE_X87(fadd);break;
+ case CarsX87Op::mul:CARS_NATIVE_X87(fmul);break;
+ case CarsX87Op::sub:CARS_NATIVE_X87(fsub);break;
+ case CarsX87Op::subr:CARS_NATIVE_X87(fsubr);break;
+ case CarsX87Op::div:CARS_NATIVE_X87(fdiv);break;
+ case CarsX87Op::divr:CARS_NATIVE_X87(fdivr);break;
  }
- const auto flags=host.exceptions();
+#undef CARS_NATIVE_X87
  cars_x87_raise(c,flags);
- c.x87_status=std::uint16_t((c.x87_status & ~0x0200u)|(flags & 0x0200u));
+ c.x87_status=std::uint16_t((c.x87_status&~0x0200u)|(flags&0x0200u));
  cars_x87_set(c,dst,value);
+#else
+ x86_trap(c,c.eip_atual,"x87 aritmetica ext80 indisponivel");
+#endif
 }
 inline void cars_x87_sqrt(X86Context& c) {
  CarsX87Host host(c);
@@ -633,17 +641,18 @@ inline void cars_x87_sqrt(X86Context& c) {
  x86_trap(c,c.eip_atual,"FSQRT x87 de 80 bits indisponível");
 #endif
 }
-inline void cars_x87_compare(X86Context& c,long double right) {
- const auto left=cars_x87_get(c,0);
- c.x87_status&=~0x4700u;
- if(std::isnan(left) || std::isnan(right)) {
-  cars_x87_raise(c,1);
-  c.x87_status|=0x4500;
- } else if(left<right) c.x87_status|=0x0100;
- else if(left==right) c.x87_status|=0x4000;
+inline void cars_x87_compare(X86Context& c,long double right,bool unordered=false) {
+ CarsX87Host host(c);
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+ const auto left=cars_x87_get(c,0);std::uint16_t flags{};
+ if(unordered)__asm__ volatile("fldt %2; fldt %1; fucom %%st(1); fnstsw %0; fstp %%st(0); fstp %%st(0)":"=am"(flags):"m"(left),"m"(right):"st","st(1)");
+ else __asm__ volatile("fldt %2; fldt %1; fcom %%st(1); fnstsw %0; fstp %%st(0); fstp %%st(0)":"=am"(flags):"m"(left),"m"(right):"st","st(1)");
+ cars_x87_raise(c,flags);
+ c.x87_status=std::uint16_t((c.x87_status&~0x4700u)|(flags&0x4500u));
+#else
+ x86_trap(c,c.eip_atual,"x87 comparacao ext80 indisponivel");
+#endif
 }
-
-
 inline void cars_x87_fild(X86Context& c,const std::uint8_t* b,std::uint32_t a,unsigned n) {
  cars_require_x87(c);std::uint64_t raw=0;
  for(unsigned i=0;i<n;++i)raw|=std::uint64_t(b[std::uint32_t(a+i)])<<(i*8);
@@ -881,6 +890,9 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
  constexpr std::size_t limit=20'000'000;
  constexpr std::string_view prologue="#include \"cars_runtime.hpp\"\n#define T(a,m) x86_trap(ctx,a,#m)\n";
 
+ std::ofstream jumps(dir/"saltos_indiretos.tsv");
+ if(!jumps)throw std::runtime_error("Falha ao criar relatório de saltos indiretos");
+ jumps<<"funcao\tendereco\tmotivo\talvo_estatico\tinstrucao\n";
  std::ofstream traps(dir/"instrucoes_nao_suportadas.txt");
  if(!traps)throw std::runtime_error("Falha ao criar relatório de instruções não suportadas");
  traps<<"Função | Endereço | Instrução ou motivo\n";
@@ -900,6 +912,7 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
    if(bytes.empty() || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&ins,ops)))throw std::runtime_error("Falha ao decodificar instrução durante geração");
    out<<"  ctx.eip_atual = "<<ip<<"u;\n";
    if(emit_sse(out,ins,ops) || emit_x87_extra(out,ins,ops) || emit_alu_extra(out,ins,ops)) {}
+   else if(ins.mnemonic==ZYDIS_MNEMONIC_INT3) {out<<"  throw CarsGuestFault(ctx.eip_atual,0x80000003u);\n";done=true;}
    else if(ins.mnemonic==ZYDIS_MNEMONIC_NOP) {out<<"  // nop\n";}
    else if(ins.mnemonic==ZYDIS_MNEMONIC_CPUID) out<<"  cars_cpuid(ctx);\n";
    else if(ins.mnemonic==ZYDIS_MNEMONIC_RDTSC) out<<"  cars_rdtsc(ctx);\n";
@@ -1340,16 +1353,34 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
     }
     out<<"    default:x86_trap(ctx,"<<ip<<"u,\"switch destino fora da tabela confirmada\");\n  }\n";
     done=true;
-   } else if(ins.mnemonic==ZYDIS_MNEMONIC_JMP && ins.operand_width==32 &&
-             ins.operand_count_visible==1 && ops[0].size==32 &&
-             ((ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && reg(ops[0].reg.value)) ||
-              (ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY &&
-               ops[0].mem.index==ZYDIS_REGISTER_NONE && mem_address(ins,ops[0])))) {
-    // O destino retorna ao chamador original, sem outro endereço na pilha.
-    out<<"  x86_icall(ctx,base,";
-    if(ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[0].reg.value);
-    else out<<"cars_load32(base,"<<*mem_address(ins,ops[0])<<")";
-    out<<"); return;\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_JMP && ins.operand_count_visible==1 && ops[0].type!=ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+    const auto& op=ops[0];
+    const auto addr=mem_address(ins,op);
+    const bool absolute=op.type==ZYDIS_OPERAND_TYPE_MEMORY && op.mem.base==ZYDIS_REGISTER_NONE &&
+      op.mem.index==ZYDIS_REGISTER_NONE && (op.mem.segment==ZYDIS_REGISTER_DS||op.mem.segment==ZYDIS_REGISTER_NONE);
+    const auto slot=absolute?static_cast<u32>(op.mem.disp.value):0;
+    const bool iat=absolute&&addr&&std::any_of(pe.imports.begin(),pe.imports.end(),[&](const auto& imp){return imp.iat_va==slot;});
+    if(iat) {
+      // A statically identified IAT thunk is not an unresolved switch.
+      out<<"  x86_icall(ctx,base,cars_load32(base,"<<*addr<<")); return;\n";
+    } else {
+      std::string reason="destino dinamico sem prova estatica",known="-";
+      if(op.type==ZYDIS_OPERAND_TYPE_MEMORY && op.mem.index!=ZYDIS_REGISTER_NONE)reason="tabela nao reconhecida ou sem limites confirmados";
+      if(absolute) {
+        if(auto rva=pe.rva(slot);rva) {
+          if(auto target=pe.read32(*rva);target){known=hex(*target);if(!pe.code(*target))reason="destino estatico fora de secao executavel do PE";else reason="ponteiro estatico sem prova de imutabilidade";}
+          else reason="slot sem bytes no PE";
+        }else reason="slot fora do PE";
+      }
+      char assembly[384]{};ZydisFormatterFormatInstruction(&formatter,&ins,ops,ins.operand_count_visible,assembly,sizeof(assembly),ip,nullptr);
+      jumps<<hex(start)<<'\t'<<hex(ip)<<'\t'<<reason<<'\t'<<known<<'\t'<<assembly<<'\n';
+      out<<"  ctx.indirect_target = ";
+      if(op.type==ZYDIS_OPERAND_TYPE_REGISTER && reg(op.reg.value))out<<"ctx."<<reg(op.reg.value);
+      else if(addr && op.size==32)out<<"cars_load32(base,"<<*addr<<")";
+      else out<<"0u";
+      out<<"; x86_trap(ctx,"<<ip<<"u,\"JMP indireto sem prova estatica\");\n";
+      ++result.unsupported;
+    }
     done=true;
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_JMP || branch_condition(ins.mnemonic)) && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].imm.is_relative) {
     ZyanU64 target=0; const bool valid=ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],ip,&target)) && target<=0xffffffffu;
