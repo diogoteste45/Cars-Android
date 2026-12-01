@@ -26,13 +26,45 @@ public class ProbeActivity extends Activity {
         if(!directory.isDirectory()&&!directory.mkdirs())throw new IOException("Pasta do driver");
         for(String name:"panvk".equals(mode)?new String[]{"libvulkan_panfrost.so"}:new String[]{"libvulkan_freedreno.so","meta.json"}){
             File target=new File(directory,name);
-            File temp=new File(directory,name+".tmp");
-            try(InputStream in=getAssets().open("drivers/"+mode+"/"+name);FileOutputStream out=new FileOutputStream(temp)){
-                byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
+            String asset="drivers/"+mode+"/"+name;
+            // Never replace an identical installed library: doing so unlinks
+            // an inode that the Vulkan loader may still have mapped.
+            byte[] expected;
+            try(InputStream in=getAssets().open(asset)){expected=digest(in);}
+            if(target.isFile()){
+                try(InputStream in=new FileInputStream(target)){
+                    if(java.security.MessageDigest.isEqual(expected,digest(in)))continue;
+                }
+                if(name.endsWith(".so")&&driverMapped(target))
+                    throw new IOException("Driver anterior ainda carregado. Feche o Cars e abra novamente.");
             }
-            if(!temp.renameTo(target))throw new IOException("Instalação do driver");
+            File temp=File.createTempFile("driver-", ".tmp",directory);
+            try{
+                try(InputStream in=getAssets().open(asset);FileOutputStream out=new FileOutputStream(temp)){
+                    byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
+                    out.getFD().sync();
+                }
+                try(InputStream in=new FileInputStream(temp)){
+                    if(!java.security.MessageDigest.isEqual(expected,digest(in)))throw new IOException("SHA-256 do driver inválido");
+                }
+                if(!temp.renameTo(target))throw new IOException("Instalação do driver");
+            }finally{temp.delete();}
         }
         return directory.getAbsolutePath();
+    }
+    private static byte[] digest(InputStream in) throws IOException{
+        try{
+            java.security.MessageDigest md=java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)md.update(buf,0,n);
+            return md.digest();
+        }catch(java.security.NoSuchAlgorithmException e){throw new IOException(e);}
+    }
+    private static boolean driverMapped(File file) throws IOException{
+        String absolute=file.getAbsolutePath(),canonical=file.getCanonicalPath();
+        try(BufferedReader in=new BufferedReader(new FileReader("/proc/self/maps"))){
+            String line;while((line=in.readLine())!=null)if(line.contains(absolute)||line.contains(canonical))return true;
+        }
+        return false;
     }
     private native boolean prepareRun();
     private native void setInput(int mask);
@@ -117,6 +149,10 @@ public class ProbeActivity extends Activity {
         if(started&&!finished)requestStop(25);
         if(power!=null&&thermalListener!=null)power.removeThermalStatusListener(thermalListener);
         super.onDestroy();
+        // This activity runs in the dedicated :cars process. On leaving a
+        // finished session, discard cached Vulkan linker namespaces/ICDs.
+        // MainActivity and the exported diagnostic remain intact.
+        if(started&&finished)android.os.Process.killProcess(android.os.Process.myPid());
     }
     private static String resultSummary(String report){int n=report.indexOf("\nChamadas API");return n<0?report:report.substring(0,n);}
     private static String summarize(File log) throws IOException {
@@ -213,7 +249,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.34 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.35 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");
@@ -228,7 +264,8 @@ public class ProbeActivity extends Activity {
             runOnUiThread(() -> {
                 finished=true;
                 getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                if(isFinishing()||isDestroyed())return;
+                if(isDestroyed()){android.os.Process.killProcess(android.os.Process.myPid());return;}
+                if(isFinishing())return;
                 setInput(0);pad.setVisibility(View.GONE);text.setText(resultSummary(report));share.setText("LOG");share.setEnabled(true);
                 if(exportPending){exportPending=false;exportLog();}
             });
