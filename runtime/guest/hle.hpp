@@ -122,6 +122,14 @@ struct Runtime {
     std::unordered_map<u32, void*> hwnds; u32 next_hwnd = 0x00010000;
     std::unordered_map<u32,std::string> window_titles;
     std::unordered_map<u32,std::array<u32,4>> window_rects;
+    // Isolated Windows desktop settings: never mutate Android/host preferences.
+    struct DesktopSettings {
+        u32 width=640,height=480;
+        u32 beep=1,screen_saver_active=0,screen_saver_timeout=600;
+        u32 keyboard_speed=31,keyboard_delay=1;
+        std::array<u32,3> mouse{6,10,1};
+        std::array<u32,4> work_area{0,0,640,480};
+    } desktop;
     bool quit_pending=false;u32 quit_message=0;
     std::unordered_map<u32, ComObject> com;
     u32 vtbl_d3d9 = 0, vtbl_dev = 0, vtbl_vb = 0, vtbl_ib = 0;

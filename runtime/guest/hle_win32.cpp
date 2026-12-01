@@ -1538,6 +1538,65 @@ void compare_string(X86Context& c,std::uint8_t* b,bool wide){
 }
 void CompareStringA(X86Context& c,std::uint8_t* b){compare_string(c,b,false);}
 void CompareStringW(X86Context& c,std::uint8_t* b){compare_string(c,b,true);}
+// SystemParametersInfoA: maintain virtual desktop state per guest process.
+void SystemParametersInfoA(X86Context& c,std::uint8_t* b){
+    const auto action=arg(c,b,0),value=arg(c,b,1),out=arg(c,b,2),flags=arg(c,b,3);
+    auto& d=rt().desktop;
+    if(rt().trace)std::cerr<<"[SPI] action="<<action<<" uiParam="<<value<<" pvParam=0x"<<std::hex<<out<<std::dec<<" flags="<<flags<<"\n";
+    auto get=[&](u32 v){
+        if(!valid_buffer(out,4))return file_fail(c,b,87,4);
+        cars_store32(b,out,v);ret(c,b,1,4);
+    };
+    auto set=[&](u32& dst,u32 v){dst=v;ret(c,b,1,4);};
+    auto transfer=[&](auto& data,bool write){
+        if(!valid_buffer(out,data.size()*4))return file_fail(c,b,87,4);
+        for(unsigned i=0;i<data.size();++i){
+            if(write)data[i]=cars_load32(b,out+i*4);
+            else cars_store32(b,out+i*4,data[i]);
+        }
+        ret(c,b,1,4);
+    };
+    switch(action){
+        case 0x01:return get(d.beep);             // SPI_GETBEEP
+        case 0x02:return set(d.beep,value!=0);
+        case 0x03:return transfer(d.mouse,false); // SPI_GETMOUSE
+        case 0x04:return transfer(d.mouse,true);
+        case 0x0a:return get(d.keyboard_speed);
+        case 0x0b:if(value>31)return file_fail(c,b,87,4);return set(d.keyboard_speed,value);
+        case 0x0e:return get(d.screen_saver_timeout);
+        case 0x0f:return set(d.screen_saver_timeout,value);
+        case 0x10:return get(d.screen_saver_active);
+        case 0x11:return set(d.screen_saver_active,value!=0);
+        case 0x16:if(value>3)return file_fail(c,b,87,4);return set(d.keyboard_delay,value);
+        case 0x17:return get(d.keyboard_delay);
+        case 0x2f:{ // SPI_SETWORKAREA
+            if(!valid_buffer(out,16))return file_fail(c,b,87,4);
+            std::array<u32,4> area{};
+            for(unsigned i=0;i<4;++i)area[i]=cars_load32(b,out+4*i);
+            if(area[0]>=area[2]||area[1]>=area[3]||area[2]>d.width||area[3]>d.height)
+                return file_fail(c,b,87,4);
+            d.work_area=area;return ret(c,b,1,4);
+        }
+        case 0x30:return transfer(d.work_area,false); // SPI_GETWORKAREA
+        case 0x72:return get(0); // no screen saver process in the virtual desktop
+        default:
+            if(rt().trace)std::cerr<<"[SPI] unsupported action "<<action<<"\n";
+            return file_fail(c,b,1439,4); // ERROR_INVALID_SPI_VALUE
+    }
+}
+// Metrics of the same isolated logical display used by the diagnostic backend.
+void GetSystemMetrics(X86Context& c,std::uint8_t* b){
+    const auto index=arg(c,b,0);const auto& d=rt().desktop;
+    u32 result=0;
+    switch(index){
+        case 0:case 16:case 78:result=d.width;break;
+        case 1:case 17:case 79:result=d.height;break;
+        case 43:result=3;break; // virtual mouse buttons
+        case 80:result=1;break; // one logical monitor
+        default:if(rt().trace)std::cerr<<"[METRICS] index "<<index<<" returns 0 (unmodeled)\n";break;
+    }
+    ret(c,b,result,1);
+}
 void GetClientRect(X86Context& c,std::uint8_t* b){
     const auto it=rt().window_rects.find(arg(c,b,0));const auto out=arg(c,b,1);
     if(it==rt().window_rects.end())return file_fail(c,b,1400,2);

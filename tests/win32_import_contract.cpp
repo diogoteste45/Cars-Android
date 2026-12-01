@@ -91,6 +91,10 @@ int main() {
             expected=1;
         } else if(key.ends_with("!createdirectorya")||key.ends_with("!removedirectorya")) {
             expected=0;
+        } else if(key.ends_with("!getsystemmetrics")) {
+            expected=640;
+        } else if(key.ends_with("!systemparametersinfoa")) {
+            expected=0;
         } else if(key.ends_with("!loadstringa")) {
             expected=0;
         } else if(key.ends_with("!messageboxa")) {
@@ -515,6 +519,14 @@ int main() {
         runtime.exports.at(std::string("user32.dll!")+name)(ctx,b);
         assert(ctx.esp==68+4*args.size()&&ctx.eip_atual==0x12345678);return ctx.eax;
     };
+    assert(user("systemparametersinfoa",{0x10,0,0x11100,0})==1&&cars_load32(b,0x11100)==0);
+    assert(user("systemparametersinfoa",{0x11,1,0,0})==1);
+    assert(user("systemparametersinfoa",{0x10,0,0x11100,0})==1&&cars_load32(b,0x11100)==1);
+    assert(user("systemparametersinfoa",{0x11,0,0,0})==1);
+    assert(user("systemparametersinfoa",{0x30,0,0x11100,0})==1&&cars_load32(b,0x11108)==640&&cars_load32(b,0x1110c)==480);
+    assert(user("systemparametersinfoa",{0x10,0,0,0})==0);
+    assert(user("systemparametersinfoa",{0xffff,0,0,0})==0&&cars_load32(b,ctx.fs_base+0x34)==1439);
+    assert(user("getsystemmetrics",{0})==640&&user("getsystemmetrics",{1})==480);
     // Contract test created a STATIC window earlier; clean that test object.
     runtime.hwnds.clear();runtime.window_titles.clear();
     assert(user("enumwindows",{0x11000,0})==1);
