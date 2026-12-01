@@ -1,6 +1,9 @@
 // cars_poc_run <jogo.exe> <libdxvk_d3d9.so>: mapeia o PE32 no espaço convidado, liga as importações ao dispatch e executa o entry recompilado.
 #include "hle.hpp"
 #include "seh.hpp"
+#ifdef CARS_HAS_UNICORN
+#include "unicorn_cpu.hpp"
+#endif
 #include "import_abi.hpp"
 #include "cars/pe.hpp"
 #include "dxvk_d3d9.hpp"
@@ -222,8 +225,12 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         rt.command_line = rt.heap;
         std::memcpy(rt.base + rt.command_line, command_line.c_str(), command_line.size() + 1);
         rt.heap += static_cast<u32>((command_line.size() + 16) & ~std::size_t{15});
+        const bool emulate=std::getenv("CARS_CPU_UNICORN")!=nullptr;
+#ifndef CARS_HAS_UNICORN
+        if(emulate)throw std::runtime_error("Runner compilado sem Unicorn");
+#endif
         auto table = std::make_unique<X86Dispatch>();          // 8 MiB: fora da pilha do host
-        cars_registrar_funcoes(*table);                         // funções geradas, por endereço x86
+        if(!emulate)cars_registrar_funcoes(*table);                         // funções geradas, por endereço x86
         rt.table = table.get();
 
         rt.window = &window;
@@ -284,7 +291,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         ctx.esp = stack_base - 0x10 - 4; cars_store32(rt.base, ctx.esp, sentinel);
         rt.winmain_address = address_from_env("CARS_WINMAIN_VA");
         rt.winmain_callsite = address_from_env("CARS_WINMAIN_CALLSITE");
-        if (rt.winmain_address || rt.winmain_callsite) {
+        if (!emulate && (rt.winmain_address || rt.winmain_callsite)) {
             if (!rt.winmain_address || !rt.winmain_callsite)
                 throw std::runtime_error("Sondagem do WinMain exige endereço e origem da chamada");
             rt.winmain = cars_lookup(ctx, rt.winmain_address);
@@ -292,7 +299,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             cars_register(*table, rt.winmain_address, &trace_winmain);
         }
         auto entry = cars_lookup(ctx, pe.image_base + pe.entry_rva);
-        if (!entry) throw std::runtime_error("entry sem função gerada");
+        if (!emulate&&!entry) throw std::runtime_error("entry sem função gerada");
         int code = 0;
         try {
             if (rt.trace) std::cerr << "[CARS] Entrada PE 0x" << std::hex << pe.image_base + pe.entry_rva
@@ -300,9 +307,14 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
 #ifndef __ANDROID__
             const GuestSignalProbe signals(rt.trace ? &ctx : nullptr);
 #endif
+#ifdef CARS_HAS_UNICORN
+            if(emulate){std::cerr<<"[UNICORN] Original PE32 CPU backend\n";hle::UnicornCpu cpu(rt,gs,teb,sentinel);cpu.run(ctx,pe.image_base+pe.entry_rva);}
+            else
+#endif
+            {
             entry(ctx, rt.base);
-            // Um RET que não pertence a um frame C++ ativo volta ao dispatcher.
             while (ctx.eip_atual != sentinel) x86_icall(ctx, rt.base, ctx.eip_atual);
+            }
             code = static_cast<int>(ctx.eax);
         } catch (const hle::GuestExit& e) { code = e.code; }
         catch (const CarsGuestFault& e) {

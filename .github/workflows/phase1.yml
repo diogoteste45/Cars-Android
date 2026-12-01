@@ -152,7 +152,7 @@ jobs:
       - name: Preparar DXVK e ambiente sem monitor
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsdl2-dev mesa-vulkan-drivers xvfb xauth
+          sudo apt-get install -y libsdl2-dev mesa-vulkan-drivers xvfb xauth libunicorn-dev
           mkdir -p "$RUNNER_TEMP/dxvk-cars"
           curl -fsSL --retry 3 https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-native-3.1.1-steamrt-sniper.tar.gz -o "$RUNNER_TEMP/dxvk-cars/archive.tar.gz"
           echo "506fa1ea5bb6ce9a89e11436f7ab5191bc0196e8a577e0cf0b16a45bbc9991b7  $RUNNER_TEMP/dxvk-cars/archive.tar.gz" | sha256sum -c
@@ -168,7 +168,7 @@ jobs:
           test -n "$lib" && test -n "$icd"
           modo=()
           if [[ "$LENIENT_IMPORTS" == true ]]; then modo+=(--lenient-imports); fi
-          xvfb-run -a env VK_DRIVER_FILES="$icd" CXX=clang++ CARS_MEASURE_THUNKS=1 CARS_WINMAIN_VA=0x59D7D0 CARS_WINMAIN_CALLSITE=0x691068 \
+          xvfb-run -a env VK_DRIVER_FILES="$icd" CXX=clang++ CARS_CPU_UNICORN=1 CARS_MEASURE_THUNKS=1 CARS_WINMAIN_VA=0x59D7D0 CARS_WINMAIN_CALLSITE=0x691068 \
             python3 tools/follow_startup.py --rounds 1 --config "$RUNNER_TEMP/cars-ci.toml" --out "$RUNNER_TEMP/cars-startup.zip" -- \
             bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
               --carsrecomp "$PWD/build/carsrecomp" --timeout 240 --jobs 2 --run --probe-startup \

@@ -245,7 +245,7 @@ def analyse(args, work, output):
             build = work / "runtime"
             config = command(["cmake", "-S", ROOT / "runtime", "-B", build,
                               "-DCARS_BUILD_POC_RUN=ON", f"-DCARS_GENERATED_DIR={generated}",
-                              f"-DCARS_DXVK_NATIVE_INCLUDE_DIRS={args.dxvk_includes}"], execute_log, args.timeout)
+                              f"-DCARS_DXVK_NATIVE_INCLUDE_DIRS={args.dxvk_includes}", "-DCARS_ENABLE_UNICORN="+("ON" if os.environ.get("CARS_CPU_UNICORN") else "OFF")], execute_log, args.timeout)
             result = config or command(["cmake", "--build", build, "--target", "cars_poc_run", "--parallel", str(args.jobs)],
                                        execute_log, args.timeout)
             if not result:

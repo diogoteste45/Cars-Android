@@ -1,0 +1,13 @@
+include_guard(GLOBAL)
+option(CARS_ENABLE_UNICORN "Optional original x86 PE CPU emulator" OFF)
+function(cars_enable_unicorn target)
+ if(NOT CARS_ENABLE_UNICORN)
+   return()
+ endif()
+ # Shared system library on Linux; on Android pass NDK-built headers and shared library.
+ find_path(CARS_UNICORN_INCLUDE_DIR unicorn/unicorn.h REQUIRED)
+ find_library(CARS_UNICORN_LIBRARY NAMES unicorn REQUIRED)
+ target_include_directories(${target} PRIVATE "${CARS_UNICORN_INCLUDE_DIR}")
+ target_link_libraries(${target} PRIVATE "${CARS_UNICORN_LIBRARY}")
+ target_compile_definitions(${target} PRIVATE CARS_HAS_UNICORN=1)
+endfunction()

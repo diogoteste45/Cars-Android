@@ -23,3 +23,6 @@ set_target_properties(cars_cars_probe PROPERTIES CXX_VISIBILITY_PRESET hidden VI
 
 include("${root}/cmake/SoftFloat.cmake")
 cars_enable_softfloat(cars_cars_probe)
+
+include("${root}/cmake/Unicorn.cmake")
+cars_enable_unicorn(cars_cars_probe)
