@@ -48,7 +48,7 @@ struct IDirect3DIndexBuffer9 : IUnknown {
     virtual HRESULT Unlock() = 0;
 };
 struct IDirect3D9 : IUnknown {
-    P(3) P(4) P(5) P(6) P(7) P(8) P(9) P(10) P(11) P(12) P(13) P(14) P(15)
+    P(3) virtual UINT GetAdapterCount() { return 0; } P(5) P(6) P(7) P(8) P(9) P(10) P(11) P(12) P(13) P(14) P(15)
     virtual HRESULT CreateDevice(UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*, IDirect3DDevice9**) = 0;
 };
 struct IDirect3DDevice9 : IUnknown {

@@ -239,6 +239,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         if(!emulate)cars_registrar_funcoes(*table);
 #endif                         // funções geradas, por endereço x86
         rt.table = table.get();
+        rt.unicorn_execution=emulate;
 
         rt.window = &window;
         graphics::DxvkD3d9 backend(library_path);

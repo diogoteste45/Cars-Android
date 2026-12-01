@@ -20,18 +20,31 @@ u32 arg(X86Context& c, std::uint8_t* b, unsigned i) { return cars_load32(b, c.es
 void ret(X86Context& c, std::uint8_t* b, u32 eax, unsigned nargs) {
     c.eax = eax; c.eip_atual = cars_load32(b, c.esp); c.esp += 4 + 4 * nargs;   // espelha o RET imm16 do gerador
 }
-void enter(X86Context& c, const char* name) {         // c.eip_atual == endereço da instrução CALL no convidado
+void enter(X86Context& c, const char* name) {
     auto& r = rt();
+    if(r.unicorn_execution){
+        // Unicorn stops at the registered thunk. The saved x86 return address
+        // must belong to an executable section of the original image.
+        if(c.eip_atual<0x7f000000u||c.eip_atual>=r.thunk||((c.eip_atual-0x7f000000u)&15)||
+           !cars_lookup(c,c.eip_atual)||!r.mapped||!r.mapped(c.esp,4))
+            throw std::runtime_error(std::string("HLE ")+name+": invalid Unicorn thunk/stack");
+        const auto caller=cars_load32(r.base,c.esp);
+        bool executable=false;
+        for(const auto& region:r.code_regions)if(caller>=region.first&&caller<region.end){executable=true;break;}
+        if(!executable)throw std::runtime_error(std::string("HLE ")+name+": invalid executable return address 0x"+hx(caller));
+        if(r.trace)std::fprintf(stderr,"[D3D9] %s thunk=0x%s return=0x%s\n",name,hx(c.eip_atual).c_str(),hx(caller).c_str());
+        return;
+    }
     if (r.text_end && (c.eip_atual < r.text_begin || c.eip_atual >= r.text_end))
         throw std::runtime_error(std::string("HLE ") + name + " chamado fora do .text recompilado, eip=0x" + hx(c.eip_atual));
     if (r.trace) std::fprintf(stderr, "[CARS] %-32s call-site=0x%s esp=0x%s\n", name, hx(c.eip_atual).c_str(), hx(c.esp).c_str());
 }
 void read_guest(std::uint8_t* b, u32 addr, void* dst, std::size_t n) {
-    if (std::uint64_t{addr} + n > (std::uint64_t{1} << 32)) throw std::runtime_error("leitura fora do espaço convidado");
+    if (std::uint64_t{addr} + n > (std::uint64_t{1} << 32) || (rt().mapped && !rt().mapped(addr,n))) throw std::runtime_error("leitura fora do espaço convidado");
     std::memcpy(dst, b + addr, n);
 }
 void write_guest(std::uint8_t* b, u32 addr, const void* src, std::size_t n) {
-    if (std::uint64_t{addr} + n > (std::uint64_t{1} << 32)) throw std::runtime_error("escrita fora do espaço convidado");
+    if (std::uint64_t{addr} + n > (std::uint64_t{1} << 32) || (rt().mapped && !rt().mapped(addr,n))) throw std::runtime_error("escrita fora do espaço convidado");
     std::memcpy(b + addr, src, n);
 }
 void* native_hwnd(u32 guest) {
@@ -91,6 +104,11 @@ void hle_Direct3DCreate9(X86Context& c, std::uint8_t* b) {
     ret(c, b, real ? make_object(ComObject::D3D9, real) : 0, 1);
 }
 
+void d3d9_adapter_count(X86Context& c,std::uint8_t* b){
+    enter(c,"IDirect3D9::GetAdapterCount");
+    auto* d3d=static_cast<IDirect3D9*>(object(arg(c,b,0),ComObject::D3D9).real);
+    ret(c,b,d3d->GetAdapterCount(),1);
+}
 // ---- IDirect3D9::CreateDevice(this, Adapter, DeviceType, hFocusWindow, BehaviorFlags, pPP, ppDevice)  [7 dwords]
 void d3d9_create_device(X86Context& c, std::uint8_t* b) {
     enter(c, "IDirect3D9::CreateDevice");
@@ -433,6 +451,7 @@ template <class M> unsigned vslot(M m) {
 void check_layout() {
     const struct { unsigned got, want; const char* name; } k[] = {
         {vslot(&IDirect3D9::AddRef), 1, "IDirect3D9::AddRef"}, {vslot(&IDirect3D9::Release), 2, "IDirect3D9::Release"},
+        {vslot(&IDirect3D9::GetAdapterCount), 4, "IDirect3D9::GetAdapterCount"},
         {vslot(&IDirect3D9::CreateDevice), 16, "IDirect3D9::CreateDevice"},
         {vslot(&IDirect3DDevice9::Release), 2, "IDirect3DDevice9::Release"}, {vslot(&IDirect3DDevice9::Present), 17, "Present"},
         {vslot(&IDirect3DDevice9::GetBackBuffer), 18, "GetBackBuffer"}, {vslot(&IDirect3DDevice9::BeginScene), 41, "BeginScene"},
@@ -467,7 +486,7 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
 #endif
     g_rt = &r;
     auto d3d = traps<0>(std::make_integer_sequence<unsigned, 17>{});
-    d3d[1] = &com_addref; d3d[2] = &com_release; d3d[16] = &d3d9_create_device;
+    d3d[1] = &com_addref; d3d[2] = &com_release; d3d[16] = &d3d9_create_device; d3d[4]=&d3d9_adapter_count;
     auto dev = traps<1>(std::make_integer_sequence<unsigned, 119>{});
     dev[1] = &com_addref; dev[2] = &com_release; dev[17] = &dev_present;
     dev[41] = &dev_begin_scene; dev[42] = &dev_end_scene; dev[43] = &dev_clear;

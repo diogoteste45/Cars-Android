@@ -137,6 +137,7 @@ struct Factory final : IDirect3D9 {
     HRESULT QueryInterface(const void*, void**) override { return invalid; }
     ULONG AddRef() override { return ++refs; }
     ULONG Release() override { const auto n = --refs; if (!n) delete this; return n; }
+    UINT GetAdapterCount() override { return 1; } // one actual software adapter
     HRESULT CreateDevice(UINT adapter, D3DDEVTYPE type, HWND, DWORD,
                          D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out) override {
         if (adapter || type != D3DDEVTYPE_HAL || !pp->Windowed ||

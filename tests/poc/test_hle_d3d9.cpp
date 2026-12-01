@@ -111,7 +111,7 @@ struct MockD3D9 : IDirect3D9 {
     HRESULT QueryInterface(const void*, void**) override { return -1; }
     ULONG AddRef() override { return ++ref; }
     ULONG Release() override { ULONG r = --ref; if (!r) delete this; return r; }
-    S(3) S(4) S(5) S(6) S(7) S(8) S(9) S(10) S(11) S(12) S(13) S(14) S(15)
+    S(3) UINT GetAdapterCount() override { return 1; } S(5) S(6) S(7) S(8) S(9) S(10) S(11) S(12) S(13) S(14) S(15)
     HRESULT CreateDevice(UINT a, D3DDEVTYPE t, HWND f, DWORD fl, D3DPRESENT_PARAMETERS* p, IDirect3DDevice9** o) override {
         adapter = a; type = t; focus = f; flags = fl; pp = *p; dev = new MockDevice; *o = dev;
         p->BackBufferWidth = 640; p->BackBufferHeight = 480; pp_after = *p; return 0;
@@ -223,5 +223,23 @@ int main() {
     CHECK(cars_load32(b, dev) == 0);                                            // vtbl zerada após o último Release
     CHECK(call_stdcall(c, b, cars_load32(b, vt + 8), {d3d}, RET) == 0);
     CHECK(live_objects == 0 && rt.com.empty());
+    // Original PE execution uses a thunk IP, not the static recompiler's CALL IP.
+    rt.unicorn_execution=true;
+    rt.mapped=[&](u32 a,std::size_t n){return gs.mapped(a,n);};
+    rt.code_regions.push_back({".text",0x401000,0x4011c0,{b+0x401000,0x1c0}});
+    c.esp=0x002fff00;c.eip_atual=T_D3D;
+    cars_store32(b,c.esp,RET);cars_store32(b,c.esp+4,32);
+    imp.at("d3d9.dll!direct3dcreate9")(c,b);
+    const u32 emulated_d3d=c.eax;
+    CHECK(emulated_d3d&&c.eip_atual==RET&&c.esp==0x002fff08);
+    const u32 count=cars_load32(b,cars_load32(b,emulated_d3d)+16);
+    c.esp=0x002fff00;c.eip_atual=count;
+    cars_store32(b,c.esp,RET);cars_store32(b,c.esp+4,emulated_d3d);
+    cars_lookup(c,count)(c,b);CHECK(c.eax==1&&c.eip_atual==RET);
+    c.esp=0x002fff00;c.eip_atual=count;cars_store32(b,c.esp,0x500000);
+    bool rejected_return=false;
+    try{cars_lookup(c,count)(c,b);}catch(const std::runtime_error&){rejected_return=true;}
+    CHECK(rejected_return);
+    release_all(rt);CHECK(live_objects==0&&rt.com.empty());
     std::puts("OK: HLE D3D9 (mock) — 120 frames, convenção stdcall, conversão de PP, handles, traps");
 }

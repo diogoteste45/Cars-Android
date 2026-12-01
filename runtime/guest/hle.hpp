@@ -134,6 +134,7 @@ struct Runtime {
     u32 winmain_address = 0, winmain_callsite = 0;
     X86Handler winmain = nullptr;
     bool lenient_imports = false;
+    bool unicorn_execution=false;
     bool trace = false, verify = false;               // CARS_TRACE, CARS_VERIFY
     u32 text_begin = 0, text_end = 0;                 // faixa do .text recompilado (prova de origem)
     bool verify_triangle = false, verify_indexed_quad = false;
