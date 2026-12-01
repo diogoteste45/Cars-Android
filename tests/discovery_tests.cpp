@@ -15,6 +15,17 @@ int main(){try {
     auto weak=cars::discover(cars::Pe::parse(isolated),c);
     check(!weak.functions.contains(0x401080),"ponteiro isolado não deve iniciar análise");
     check(std::any_of(weak.rdata_candidates.begin(),weak.rdata_candidates.end(),[](const auto& s){return s.address==0x401080;}),"ponteiro isolado reportado");
+    auto tables=fixture::make();
+    // Two aligned executable addresses in a non-.rdata section.
+    const auto put=[&](std::size_t pos,cars::u32 va){for(unsigned j=0;j<4;++j) tables[pos+j]=cars::u8(va>>(8*j));};
+    put(0xa40,0x401080); put(0xa44,0x401090); put(0xa50,0x4010a0);
+    tables[0x480]=0xc3; tables[0x490]=0xc3;
+    tables[0x4a0]=0x55; tables[0x4a1]=0x8b; tables[0x4a2]=0xec; tables[0x4a3]=0xc3;
+    auto all=c; all.scan_all_pointer_tables=true;
+    auto found=cars::discover(cars::Pe::parse(tables),all);
+    for(auto va:{0x401080u,0x401090u,0x4010a0u})
+        check(found.functions.contains(va)&&found.functions.at(va).sources.contains("section_pointer:.pdata"),"tabela em outra seção");
+    check(found.pointer_table_targets.at(".pdata")==3,"contagem por seção");
     auto padding_fixture = fixture::make();
     std::fill_n(padding_fixture.begin()+0x480, 16, 0);
     std::fill_n(padding_fixture.begin()+0x490, 16, 0xcc);

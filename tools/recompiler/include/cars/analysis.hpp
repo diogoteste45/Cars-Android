@@ -5,7 +5,7 @@
 namespace cars {
 struct Config {
     std::vector<u32> functions_va, functions_rva;
-    bool scan_rdata=true, scan_relocations=true, pdata_rva12=false;
+    bool scan_rdata=true, scan_relocations=true, pdata_rva12=false, scan_all_pointer_tables=false;
     u32 max_instructions=1000000, max_function_bytes=65536;
 };
 Config read_config(const std::filesystem::path& path);
@@ -14,7 +14,7 @@ struct Site { u32 address{}; std::string type, detail; };
 struct Analysis {
     std::map<u32,Function> functions;
     std::vector<Site> unresolved, decode_errors, jump_table_candidates, import_calls, external_branches, rdata_candidates, discovery_cuts;
-    std::map<std::string,u64> mnemonics;
+    std::map<std::string,u64> mnemonics, pointer_table_targets;
     std::vector<std::string> warnings;
     u64 instruction_count{};
     bool complete=true;

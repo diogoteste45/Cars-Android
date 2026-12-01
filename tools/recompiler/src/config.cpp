@@ -14,9 +14,9 @@ Config read_config(const std::filesystem::path& path) {
             auto* arr=node.as_array(); if(!arr) throw std::runtime_error("Lista de endereços inválida");
             auto& out=k=="functions_va"?c.functions_va:c.functions_rva;
             for(const auto& n:*arr) { auto v=n.value_exact<std::int64_t>(); if(!v || *v<0 || *v>0xffffffffLL) throw std::runtime_error("Endereço TOML fora de uint32"); out.push_back(static_cast<u32>(*v)); }
-        } else if(k=="scan_rdata" || k=="scan_relocations" || k=="pdata_rva12") {
+        } else if(k=="scan_rdata" || k=="scan_relocations" || k=="pdata_rva12" || k=="scan_all_pointer_tables") {
             auto v=node.value_exact<bool>(); if(!v) throw std::runtime_error("Esperado booleano em "+std::string(k));
-            if(k=="scan_rdata") c.scan_rdata=*v; else if(k=="scan_relocations") c.scan_relocations=*v; else c.pdata_rva12=*v;
+            if(k=="scan_rdata") c.scan_rdata=*v; else if(k=="scan_relocations") c.scan_relocations=*v; else if(k=="pdata_rva12") c.pdata_rva12=*v; else c.scan_all_pointer_tables=*v;
         } else if(k=="max_instructions" || k=="max_function_bytes") {
             auto v=node.value_exact<std::int64_t>(); if(!v || *v<1 || *v>100000000) throw std::runtime_error("max_instructions inválido"); if(k=="max_instructions") c.max_instructions=static_cast<u32>(*v); else c.max_function_bytes=static_cast<u32>(*v);
         } else throw std::runtime_error("Chave discovery desconhecida: "+std::string(k));
