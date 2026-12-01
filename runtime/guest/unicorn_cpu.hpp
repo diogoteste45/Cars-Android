@@ -82,9 +82,24 @@ public:
    check(uc_hook_add(uc,&hook,UC_HOOK_CODE,reinterpret_cast<void*>(&on_api),this,api_first,api_first+api_size-1),"HLE hook");
    check(uc_hook_add(uc,&fault_hook,UC_HOOK_MEM_INVALID,reinterpret_cast<void*>(&on_fault),this,1,0),"fault hook");
    segments(teb);
+   // HLE handlers execute outside uc_emu_start, allowing nested stdcall
+   // callbacks using the same memory and a separate guest stack frame.
+   rt.guest_callback=[this](X86Context& outer,u32 entry,std::span<const u32> args)->u32{
+    bool executable=false;
+    for(const auto& section:rt.code_regions)if(entry>=section.first&&entry<section.end){executable=true;break;}
+    const auto bytes=4*(args.size()+1);
+    if(!executable||outer.esp<bytes||!gs.mapped(outer.esp-static_cast<u32>(bytes),bytes))
+      throw std::runtime_error("Invalid guest callback address or stack");
+    auto nested=outer;nested.esp-=static_cast<u32>(bytes);
+    cars_store32(gs.base,nested.esp,end);
+    for(unsigned i=0;i<args.size();++i)cars_store32(gs.base,nested.esp+4+4*i,args[i]);
+    run(nested,entry);
+    if(nested.esp!=outer.esp)throw std::runtime_error("Guest callback stdcall stack imbalance");
+    return nested.eax;
+   };
   }catch(...){uc_close(uc);uc=nullptr;throw;}
  }
- ~UnicornCpu(){if(uc)uc_close(uc);}
+ ~UnicornCpu(){rt.guest_callback={};if(uc)uc_close(uc);}
  void run(X86Context& c,u32 entry){
   c.eip_atual=entry;load(c);unsigned calls=0;
   while(c.eip_atual!=end){

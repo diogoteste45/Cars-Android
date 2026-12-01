@@ -527,6 +527,15 @@ int main() {
     assert(user("systemparametersinfoa",{0x10,0,0,0})==0);
     assert(user("systemparametersinfoa",{0xffff,0,0,0})==0&&cars_load32(b,ctx.fs_base+0x34)==1439);
     assert(user("getsystemmetrics",{0})==640&&user("getsystemmetrics",{1})==480);
+    assert(user("systemparametersinfoa",{112,0,0x11100,0})==1&&cars_load32(b,0x11100)==10);
+    cars_store32(b,0x11100,8);cars_store32(b,0x11104,0);
+    assert(user("systemparametersinfoa",{59,8,0x11100,0})==1);
+    cars_store32(b,0x11104,123);
+    assert(user("systemparametersinfoa",{58,8,0x11100,0})==1&&cars_load32(b,0x11104)==0);
+    assert(user("loadicona",{0,32512})!=0);
+    assert(user("loadicona",{0,32512})==user("loadicona",{0,32512}));
+    assert(user("loadicona",{0,101})==0);
+    assert(user("registerclassexa",{0})==0);
     // Contract test created a STATIC window earlier; clean that test object.
     runtime.hwnds.clear();runtime.window_titles.clear();
     assert(user("enumwindows",{0x11000,0})==1);
@@ -542,6 +551,25 @@ int main() {
     assert(callback_required);
     assert(user("destroywindow",{wh})==1&&user("getwindowtexta",{wh,0x11100,32})==0);
     assert(user("enumwindows",{0x11000,0})==1);
+    std::memset(b+0x11080,0,48);cars_store32(b,0x11080,48);
+    cars_store32(b,0x11088,0x11000);cars_store32(b,0x110a8,0x11040);
+    std::memcpy(b+0x11040,"TestClass",10);
+    const auto atom=user("registerclassexa",{0x11080});assert(atom>=0xc000);
+    assert(user("registerclassexa",{0x11080})==0);
+    // Move the synthetic call frame higher to leave room for CREATESTRUCT.
+    unsigned messages=0;
+    runtime.guest_callback=[&](X86Context&,u32 proc,std::span<const u32> args){
+        assert(proc==0x11000&&args.size()==4);
+        assert(args[1]==(messages++==0?0x81u:1u));
+        assert(cars_load32(b,args[3]+20)==64);
+        return args[1]==0x81?1u:0u;
+    };
+    const auto custom=user("createwindowexa",{0,atom,0x11020,0,0,0,64,64,0,0,0,0});
+    assert(custom&&messages==2);
+    assert(user("defwindowproca",{custom,0x81,0,0})==1);
+    assert(user("showwindow",{custom,5})==0&&user("showwindow",{custom,0})==1);
+    assert(user("destroywindow",{custom})==1);
+    runtime.guest_callback={};
     assert(invoke("getsystemdirectorya",{0,0})==20);
     assert(invoke("getsystemdirectorya",{0x11100,260})==19);
     assert(std::strcmp(reinterpret_cast<char*>(b+0x11100),"C:\\Windows\\System32")==0);

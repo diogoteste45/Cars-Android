@@ -120,13 +120,20 @@ struct Runtime {
     std::unordered_map<u32, std::string> unresolved_imports;
     u32 thunk = 0x7F000000;                           // endereços sem memória: só chaves do dispatch
     std::unordered_map<u32, void*> hwnds; u32 next_hwnd = 0x00010000;
+    struct WindowClass {u32 atom,instance,procedure,style,icon;};
+    std::map<std::string,WindowClass> window_classes;
+    u32 next_class_atom=0xc000, next_icon=0x72000000;
+    std::map<std::pair<u32,u32>,u32> icons;
+    std::unordered_map<u32,u32> window_procs;
+    std::unordered_map<u32,bool> window_visible;
+    std::function<u32(X86Context&,u32,std::span<const u32>)> guest_callback;
     std::unordered_map<u32,std::string> window_titles;
     std::unordered_map<u32,std::array<u32,4>> window_rects;
     // Isolated Windows desktop settings: never mutate Android/host preferences.
     struct DesktopSettings {
         u32 width=640,height=480;
         u32 beep=1,screen_saver_active=0,screen_saver_timeout=600;
-        u32 keyboard_speed=31,keyboard_delay=1;
+        u32 keyboard_speed=31,keyboard_delay=1,mouse_speed=10,animation=1;
         std::array<u32,3> mouse{6,10,1};
         std::array<u32,4> work_area{0,0,640,480};
     } desktop;

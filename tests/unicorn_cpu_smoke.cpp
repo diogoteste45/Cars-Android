@@ -16,7 +16,13 @@ int main(){try{
  rt.code_regions.push_back({".text",code,code+4096,{mem.base+code,4096}});
  X86Dispatch dispatch;cars_register(dispatch,api,&sample_api);rt.table=&dispatch;
  X86Context c;c.dispatch=&dispatch;c.fs_base=teb;c.esp=0x200ff0;cars_store32(mem.base,c.esp,sentinel);
- UnicornCpu cpu(rt,mem,teb,sentinel);cpu.run(c,code);
+ // Guest callback: MOV EAX,[ESP+4]; ADD EAX,1; RET 4.
+ const std::uint8_t callback[]={0x8b,0x44,0x24,0x04,0x83,0xc0,0x01,0xc2,0x04,0x00};
+ std::memcpy(mem.base+code+128,callback,sizeof(callback));
+ UnicornCpu cpu(rt,mem,teb,sentinel);
+ const std::array<u32,1> args{41};
+ if(rt.guest_callback(c,code+128,args)!=42||c.esp!=0x200ff0)throw std::runtime_error("callback ABI mismatch");
+ cpu.run(c,code);
  if(c.eax!=84||c.eip_atual!=sentinel||c.esp!=0x200ff4)throw std::runtime_error("synthetic return mismatch");
  std::cout<<"[UNICORN] synthetic PE32 CPU/HLE smoke passed\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

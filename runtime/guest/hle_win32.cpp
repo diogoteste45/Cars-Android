@@ -27,18 +27,50 @@ std::string cstr(std::uint8_t* b, u32 a, std::size_t max = 256) {
     std::string s; for (std::size_t i = 0; i < max; ++i) { const char ch = char(b[std::uint32_t(a + i)]); if (!ch) return s; s += ch; }
     throw std::runtime_error("string do convidado sem terminador");
 }
-// CreateWindowExA(exStyle, class, title, style, x, y, w, h, parent, menu, instance, param)  [12 dwords]
-// Só a classe predefinida "STATIC" é aceita: evita RegisterClass/WndProc (callback do convidado) nesta fase.
-void CreateWindowExA(X86Context& c, std::uint8_t* b) {
-    if (cstr(b, arg(c, b, 1), 64) != "STATIC") throw std::runtime_error("CreateWindowExA: só a classe STATIC é suportada");
-    const std::string title = arg(c, b, 2) ? cstr(b, arg(c, b, 2)) : "";
-    const int x = static_cast<int>(arg(c, b, 4)), y = static_cast<int>(arg(c, b, 5)), w = static_cast<int>(arg(c, b, 6)), h = static_cast<int>(arg(c, b, 7));
-    if (!rt().window) throw std::runtime_error("sem backend de janela");
-    void* native = rt().window->create(title.c_str(), x, y, w, h);
-    if (!native) { ret(c, b, 0, 12); return; }
-    const u32 g = rt().next_hwnd; rt().next_hwnd += 4; rt().hwnds[g] = native; rt().window_titles[g] = title;
-    rt().window_rects[g]={static_cast<u32>(x),static_cast<u32>(y),static_cast<u32>(std::max(w,0)),static_cast<u32>(std::max(h,0))};
-    ret(c, b, g, 12);
+bool valid_buffer(u32 a,std::size_t n);
+bool registry_string(std::uint8_t* b,u32 p,std::string& s);
+void file_fail(X86Context&,std::uint8_t*,u32,unsigned,u32);
+void CreateWindowExA(X86Context& c,std::uint8_t* b){
+    const auto cls=arg(c,b,1),name=arg(c,b,2),style=arg(c,b,3);
+    std::string key,title;
+    if(cls&&cls<=0xffff){
+        for(const auto& [n,v]:rt().window_classes)if(v.atom==cls){key=n;break;}
+    }else if(!cls||!registry_string(b,cls,key))return file_fail(c,b,87,12,0);
+    if(!registry_string(b,name,title))return file_fail(c,b,87,12,0);
+    key=lower(key);
+    const auto cl=rt().window_classes.find(key);
+    const auto proc=cl==rt().window_classes.end()?0:cl->second.procedure;
+    if(!proc&&key!="static")return file_fail(c,b,1407,12,0);
+    if(proc&&!rt().guest_callback)throw std::runtime_error("CreateWindowExA: guest callback backend required");
+    if(!rt().window)throw std::runtime_error("sem backend de janela");
+    int x=static_cast<int>(arg(c,b,4)),y=static_cast<int>(arg(c,b,5)),w=static_cast<int>(arg(c,b,6)),h=static_cast<int>(arg(c,b,7));
+    if(x==std::numeric_limits<int>::min())x=0;
+    if(y==std::numeric_limits<int>::min())y=0;
+    if(w==std::numeric_limits<int>::min())w=rt().desktop.width;
+    if(h==std::numeric_limits<int>::min())h=rt().desktop.height;
+    if(w<0||h<0)return file_fail(c,b,87,12,0);
+    void* native=rt().window->create(title.c_str(),x,y,w,h);
+    if(!native)return ret(c,b,0,12);
+    const auto g=rt().next_hwnd;rt().next_hwnd+=4;
+    rt().hwnds[g]=native;rt().window_titles[g]=title;rt().window_procs[g]=proc;
+    rt().window_visible[g]=(style&0x10000000u)!=0;
+    rt().window_rects[g]={static_cast<u32>(x),static_cast<u32>(y),static_cast<u32>(w),static_cast<u32>(h)};
+    auto cleanup=[&](){if(rt().hwnds.contains(g)){rt().window->destroy(native);rt().hwnds.erase(g);}
+        rt().window_titles.erase(g);rt().window_procs.erase(g);rt().window_visible.erase(g);rt().window_rects.erase(g);};
+    if(proc){
+        if(c.esp<48||!valid_buffer(c.esp-48,48)){cleanup();return file_fail(c,b,87,12,0);}
+        auto callback_context=c;callback_context.esp-=48;
+        const auto cs=callback_context.esp;
+        const std::array<u32,12> fields{arg(c,b,11),arg(c,b,10),arg(c,b,9),arg(c,b,8),static_cast<u32>(h),static_cast<u32>(w),static_cast<u32>(y),static_cast<u32>(x),style,name,cls,arg(c,b,0)};
+        for(unsigned i=0;i<fields.size();++i)cars_store32(b,cs+4*i,fields[i]);
+        const auto send=[&](u32 msg,u32 lp){const std::array<u32,4> args{g,msg,0,lp};return rt().guest_callback(callback_context,proc,args);};
+        try{
+            if(!send(0x81,cs)){cleanup();return ret(c,b,0,12);}
+            if(send(1,cs)==0xffffffffu){send(0x82,0);cleanup();return ret(c,b,0,12);}
+        }catch(...){cleanup();throw;}
+    }
+    if(rt().trace)std::cerr<<"[WINDOW] created "<<key<<" "<<w<<"x"<<h<<" hwnd="<<g<<"\n";
+    ret(c,b,g,12);
 }
 void Sleep(X86Context& c, std::uint8_t* b) {
     std::this_thread::sleep_for(std::chrono::milliseconds(arg(c, b, 0)));
@@ -1396,7 +1428,7 @@ void DestroyWindow(X86Context& c,std::uint8_t* b){
     const auto hwnd=arg(c,b,0);
     const auto it=rt().hwnds.find(hwnd);
     if(it==rt().hwnds.end()||!rt().window)return file_fail(c,b,1400,1);
-    rt().window->destroy(it->second);rt().hwnds.erase(it);rt().window_titles.erase(hwnd);rt().window_rects.erase(hwnd);
+    rt().window->destroy(it->second);rt().hwnds.erase(it);rt().window_titles.erase(hwnd);rt().window_rects.erase(hwnd);rt().window_procs.erase(hwnd);rt().window_visible.erase(hwnd);
     ret(c,b,1,1);
 }
 
@@ -1539,6 +1571,90 @@ void compare_string(X86Context& c,std::uint8_t* b,bool wide){
 void CompareStringA(X86Context& c,std::uint8_t* b){compare_string(c,b,false);}
 void CompareStringW(X86Context& c,std::uint8_t* b){compare_string(c,b,true);}
 // SystemParametersInfoA: maintain virtual desktop state per guest process.
+void LoadIconA(X86Context& c,std::uint8_t* b){
+    const auto mod=arg(c,b,0),id=arg(c,b,1);
+    // The diagnostic desktop stores a shared icon resource handle, not a decoded bitmap.
+    if(!id||id>0xffff)return file_fail(c,b,1814,2);
+    bool found=false;
+    if(!mod){
+        found=id>=32512&&id<=32518;
+    }else if(mod==rt().image_base){
+        const auto size=rt().image_size;
+        auto image=[&](std::uint64_t off,std::uint64_t n){return off<=size&&n<=size-off&&std::uint64_t(mod)+off+n<=0x100000000ull&&valid_buffer(mod+static_cast<u32>(off),static_cast<std::size_t>(n));};
+        auto w=[&](u32 off){return cars_load_n(b,mod+off,2);};
+        auto d=[&](u32 off){return cars_load32(b,mod+off);};
+        if(image(0,64)&&w(0)==0x5a4d){
+            const auto pe=d(0x3c);
+            if(image(pe,144)&&d(pe)==0x4550&&w(pe+24)==0x10b&&w(pe+20)>=120&&d(pe+116)>=3){
+                const auto root=d(pe+136),len=d(pe+140);
+                if(root&&len>=16&&image(root,len)){
+                    auto span=[&](u32 o,u32 n){return o<=len&&n<=len-o;};
+                    auto child=[&](u32 dir,u32 key,bool lang)->std::optional<u32>{
+                        if(!span(dir,16))return {};
+                        const u32 count=w(root+dir+12)+w(root+dir+14);
+                        if(!span(dir+16,count*8))return {};
+                        std::optional<u32> fallback;
+                        for(u32 i=0;i<count;++i){
+                            const auto p=root+dir+16+8*i,n=d(p),v=d(p+4);
+                            if(n&0x80000000u)continue;
+                            if(n==key)return v;
+                            if(lang&&!fallback)fallback=v;
+                        }return fallback;
+                    };
+                    auto type=child(0,14,false); // RT_GROUP_ICON
+                    if(type&&(*type&0x80000000u)){
+                        auto item=child(*type&0x7fffffffu,id,false);
+                        if(item&&(*item&0x80000000u)){
+                            auto entry=child(*item&0x7fffffffu,0,true);
+                            if(entry&&!(*entry&0x80000000u)&&span(*entry,16)){
+                                const auto pos=d(root+*entry),bytes=d(root+*entry+4);
+                                found=bytes>=6&&image(pos,bytes)&&w(pos)==0&&w(pos+2)==1&&w(pos+4)>0&&6u+14u*w(pos+4)<=bytes;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if(!found){if(rt().trace)std::cerr<<"[RESOURCE] LoadIconA missing id="<<id<<"\n";return file_fail(c,b,1814,2);}
+    auto [it,inserted]=rt().icons.try_emplace({mod,id},0);
+    if(inserted){it->second=rt().next_icon;rt().next_icon+=4;}
+    if(rt().trace)std::cerr<<"[RESOURCE] LoadIconA id="<<id<<" handle="<<it->second<<"\n";
+    ret(c,b,it->second,2);
+}
+void RegisterClassExA(X86Context& c,std::uint8_t* b){
+    const auto p=arg(c,b,0);
+    if(!valid_buffer(p,48)||cars_load32(b,p)!=48)return file_fail(c,b,87,1);
+    const auto proc=cars_load32(b,p+8),instance=cars_load32(b,p+20),name=cars_load32(b,p+40);
+    std::string key;
+    if(!proc||!valid_buffer(proc,1)||!name||!registry_string(b,name,key)||key.empty())return file_fail(c,b,87,1);
+    key=lower(key);
+    if(rt().window_classes.contains(key)||key=="static")return file_fail(c,b,1410,1);
+    if(rt().next_class_atom>0xffff)return file_fail(c,b,8,1);
+    const auto atom=rt().next_class_atom++;
+    rt().window_classes.emplace(key,Runtime::WindowClass{atom,instance,proc,cars_load32(b,p+4),cars_load32(b,p+24)});
+    if(rt().trace)std::cerr<<"[WINDOW] registered "<<key<<" proc=0x"<<std::hex<<proc<<std::dec<<"\n";
+    ret(c,b,atom,1);
+}
+void DefWindowProcA(X86Context& c,std::uint8_t* b){
+    const auto hwnd=arg(c,b,0),msg=arg(c,b,1);
+    if(!rt().hwnds.contains(hwnd))return file_fail(c,b,1400,4);
+    // Default semantics for the window lifecycle subset; other messages remain diagnostic.
+    switch(msg){
+        case 0x81:return ret(c,b,1,4); // WM_NCCREATE
+        case 1:case 2:case 0x82:case 3:case 5:case 0x18:return ret(c,b,0,4);
+        default:throw std::runtime_error("DefWindowProcA: unsupported message "+std::to_string(msg));
+    }
+}
+void ShowWindow(X86Context& c,std::uint8_t* b){
+    const auto hwnd=arg(c,b,0),cmd=arg(c,b,1);
+    auto it=rt().window_visible.find(hwnd);
+    if(it==rt().window_visible.end()||cmd>11)return ret(c,b,0,2);
+    const bool old=it->second;it->second=cmd!=0;
+    // Android owns the native surface; this is virtual window visibility.
+    if(rt().trace)std::cerr<<"[WINDOW] ShowWindow hwnd="<<hwnd<<" cmd="<<cmd<<"\n";
+    ret(c,b,old,2);
+}
 void SystemParametersInfoA(X86Context& c,std::uint8_t* b){
     const auto action=arg(c,b,0),value=arg(c,b,1),out=arg(c,b,2),flags=arg(c,b,3);
     auto& d=rt().desktop;
@@ -1578,6 +1694,14 @@ void SystemParametersInfoA(X86Context& c,std::uint8_t* b){
             d.work_area=area;return ret(c,b,1,4);
         }
         case 0x30:return transfer(d.work_area,false); // SPI_GETWORKAREA
+        case 0x3a: // SPI_GETANIMATION, ANIMATIONINFO (two DWORDs)
+            if(value!=8||!valid_buffer(out,8)||cars_load32(b,out)!=8)return file_fail(c,b,87,4);
+            cars_store32(b,out+4,d.animation);return ret(c,b,1,4);
+        case 0x3b:
+            if(value!=8||!valid_buffer(out,8)||cars_load32(b,out)!=8)return file_fail(c,b,87,4);
+            return set(d.animation,cars_load32(b,out+4)!=0);
+        case 0x70:return get(d.mouse_speed);
+        case 0x71:if(out<1||out>20)return file_fail(c,b,87,4);return set(d.mouse_speed,out);
         case 0x72:return get(0); // no screen saver process in the virtual desktop
         default:
             if(rt().trace)std::cerr<<"[SPI] unsupported action "<<action<<"\n";
