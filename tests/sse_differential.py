@@ -15,7 +15,8 @@ uc.mem_map(0, 4096)
 uc.mem_map(0x400000, 4096)
 lines, expected, labels = [], [], []
 bitwise = {"movss","movaps","movups","movd","movq","movsd","movdqa","movdqu","movlps","movhps","xorps","andps","orps","andnps","pxor","paddd","unpcklps","shufps"}
-doubles = {"addsd","subsd","mulsd","divsd","cvtsd2ss","cvttsd2si"}
+bitwise.update({"movapd","movupd","movlpd","movhpd","andpd","orpd","xorpd","andnpd","pcmpeqd","psrlq","psllq","pshufd","pextrw","pinsrw"})
+doubles = {"addpd","subpd","mulpd","divpd","addsd","subsd","mulsd","divsd","cvtsd2ss","cvttsd2si"}
 def words(data):
     return list(struct.unpack("<4I", data))
 def vector(name):

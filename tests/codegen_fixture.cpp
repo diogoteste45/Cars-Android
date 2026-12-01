@@ -269,9 +269,17 @@ int main(int argc,char** argv){try {
 #include "sse_cases.inc"
 #undef X
  };
- static_assert(std::size(sse_forms)<=128);
+ static_assert(std::size(sse_forms)<=355);
+ const auto extra_raw=b.size();
+ b.resize(extra_raw+0x1000);
+ b[0x86]=5; b[0x87]=0; w32(0x98+56,0x6000);
+ const auto extra_section=section+4*40;
+ const char extra_name[]=".sse2";
+ std::copy(std::begin(extra_name),std::end(extra_name),b.begin()+extra_section);
+ w32(extra_section+8,0x1000);w32(extra_section+12,0x5000);w32(extra_section+16,0x1000);
+ w32(extra_section+20,static_cast<std::uint32_t>(extra_raw));w32(extra_section+36,0x60000020);
  for(std::size_t i=0;i<std::size(sse_forms);++i){
-  const std::string hex=sse_forms[i];const auto off=0x800+i*16;
+  const std::string hex=sse_forms[i];const auto off=i<99?0x800+i*16:extra_raw+(i-99)*16;
   for(std::size_t j=0;j<hex.size()/2;++j)b[off+j]=static_cast<cars::u8>(std::stoul(hex.substr(j*2,2),nullptr,16));
   b[off+hex.size()/2]=0xc3;
  }
@@ -280,7 +288,7 @@ int main(int argc,char** argv){try {
 #include "x87_cases.inc"
 #undef X
  };
- static_assert(std::size(sse_forms)<=100 && std::size(x87_forms)<=92);
+ static_assert(std::size(x87_forms)<=49);
  for(std::size_t i=0;i<std::size(x87_forms);++i){
   const std::string hex=x87_forms[i];const auto off=0xe40+i*16;
   for(std::size_t j=0;j<hex.size()/2;++j)b[off+j]=static_cast<cars::u8>(std::stoul(hex.substr(j*2,2),nullptr,16));
@@ -437,7 +445,7 @@ int main(int argc,char** argv){try {
  a.functions[0x401380].instructions={0x401380,0x401382,0x401387};
  a.functions[0x401390].instructions={0x401390,0x401392,0x401394,0x401397,0x40139a,0x40139d,0x4013a0,0x4013a3,0x4013a6,0x4013a8};
  for(std::size_t i=0;i<std::size(sse_forms);++i){
-  const auto va=0x401400u+static_cast<cars::u32>(i)*16u;
+  const auto va=i<99?0x401400u+static_cast<cars::u32>(i)*16u:0x405000u+static_cast<cars::u32>(i-99)*16u;
   a.functions[va].instructions={va,va+static_cast<cars::u32>(std::string_view(sse_forms[i]).size()/2)};
  }
  for(std::size_t i=0;i<std::size(x87_forms);++i){

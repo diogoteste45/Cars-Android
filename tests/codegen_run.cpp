@@ -259,7 +259,7 @@ static int testar_sse() {
   for(auto& v:c.xmm)for(auto& word:v)std::cin>>word;
   std::array<std::uint8_t,256> mem{};
   for(unsigned i=0;i<4;++i){std::uint32_t v;std::cin>>v;cars_store32(mem.data(),128+i*4,v);}
-  auto fn=cars_lookup(c,0x401400u+form*16u);if(!fn)return 99;
+  auto fn=cars_lookup(c,form<99?0x401400u+form*16u:0x405000u+(form-99)*16u);if(!fn)return 99;
   try{fn(c,mem.data());}catch(const std::exception& e){std::cerr<<form<<": "<<e.what()<<'\n';return 98;}
   std::cout<<c.eax<<' '<<(cars_flags(c)&0x8d5u);
   for(auto& v:c.xmm)for(auto word:v)std::cout<<' '<<word;
