@@ -270,7 +270,7 @@ int main(int argc,char** argv){try {
 #include "sse_cases.inc"
 #undef X
  };
- static_assert(std::size(sse_forms)<=355);
+ static_assert(std::size(sse_forms)<=227);
  const auto extra_raw=b.size();
  b.resize(extra_raw+0x1000);
  b[0x86]=5; b[0x87]=0; w32(0x98+56,0x6000);
@@ -289,9 +289,9 @@ int main(int argc,char** argv){try {
 #include "x87_cases.inc"
 #undef X
  };
- static_assert(std::size(x87_forms)<=49);
+ static_assert(std::size(x87_forms)<=113);
  for(std::size_t i=0;i<std::size(x87_forms);++i){
-  const std::string hex=x87_forms[i];const auto off=0xe40+i*16;
+  const std::string hex=x87_forms[i];const auto off=i<49?0xe40+i*16:extra_raw+0x800+(i-49)*16;
   for(std::size_t j=0;j<hex.size()/2;++j)b[off+j]=static_cast<cars::u8>(std::stoul(hex.substr(j*2,2),nullptr,16));
   b[off+hex.size()/2]=0xc3;
  }
@@ -452,7 +452,7 @@ int main(int argc,char** argv){try {
   a.functions[va].instructions={va,va+static_cast<cars::u32>(std::string_view(sse_forms[i]).size()/2)};
  }
  for(std::size_t i=0;i<std::size(x87_forms);++i){
-  const auto va=0x401a40u+static_cast<cars::u32>(i)*16u;
+  const auto va=i<49?0x401a40u+static_cast<cars::u32>(i)*16u:0x405800u+static_cast<cars::u32>(i-49)*16u;
   a.functions[va].instructions={va,va+static_cast<cars::u32>(std::string_view(x87_forms[i]).size()/2)};
  }
  for(std::size_t i=0;i<std::size(alu_forms);++i){

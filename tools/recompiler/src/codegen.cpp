@@ -139,6 +139,7 @@ bool emit_sse(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDe
   auto v=load(m=="cvttsd2si"?8:4);if(v.empty())return false;
   out<<"  ctx."<<gd<<" = cars_sse_to_int(ctx,"<<v<<","<<(m=="cvttsd2si"?"true":"false")<<","<<(m=="cvtss2si"?"false":"true")<<");\n";return true;
  }
+ if(m=="pmovmskb"&&gd&&x>=0){out<<"  ctx."<<gd<<" = cars_sse_movemask(ctx.xmm["<<x<<"]);\n";return true;}
  if(m=="pextrw"&&gd&&x>=0&&ins.operand_count_visible==3&&ops[2].type==ZYDIS_OPERAND_TYPE_IMMEDIATE) {
   const unsigned lane=ops[2].imm.value.u&7u;out<<"  ctx."<<gd<<" = (ctx.xmm["<<x<<"]["<<lane/2<<"] >> "<<16*(lane%2)<<"u) & 65535u;\n";return true;
  }
@@ -167,7 +168,7 @@ bool emit_sse(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDe
  else if(m=="cvtsi2ss"||m=="cvtsi2sd"||m=="cvtss2sd"||m.ends_with("ss")) n=4;
  else if(m.ends_with("sd")) n=8;
  else n=16;
- const std::string allowed="|addss|subss|mulss|divss|minss|maxss|sqrtss|mulps|addps|subps|addsd|mulsd|subsd|divsd|xorps|andps|orps|andnps|pxor|paddd|unpcklps|cvtsi2ss|cvtss2sd|cvtsd2ss|cvtsi2sd|andpd|orpd|xorpd|andnpd|mulpd|addpd|subpd|divpd|pcmpeqd|";
+ const std::string allowed="|addss|subss|mulss|divss|minss|maxss|sqrtss|mulps|addps|subps|addsd|mulsd|subsd|divsd|xorps|andps|orps|andnps|pxor|paddd|unpcklps|cvtsi2ss|cvtss2sd|cvtsd2ss|cvtsi2sd|andpd|orpd|xorpd|andnpd|mulpd|addpd|subpd|divpd|pcmpeqd|psubd|paddb|psubb|pcmpeqb|pcmpeqw|unpcklpd|unpckhpd|";
  if(allowed.find("|"+m+"|")==std::string::npos) return false;
  auto v=load(n);if(v.empty())return false;
  out<<"  cars_sse_binary(ctx,"<<d<<"u,"<<v<<",CarsSse::"<<m<<");\n";return true;
@@ -178,6 +179,14 @@ bool emit_x87_extra(std::ostream& out,const ZydisDecodedInstruction& ins,const Z
  const std::string m=ZydisMnemonicGetString(ins.mnemonic);
  auto st=[](const ZydisDecodedOperand& o)->int{return o.type==ZYDIS_OPERAND_TYPE_REGISTER && o.reg.value>=ZYDIS_REGISTER_ST0 && o.reg.value<=ZYDIS_REGISTER_ST7?int(o.reg.value-ZYDIS_REGISTER_ST0):-1;};
  const auto n=ins.operand_count_visible;
+ if(m=="fxam"){out<<"  cars_x87_examine(ctx);\n";return true;}
+ const std::string fi="|fiadd|fimul|fisub|fisubr|fidiv|fidivr|ficom|ficomp|";
+ if(fi.find("|"+m+"|")!=std::string::npos&&n==1&&(ops[0].size==16||ops[0].size==32)){
+  auto address=mem_address(ins,ops[0],true);if(!address)return false;
+  const auto v="cars_x87_int_value(cars_load_n(base,"+*address+","+std::to_string(ops[0].size/8)+"u),"+std::to_string(ops[0].size/8)+"u)";
+  if(m=="ficom"||m=="ficomp"){out<<"  cars_x87_compare(ctx,"<<v<<");\n";if(m=="ficomp")out<<"  cars_x87_pop(ctx);\n";}
+  else out<<"  cars_x87_binary(ctx,0,"<<v<<",CarsX87Op::"<<m.substr(2)<<");\n";return true;
+ }
  if(m=="fild"||m=="fistp") {
   if(n!=1 || (ops[0].size!=16&&ops[0].size!=32&&ops[0].size!=64))return false;
   const auto a=mem_address(ins,ops[0],true);if(!a)return false;
@@ -882,6 +891,28 @@ inline void cars_x87_native(X86Context& c,CarsX87Native op) {
 #endif
 }
 
+
+inline CarsX87Value cars_x87_int_value(std::uint32_t v,unsigned bytes){
+ const auto signed_value=bytes==2?std::int32_t(std::bit_cast<std::int16_t>(std::uint16_t(v))):std::bit_cast<std::int32_t>(v);
+#if defined(CARS_SOFTFLOAT)
+ return i32_to_extF80(signed_value);
+#else
+ return static_cast<long double>(signed_value);
+#endif
+}
+inline void cars_x87_examine(X86Context& c){
+ const unsigned p=c.x87_top;unsigned bits=0;
+ if(!(c.x87_used&(1u<<p)))bits=0x4100;
+ else {const auto v=cars_x87_raw(c.x87[p]);const unsigned e=v.exp&0x7fff;
+  if(v.exp&0x8000)bits|=0x0200;
+  if(!e)bits|=v.sig?0x4400:0x4000;
+  else if(!(v.sig>>63)){} // unsupported format
+  else if(e==0x7fff)bits|=(v.sig&0x7fffffffffffffffull)?0x0100:0x0500;
+  else bits|=0x0400;
+ }
+ c.x87_status=std::uint16_t((c.x87_status&~0x4700u)|bits);
+}
+
 using CarsVec=std::array<std::uint32_t,4>;
 inline CarsVec cars_vec_load(X86Context& c,const std::uint8_t* b,std::uint32_t a,unsigned n,bool aligned) {
  if(aligned && (a&15u)) x86_trap(c,c.eip_atual,"SSE acesso desalinhado");
@@ -896,10 +927,11 @@ inline void cars_vec_move(CarsVec& d,CarsVec v,unsigned n,unsigned lane,bool pre
  if(!preserve)d={};
  for(unsigned i=0;i<n/4;++i)d[lane+i]=v[i];
 }
-enum class CarsSse { addss,subss,mulss,divss,minss,maxss,sqrtss,mulps,addps,subps,addsd,mulsd,subsd,divsd,xorps,andps,orps,andnps,pxor,paddd,unpcklps,cvtsi2ss,cvtss2sd,cvtsd2ss,cvtsi2sd,andpd,orpd,xorpd,andnpd,mulpd,addpd,subpd,divpd,pcmpeqd };
+enum class CarsSse { addss,subss,mulss,divss,minss,maxss,sqrtss,mulps,addps,subps,addsd,mulsd,subsd,divsd,xorps,andps,orps,andnps,pxor,paddd,unpcklps,cvtsi2ss,cvtss2sd,cvtsd2ss,cvtsi2sd,andpd,orpd,xorpd,andnpd,mulpd,addpd,subpd,divpd,pcmpeqd,psubd,paddb,psubb,pcmpeqb,pcmpeqw,unpcklpd,unpckhpd };
 inline std::uint64_t cars_vec_qword(const CarsVec& v,unsigned i){return std::uint64_t(v[i*2])|(std::uint64_t(v[i*2+1])<<32);}
 inline void cars_vec_put_qword(CarsVec& v,unsigned i,std::uint64_t x){v[i*2]=std::uint32_t(x);v[i*2+1]=std::uint32_t(x>>32);}
 inline void cars_sse_shift_qword(CarsVec& d,std::uint64_t count,bool right){for(unsigned i=0;i<2;++i){auto v=cars_vec_qword(d,i);cars_vec_put_qword(d,i,count>=64?0:right?v>>count:v<<count);}}
+inline std::uint32_t cars_sse_movemask(const CarsVec& v){std::uint32_t result=0;for(unsigned i=0;i<16;++i)result|=((v[i/4]>>(8*(i%4)+7))&1u)<<i;return result;}
 inline void cars_sse_insert_word(CarsVec& d,std::uint32_t v,unsigned i){const auto sh=16*(i%2);d[i/2]=(d[i/2]&~(65535u<<sh))|((v&65535u)<<sh);}
 inline void cars_sse_shuffle_dwords(CarsVec& d,CarsVec s,unsigned imm){for(unsigned i=0;i<4;++i)d[i]=s[(imm>>(2*i))&3];}
 inline void cars_sse_shuffle(CarsVec& d,CarsVec s,unsigned imm) {
@@ -931,12 +963,71 @@ struct CarsSseHost {
  ~CarsSseHost(){_mm_setcsr(old);}
 };
 #endif
+
+#if defined(CARS_SOFTFLOAT)
+struct CarsSseSoft {
+ X86Context& c;std::uint_fast8_t old_round=softfloat_roundingMode,old_flags=softfloat_exceptionFlags,old_tiny=softfloat_detectTininess;
+ unsigned extra=0;
+ explicit CarsSseSoft(X86Context& ctx):c(ctx){softfloat_roundingMode=cars_soft_round(c.mxcsr>>13);softfloat_exceptionFlags=0;softfloat_detectTininess=softfloat_tininess_afterRounding;}
+ ~CarsSseSoft(){softfloat_roundingMode=old_round;softfloat_exceptionFlags=old_flags;softfloat_detectTininess=old_tiny;}
+ template<class T> T input(T v,bool denormal_flag=true){
+  constexpr T sign=T(1)<<(sizeof(T)*8-1),exponent=sizeof(T)==4?T(0x7f800000u):T(0x7ff0000000000000ull);
+  if(!(v&exponent)&&(v&~(sign|exponent))){if(c.mxcsr&64u)return v&sign;if(denormal_flag)extra|=2;}
+  return v;
+ }
+ template<class T> T output(T v){
+  constexpr T sign=T(1)<<(sizeof(T)*8-1),exponent=sizeof(T)==4?T(0x7f800000u):T(0x7ff0000000000000ull);
+  if((c.mxcsr&0x8000u)&&!(v&exponent)&&(v&~(sign|exponent))){extra|=48;return v&sign;}return v;
+ }
+ void finish(){cars_sse_flags(c,cars_soft_flags(softfloat_exceptionFlags)|extra);}
+};
+template<class T> inline bool cars_sse_nan(T v){
+ constexpr T e=sizeof(T)==4?T(0x7f800000u):T(0x7ff0000000000000ull);
+ return (v&e)==e && (v&(e-1)&~e)!=0;
+}
+inline std::uint32_t cars_soft_sse32(CarsSseSoft& sf,std::uint32_t a,std::uint32_t b,CarsSse op){
+ const bool minmax=op==CarsSse::minss||op==CarsSse::maxss;
+ const bool sqrt=op==CarsSse::sqrtss;
+ const bool nan=cars_sse_nan(b)||(!sqrt&&cars_sse_nan(a));
+ if(!sqrt)a=sf.input(a,!nan);b=sf.input(b,!nan);
+ float32_t x{a},y{b};
+ if(minmax){
+  if(nan){softfloat_exceptionFlags|=softfloat_flag_invalid;return b;}
+  return (op==CarsSse::minss?f32_lt_quiet(x,y):f32_lt_quiet(y,x))?a:b;
+ }
+ float32_t result{};
+ switch(op){
+ case CarsSse::addss:case CarsSse::addps:result=f32_add(x,y);break;
+ case CarsSse::subss:case CarsSse::subps:result=f32_sub(x,y);break;
+ case CarsSse::mulss:case CarsSse::mulps:result=f32_mul(x,y);break;
+ case CarsSse::divss:result=f32_div(x,y);break;
+ case CarsSse::sqrtss:result=f32_sqrt(y);break;
+ default:x86_trap(sf.c,sf.c.eip_atual,"SSE32 SoftFloat op");
+ }
+ return sf.output(result.v);
+}
+inline std::uint64_t cars_soft_sse64(CarsSseSoft& sf,std::uint64_t a,std::uint64_t b,CarsSse op){
+ const bool nan=cars_sse_nan(a)||cars_sse_nan(b);float64_t x{sf.input(a,!nan)},y{sf.input(b,!nan)},v{};
+ switch(op){
+ case CarsSse::addsd:case CarsSse::addpd:v=f64_add(x,y);break;
+ case CarsSse::subsd:case CarsSse::subpd:v=f64_sub(x,y);break;
+ case CarsSse::mulsd:case CarsSse::mulpd:v=f64_mul(x,y);break;
+ case CarsSse::divsd:case CarsSse::divpd:v=f64_div(x,y);break;
+ default:x86_trap(sf.c,sf.c.eip_atual,"SSE64 SoftFloat op");
+ }return sf.output(v.v);
+}
+#endif
+
 inline std::uint32_t cars_sse_to_int(X86Context& c,CarsVec b,bool dbl,bool trunc) {
 #if defined(__x86_64__) || defined(_M_X64)
  CarsSseHost host(c);std::int32_t result;
  if(dbl) {const auto v=std::bit_cast<__m128d>(b);result=trunc?_mm_cvttsd_si32(v):_mm_cvtsd_si32(v);}
  else {const auto v=std::bit_cast<__m128>(b);result=trunc?_mm_cvttss_si32(v):_mm_cvtss_si32(v);}
  host.finish();return std::uint32_t(result);
+#elif defined(CARS_SOFTFLOAT)
+ CarsSseSoft host(c);const auto mode=trunc?softfloat_round_minMag:softfloat_roundingMode;
+ const auto result=dbl?f64_to_i32(float64_t{host.input(cars_vec_qword(b,0),false)},mode,true):f32_to_i32(float32_t{host.input(b[0],false)},mode,true);
+ const bool invalid=softfloat_exceptionFlags&softfloat_flag_invalid;host.finish();return invalid?0x80000000u:std::uint32_t(result);
 #else
  if((c.mxcsr&0xffc0u)!=0x1f80u)x86_trap(c,c.eip_atual,"controle MXCSR ARM64 ainda não validado");
  const double x=dbl?cars_double(b):cars_float(b[0]);const double v=trunc?std::trunc(x):std::nearbyint(x);
@@ -953,6 +1044,13 @@ inline void cars_sse_binary(X86Context& c,unsigned slot,CarsVec b,CarsSse op) {
  case CarsSse::andnpd:case CarsSse::andnps:for(unsigned i=0;i<4;++i)d[i]=~d[i]&b[i];return;
  case CarsSse::pcmpeqd:for(unsigned i=0;i<4;++i)d[i]=d[i]==b[i]?0xffffffffu:0;return;
  case CarsSse::paddd:for(unsigned i=0;i<4;++i)d[i]+=b[i];return;
+ case CarsSse::psubd:for(unsigned i=0;i<4;++i)d[i]-=b[i];return;
+ case CarsSse::unpcklpd:d={d[0],d[1],b[0],b[1]};return;
+ case CarsSse::unpckhpd:d={d[2],d[3],b[2],b[3]};return;
+ case CarsSse::paddb:case CarsSse::psubb:case CarsSse::pcmpeqb:case CarsSse::pcmpeqw:{
+  unsigned w=op==CarsSse::pcmpeqw?16:8;const unsigned mask=(1u<<w)-1;
+  for(unsigned i=0;i<4;++i){std::uint32_t result=0;for(unsigned sh=0;sh<32;sh+=w){auto x=(d[i]>>sh)&mask,y=(b[i]>>sh)&mask;auto v=op==CarsSse::paddb?x+y:op==CarsSse::psubb?x-y:x==y?mask:0;result|=(v&mask)<<sh;}d[i]=result;}return;
+ }
  case CarsSse::unpcklps:d={d[0],b[0],d[1],b[1]};return;
  default:break;
  }
@@ -985,6 +1083,17 @@ inline void cars_sse_binary(X86Context& c,unsigned slot,CarsVec b,CarsSse op) {
  case CarsSse::cvtss2sd:result=std::bit_cast<CarsVec>(_mm_cvtss_sd(ad,v));break;
  case CarsSse::cvtsd2ss:result=std::bit_cast<CarsVec>(_mm_cvtsd_ss(a,vd));break;
  default:x86_trap(c,c.eip_atual,"SSE op");
+ }
+ host.finish();d=result;
+#elif defined(CARS_SOFTFLOAT)
+ CarsSseSoft host(c);CarsVec result=d;
+ switch(op){
+ case CarsSse::cvtsi2ss:result[0]=i32_to_f32(std::bit_cast<std::int32_t>(b[0])).v;break;
+ case CarsSse::cvtsi2sd:cars_vec_put_qword(result,0,i32_to_f64(std::bit_cast<std::int32_t>(b[0])).v);break;
+ case CarsSse::cvtss2sd:cars_vec_put_qword(result,0,host.output(f32_to_f64(float32_t{host.input(b[0])}).v));break;
+ case CarsSse::cvtsd2ss:result[0]=host.output(f64_to_f32(float64_t{host.input(cars_vec_qword(b,0))}).v);break;
+ case CarsSse::addsd:case CarsSse::subsd:case CarsSse::mulsd:case CarsSse::divsd:case CarsSse::addpd:case CarsSse::subpd:case CarsSse::mulpd:case CarsSse::divpd:{unsigned n=(op==CarsSse::addpd||op==CarsSse::subpd||op==CarsSse::mulpd||op==CarsSse::divpd)?2:1;for(unsigned i=0;i<n;++i)cars_vec_put_qword(result,i,cars_soft_sse64(host,cars_vec_qword(d,i),cars_vec_qword(b,i),op));break;}
+ default:{unsigned n=(op==CarsSse::addps||op==CarsSse::subps||op==CarsSse::mulps)?4:1;for(unsigned i=0;i<n;++i)result[i]=cars_soft_sse32(host,d[i],b[i],op);break;}
  }
  host.finish();d=result;
 #else

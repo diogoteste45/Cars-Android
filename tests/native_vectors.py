@@ -28,7 +28,7 @@ def d64(x):
 def generate_inputs(family):
     rng=random.Random(0x61087)
     edges=[0,1,0xffffffff,0x80000000,0x7fffffff,0x8000,0x7fff,0xff,0x80,0x7f]
-    bitwise=set("movss movaps movups movd movq movsd movdqa movdqu movlps movhps xorps andps orps andnps pxor paddd unpcklps shufps movapd movupd movlpd movhpd andpd orpd xorpd andnpd pcmpeqd psrlq psllq pshufd pextrw pinsrw".split())
+    bitwise=set("movss movaps movups movd movq movsd movdqa movdqu movlps movhps xorps andps orps andnps pxor paddd unpcklps shufps movapd movupd movlpd movhpd andpd orpd xorpd andnpd pcmpeqd pmovmskb psubd paddb psubb pcmpeqb pcmpeqw unpcklpd unpckhpd psrlq psllq pshufd pextrw pinsrw".split())
     doubles=set("addsd subsd mulsd divsd cvtsd2ss cvttsd2si addpd subpd mulpd divpd".split())
     scalar_edge=[0,0x80000000,0x00000001,0x007fffff,0x00800000,0x7f800000,0xff800000,0x7fc00001,0x7f800001,0x4f000000,0xcf000000,0x7f7fffff]
     double_edge=[0,0x8000000000000000,1,0xfffffffffffff,0x10000000000000,0x7ff0000000000000,0xfff0000000000000,0x7ff8000000000001,0x7ff0000000000001,0x41e0000000000000,0xc1e0000000000000,0x7fefffffffffffff]
@@ -85,14 +85,15 @@ def generate_inputs(family):
                     x=(0x8000000000000000|rng.getrandbits(63),0x3fff+rng.randrange(-3,3));y=(0x8000000000000000|rng.getrandbits(63),0x3fff+rng.randrange(-3,3))
                 if name=="f2xm1" and x[1] not in (0,0x8000):x=(x[0],0x3ffe)
                 data=d64(rng.randint(-32,32)/16)
-                if name=="fild":data=rng.getrandbits(64)
+                if name=="fild" or name.startswith("fi"):data=rng.getrandbits(64)
                 if name=="fldcw":data=cw
                 # TOP, exception flags and defined x87 conditions. C1 is checked on
                 # ordinary rounded arithmetic; transcendental C2 is checked for range.
                 sm=0x383f
-                if name in {"fcom","fcomp","fcompp","fucompp"}:sm|=0x4500
+                if name in {"fcom","fcomp","fcompp","fucompp","ficom","ficomp"}:sm|=0x4500
+                elif name=="fxam":sm|=0x4700
                 elif name in {"fsin","fcos","fptan"}:sm|=0x400
-                if name in {"fadd","faddp","fsub","fsubr","fsubp","fsubrp","fmul","fmulp","fdiv","fdivr","fdivp","fdivrp","fsqrt","frndint","fistp","fst","fstp"}:sm|=0x200
+                if name in {"fadd","faddp","fsub","fsubr","fsubp","fsubrp","fmul","fmulp","fdiv","fdivr","fdivp","fdivrp","fsqrt","frndint","fistp","fst","fstp","fiadd","fimul","fisub","fisubr","fidiv","fidivr"}:sm|=0x200
                 yield {"i":[i,flags,rng.getrandbits(32),cw,top,x[0],x[1],y[0],y[1],data],"name":name,"flag_mask":MASK,"status_mask":sm}
 def invoke(exe,mode,vectors):
     inp="".join(" ".join(map(str,v["i"]))+"\n" for v in vectors)
