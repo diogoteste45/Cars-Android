@@ -1,5 +1,6 @@
 #include "hle.hpp"
 #include <optional>
+#include <utility>
 #include <chrono>
 #include <algorithm>
 #include <cstring>
@@ -1747,6 +1748,177 @@ void UnregisterClassA(X86Context& c,std::uint8_t* b){
     if(it==rt().window_classes.end()||it->second.instance!=instance)return file_fail(c,b,1411,2);
     for(const auto& [hwnd,proc]:rt().window_procs)if(proc==it->second.procedure&&rt().hwnds.contains(hwnd))return file_fail(c,b,1412,2);
     rt().window_classes.erase(it);ret(c,b,1,2);
+}
+// DirectInput 8 PE32 COM ABI. Virtual keyboard and mouse only; no fake gamepads.
+constexpr u32 di_invalid=0x80070057u,di_nointerface=0x80004002u,
+    di_unsupported=0x80004001u,di_notregistered=0x80040154u,di_unacquired=0x8007000cu,
+    di_acquired=0x800700aau,di_notinitialized=0x80070015u,di_oom=0x8007000eu;
+using InputGuid=std::array<std::uint8_t,16>;
+constexpr InputGuid di_iunknown{0,0,0,0,0,0,0,0,0xc0,0,0,0,0,0,0,0x46};
+constexpr InputGuid di_factory_guid{0x30,0x80,0x79,0xbf,0x3a,0x48,0xa2,0x4d,0xaa,0x99,0x5d,0x64,0xed,0x36,0x97,0x00};
+constexpr InputGuid di_device_guid{0x80,0x10,0xd4,0x54,0x15,0xdc,0x33,0x48,0xa4,0x1b,0x74,0x8f,0x73,0xa3,0x81,0x79};
+constexpr InputGuid di_mouse_guid{0x60,0x2b,0x1d,0x6f,0xa0,0xd5,0xcf,0x11,0xbf,0xc7,0x44,0x45,0x53,0x54,0,0};
+constexpr InputGuid di_keyboard_guid{0x61,0x2b,0x1d,0x6f,0xa0,0xd5,0xcf,0x11,0xbf,0xc7,0x44,0x45,0x53,0x54,0,0};
+bool di_guid(std::uint8_t* b,u32 p,const InputGuid& g){return valid_buffer(p,g.size())&&!std::memcmp(b+p,g.data(),g.size());}
+Runtime::InputObject& di_obj(X86Context& c,std::uint8_t* b){
+    const auto it=rt().input_objects.find(arg(c,b,0));
+    if(it==rt().input_objects.end())throw std::runtime_error("DirectInput invalid this");
+    return it->second;
+}
+u32 di_alloc(u32 size){
+    auto& r=rt();
+    if(r.heap>r.heap_end||size>r.heap_end-r.heap||!valid_buffer(r.heap,size))return 0;
+    const auto p=r.heap;r.heap+=size;std::memset(r.base+p,0,size);return p;
+}
+u32 di_make(unsigned kind);
+template<unsigned slot> void di_missing(X86Context&,std::uint8_t*) {
+    throw std::runtime_error("DirectInput unimplemented COM slot "+std::to_string(slot));
+}
+void di_query(X86Context& c,std::uint8_t* b){
+    auto& o=di_obj(c,b);const auto id=arg(c,b,1),out=arg(c,b,2);
+    if(!valid_buffer(out,4))return ret(c,b,di_invalid,3);
+    cars_store32(b,out,0);
+    if(!di_guid(b,id,di_iunknown)&&!di_guid(b,id,o.kind?di_device_guid:di_factory_guid))return ret(c,b,di_nointerface,3);
+    ++o.refs;cars_store32(b,out,arg(c,b,0));ret(c,b,0,3);
+}
+void di_addref(X86Context& c,std::uint8_t* b){ret(c,b,++di_obj(c,b).refs,1);}
+void di_release(X86Context& c,std::uint8_t* b){
+    const auto g=arg(c,b,0),n=--di_obj(c,b).refs;
+    if(!n){cars_store32(b,g,0);rt().input_objects.erase(g);}
+    ret(c,b,n,1);
+}
+void di_create_device(X86Context& c,std::uint8_t* b){
+    auto& o=di_obj(c,b);const auto id=arg(c,b,1),out=arg(c,b,2);
+    if(o.kind||!valid_buffer(out,4))return ret(c,b,di_invalid,4);
+    cars_store32(b,out,0);
+    if(arg(c,b,3))return ret(c,b,0x80040110u,4);
+    const unsigned kind=di_guid(b,id,di_keyboard_guid)?1:di_guid(b,id,di_mouse_guid)?2:0;
+    if(!kind)return ret(c,b,di_notregistered,4);
+    const auto obj=di_make(kind);
+    if(!obj)return ret(c,b,di_oom,4);
+    cars_store32(b,out,obj);
+    if(rt().trace)std::cerr<<"[DINPUT] CreateDevice "<<(kind==1?"keyboard":"mouse")<<"\n";
+    ret(c,b,0,4);
+}
+void di_write_info(std::uint8_t* b,u32 p,u32 size,unsigned kind){
+    std::memset(b+p,0,size);cars_store32(b,p,size);
+    const auto& guid=kind==1?di_keyboard_guid:di_mouse_guid;
+    std::memcpy(b+p+4,guid.data(),16);std::memcpy(b+p+20,guid.data(),16);
+    cars_store32(b,p+36,kind==1?0x113u:0x112u);
+    const char* name=kind==1?"Virtual keyboard":"Virtual mouse";
+    std::memcpy(b+p+40,name,std::strlen(name)+1);std::memcpy(b+p+300,name,std::strlen(name)+1);
+}
+void di_enum_devices(X86Context& c,std::uint8_t* b){
+    auto& o=di_obj(c,b);const auto type=arg(c,b,1),cb=arg(c,b,2);
+    if(o.kind||!valid_buffer(cb,1))return ret(c,b,di_invalid,5);
+    // DI8DEVCLASS_GAMECTRL has no devices until a gamepad backend is wired.
+    if(type==4||type==0x14||type==0x15||type==0x16||type==0x17||type==0x18)return ret(c,b,0,5);
+    if(type!=0&&type!=2&&type!=3&&type!=0x12&&type!=0x13)return ret(c,b,di_invalid,5);
+    if(!rt().guest_callback)throw std::runtime_error("DirectInput EnumDevices requires callback backend");
+    if(c.esp<580||!valid_buffer(c.esp-580,580))return ret(c,b,di_invalid,5);
+    auto nested=c;nested.esp-=580;
+    for(unsigned kind=1;kind<=2;++kind){
+        if(type&&type!=(kind==1?3u:2u)&&type!=(kind==1?0x13u:0x12u))continue;
+        di_write_info(b,nested.esp,580,kind);
+        const std::array<u32,2> args{nested.esp,arg(c,b,3)};
+        if(!rt().guest_callback(nested,cb,args))break;
+    }
+    ret(c,b,0,5);
+}
+void di_status(X86Context& c,std::uint8_t* b){
+    di_obj(c,b);const auto p=arg(c,b,1);
+    ret(c,b,di_guid(b,p,di_keyboard_guid)||di_guid(b,p,di_mouse_guid)?0:di_notregistered,2);
+}
+void di_caps(X86Context& c,std::uint8_t* b){
+    auto& o=di_obj(c,b);const auto p=arg(c,b,1);
+    if(!o.kind||!valid_buffer(p,4))return ret(c,b,di_invalid,2);
+    const auto size=cars_load32(b,p);
+    if((size!=24&&size!=44)||!valid_buffer(p,size))return ret(c,b,di_invalid,2);
+    std::memset(b+p,0,size);cars_store32(b,p,size);cars_store32(b,p+4,1);
+    cars_store32(b,p+8,o.kind==1?0x113:0x112);cars_store32(b,p+12,o.kind==1?0:3);
+    cars_store32(b,p+16,o.kind==1?256:3);ret(c,b,0,2);
+}
+void di_format(X86Context& c,std::uint8_t* b){
+    auto& o=di_obj(c,b);const auto p=arg(c,b,1);
+    if(o.acquired)return ret(c,b,di_acquired,2);
+    if(!o.kind||!valid_buffer(p,24)||cars_load32(b,p)!=24||cars_load32(b,p+4)!=16)return ret(c,b,di_invalid,2);
+    const auto size=cars_load32(b,p+12),count=cars_load32(b,p+16),entries=cars_load32(b,p+20);
+    if(!size||size>4096||count>1024||!valid_buffer(entries,count*16))return ret(c,b,di_invalid,2);
+    // Standard DI keyboard/mouse formats only; reject custom layouts rather than miswrite state.
+    if((o.kind==1&&size!=256)||(o.kind==2&&size!=16&&size!=20))return ret(c,b,di_unsupported,2);
+    for(u32 i=0;i<count;++i)if(cars_load32(b,entries+16*i+4)>=size)return ret(c,b,di_invalid,2);
+    o.format_size=size;ret(c,b,0,2);
+}
+void di_cooperative(X86Context& c,std::uint8_t* b){
+    auto& o=di_obj(c,b);const auto hwnd=arg(c,b,1),flags=arg(c,b,2);
+    if(!o.kind||!rt().hwnds.contains(hwnd)||((flags&3)!=1&&(flags&3)!=2)||((flags&12)!=4&&(flags&12)!=8))return ret(c,b,di_invalid,3);
+    if(o.acquired)return ret(c,b,di_acquired,3);
+    o.hwnd=hwnd;o.cooperative=flags;ret(c,b,0,3);
+}
+void di_acquire(X86Context& c,std::uint8_t* b){
+    auto& o=di_obj(c,b);if(!o.kind||!o.format_size||!o.cooperative)return ret(c,b,di_notinitialized,1);
+    const auto old=o.acquired;o.acquired=true;ret(c,b,old?1:0,1);
+}
+void di_unacquire(X86Context& c,std::uint8_t* b){auto& o=di_obj(c,b);const auto old=o.acquired;o.acquired=false;ret(c,b,old?0:1,1);}
+void di_state(X86Context& c,std::uint8_t* b){
+    auto& o=di_obj(c,b);const auto size=arg(c,b,1),p=arg(c,b,2);
+    if(!o.acquired)return ret(c,b,di_unacquired,3);
+    if(size!=o.format_size||!valid_buffer(p,size))return ret(c,b,di_invalid,3);
+    if(o.kind==1)std::memcpy(b+p,rt().directinput_keys.data(),size);
+    else std::memset(b+p,0,size); // virtual mouse currently has no physical events
+    ret(c,b,0,3);
+}
+void di_property(X86Context& c,std::uint8_t* b,bool set){
+    auto& o=di_obj(c,b);const auto id=arg(c,b,1),p=arg(c,b,2);
+    if(!valid_buffer(p,20)||cars_load32(b,p)!=20||cars_load32(b,p+4)!=16)return ret(c,b,di_invalid,3);
+    if(id!=1||cars_load32(b,p+12)!=0)return ret(c,b,di_unsupported,3); // DIPROP_BUFFERSIZE
+    if(set){if(o.acquired)return ret(c,b,di_acquired,3);o.buffer_size=std::min(cars_load32(b,p+16),4096u);}
+    else cars_store32(b,p+16,o.buffer_size);
+    ret(c,b,0,3);
+}
+void di_getprop(X86Context& c,std::uint8_t* b){di_property(c,b,false);}
+void di_setprop(X86Context& c,std::uint8_t* b){di_property(c,b,true);}
+void di_data(X86Context& c,std::uint8_t* b){
+    auto& o=di_obj(c,b);const auto stride=arg(c,b,1),count=arg(c,b,3);
+    if(!o.acquired)return ret(c,b,di_unacquired,5);
+    if(!valid_buffer(count,4)||(stride!=16&&stride!=20))return ret(c,b,di_invalid,5);
+    if(!o.buffer_size)return ret(c,b,0x80040216u,5);
+    cars_store32(b,count,0);ret(c,b,0,5); // no pending virtual events
+}
+void di_info(X86Context& c,std::uint8_t* b){
+    auto& o=di_obj(c,b);const auto p=arg(c,b,1);
+    if(!o.kind||!valid_buffer(p,4))return ret(c,b,di_invalid,2);
+    const auto size=cars_load32(b,p);
+    if((size!=560&&size!=580)||!valid_buffer(p,size))return ret(c,b,di_invalid,2);
+    di_write_info(b,p,size,o.kind);ret(c,b,0,2);
+}
+void di_poll(X86Context& c,std::uint8_t* b){ret(c,b,di_obj(c,b).acquired?0:di_unacquired,1);}
+void di_event(X86Context& c,std::uint8_t* b){di_obj(c,b);ret(c,b,arg(c,b,1)?di_unsupported:0,2);}
+template<std::size_t... I> auto di_default(std::index_sequence<I...>){return std::array<X86Handler,sizeof...(I)>{&di_missing<I>...};}
+u32 di_make(unsigned kind){
+    auto& vt=kind?rt().input_device_vtbl:rt().input_factory_vtbl;
+    if(!vt){
+        auto h=di_default(std::make_index_sequence<32>{});
+        h[0]=di_query;h[1]=di_addref;h[2]=di_release;
+        if(kind){h[3]=di_caps;h[5]=di_getprop;h[6]=di_setprop;h[7]=di_acquire;h[8]=di_unacquire;h[9]=di_state;h[10]=di_data;h[11]=di_format;h[12]=di_event;h[13]=di_cooperative;h[15]=di_info;h[25]=di_poll;}
+        else{h[3]=di_create_device;h[4]=di_enum_devices;h[5]=di_status;}
+        const unsigned count=kind?32:11;
+        vt=di_alloc(count*4);if(!vt)return 0;
+        for(unsigned i=0;i<count;++i){const auto thunk=alloc_thunk(rt(),h[i]);cars_store32(rt().base,vt+4*i,thunk);if(rt().trace)rt().api_labels[thunk]=std::string(kind?"IDirectInputDevice8A":"IDirectInput8A")+" slot "+std::to_string(i);}
+    }
+    const auto g=di_alloc(4);if(!g)return 0;
+    cars_store32(rt().base,g,vt);rt().input_objects.emplace(g,Runtime::InputObject{kind});return g;
+}
+void DirectInput8Create(X86Context& c,std::uint8_t* b){
+    const auto out=arg(c,b,3);
+    if(!valid_buffer(out,4))return ret(c,b,di_invalid,5);
+    cars_store32(b,out,0);
+    if(arg(c,b,4))return ret(c,b,0x80040110u,5);
+    if(arg(c,b,1)!=0x800)return ret(c,b,di_invalid,5);
+    if(!di_guid(b,arg(c,b,2),di_factory_guid))return ret(c,b,di_nointerface,5);
+    const auto g=di_make(0);if(!g)return ret(c,b,di_oom,5);
+    cars_store32(b,out,g);if(rt().trace)std::cerr<<"[DINPUT] DirectInput8Create virtual ANSI backend\n";
+    ret(c,b,0,5);
 }
 void SystemParametersInfoA(X86Context& c,std::uint8_t* b){
     const auto action=arg(c,b,0),value=arg(c,b,1),out=arg(c,b,2),flags=arg(c,b,3);

@@ -131,6 +131,15 @@ struct Runtime {
     std::int32_t cursor_display_count=0;
     std::array<u32,2> cursor_pos{0,0};
     std::array<std::uint8_t,256> keyboard_state{};
+    // DirectInput uses guest COM objects, never host pointers.
+    struct InputObject {
+        unsigned kind=0,refs=1; // 0=factory, 1=keyboard, 2=mouse
+        u32 format_size=0,cooperative=0,hwnd=0,buffer_size=0;
+        bool acquired=false;
+    };
+    std::map<u32,InputObject> input_objects;
+    u32 input_factory_vtbl=0,input_device_vtbl=0;
+    std::array<std::uint8_t,256> directinput_keys{};
     std::function<u32(X86Context&,u32,std::span<const u32>)> guest_callback;
     std::unordered_map<u32,std::string> window_titles;
     std::unordered_map<u32,std::array<u32,4>> window_rects;

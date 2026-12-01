@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.contatg.carsrecomp.carsprobe" android:versionCode="18" android:versionName="0.18-window-events">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.contatg.carsrecomp.carsprobe" android:versionCode="19" android:versionName="0.19-directinput">
   <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35"/>
   <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
   <application android:label="Cars Android" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:extractNativeLibs="true">

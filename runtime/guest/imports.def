@@ -186,6 +186,7 @@ CARS_MISSING("binkw32.dll", "_BinkSetVolume@12", 3, stdcall)
 CARS_MISSING("binkw32.dll", "_BinkWait@4", 1, stdcall)
 CARS_GRAPHICS("d3d9.dll", "Direct3DCreate9", 1, stdcall)
 #ifdef CARS_LOCAL_MISSING
+CARS_IMPORT("dinput8.dll", DirectInput8Create, 5, stdcall, DirectInput8Create)
 #undef CARS_MISSING
 #undef CARS_LOCAL_MISSING
 #endif

@@ -91,6 +91,8 @@ int main() {
             expected=1;
         } else if(key.ends_with("!createdirectorya")||key.ends_with("!removedirectorya")) {
             expected=0;
+        } else if(key.ends_with("!directinput8create")) {
+            expected=0x80070057u;
         } else if(key.ends_with("!showcursor")) {
             expected=0xffffffffu;
         } else if(key.ends_with("!setcursorpos")) {
@@ -572,6 +574,28 @@ int main() {
     assert(custom&&messages==2);
     assert(user("defwindowproca",{custom,0x81,0,0})==1);
     assert(user("showwindow",{custom,5})==0&&user("showwindow",{custom,0})==1);
+    // DirectInput dynamic module / PE32 COM smoke test.
+    runtime.heap=0x10000;runtime.heap_end=0x10800;
+    const std::uint8_t iid[]={0x30,0x80,0x79,0xbf,0x3a,0x48,0xa2,0x4d,0xaa,0x99,0x5d,0x64,0xed,0x36,0x97,0};
+    const std::uint8_t keyguid[]={0x61,0x2b,0x1d,0x6f,0xa0,0xd5,0xcf,0x11,0xbf,0xc7,0x44,0x45,0x53,0x54,0,0};
+    std::memcpy(b+0x11080,iid,16);std::memcpy(b+0x11090,keyguid,16);
+    auto di_call=[&](X86Handler handler,std::initializer_list<u32> args){
+        ctx.esp=64;cars_store32(b,64,0x12345678);unsigned i=0;for(auto v:args)cars_store32(b,68+4*i++,v);
+        handler(ctx,b);assert(ctx.esp==68+4*args.size()&&ctx.eip_atual==0x12345678);return ctx.eax;
+    };
+    assert(di_call(runtime.exports.at("dinput8.dll!directinput8create"),{0x400000,0x800,0x11080,0x110a0,0})==0);
+    const auto di=cars_load32(b,0x110a0);
+    auto method=[&](u32 obj,unsigned slot){return cars_lookup(ctx,cars_load32(b,cars_load32(b,obj)+slot*4));};
+    assert(di&&di_call(method(di,3),{di,0x11090,0x110a4,0})==0);
+    const auto dev=cars_load32(b,0x110a4);
+    assert(dev&&di_call(method(dev,9),{dev,256,0x11100})==0x8007000cu);
+    std::memset(b+0x110b0,0,24);cars_store32(b,0x110b0,24);cars_store32(b,0x110b4,16);cars_store32(b,0x110bc,256);
+    assert(di_call(method(dev,11),{dev,0x110b0})==0);
+    assert(di_call(method(dev,13),{dev,custom,6})==0);
+    assert(di_call(method(dev,7),{dev})==0);
+    runtime.directinput_keys[30]=0x80;
+    assert(di_call(method(dev,9),{dev,256,0x11100})==0&&b[0x1111e]==0x80);
+    assert(di_call(method(dev,2),{dev})==0&&di_call(method(di,2),{di})==0);
     runtime.cursor_display_count=0;
     assert(user("showcursor",{0})==0xffffffffu&&user("showcursor",{0})==0xfffffffeu);
     assert(user("showcursor",{1})==0xffffffffu&&user("showcursor",{1})==0);
