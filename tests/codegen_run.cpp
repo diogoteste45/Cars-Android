@@ -250,7 +250,26 @@ static int testar_x87() {
  }
  return 0;
 }
+static int testar_sse() {
+ X86Dispatch dispatch;cars_registrar_funcoes(dispatch);
+ unsigned form,flags;
+ while(std::cin>>form>>flags){
+  X86Context c; c.dispatch=&dispatch;c.esp=32;c.ebx=128;std::cin>>c.eax;
+  cars_set_status_flags(c,flags);c.of=(flags>>11)&1;c.df=(flags>>10)&1;
+  for(auto& v:c.xmm)for(auto& word:v)std::cin>>word;
+  std::array<std::uint8_t,256> mem{};
+  for(unsigned i=0;i<4;++i){std::uint32_t v;std::cin>>v;cars_store32(mem.data(),128+i*4,v);}
+  auto fn=cars_lookup(c,0x401400u+form*16u);if(!fn)return 99;
+  try{fn(c,mem.data());}catch(const std::exception& e){std::cerr<<form<<": "<<e.what()<<'\n';return 98;}
+  std::cout<<c.eax<<' '<<(cars_flags(c)&0x8d5u);
+  for(auto& v:c.xmm)for(auto word:v)std::cout<<' '<<word;
+  for(unsigned i=0;i<4;++i)std::cout<<' '<<cars_load32(mem.data(),128+i*4);
+  std::cout<<'\n';
+ }
+ return 0;
+}
 int main(int argc,char** argv) {
+ if(argc==2 && std::string_view(argv[1])=="--sse")return testar_sse();
  if(argc==2 && std::string_view(argv[1])=="--x87") return testar_x87();
  if(argc==2 && std::string_view(argv[1])=="--blocos-separados") return testar_divisao_de_bloco();
  if(argc==2 && std::string_view(argv[1])=="--retorno-redirecionado") return testar_retorno_redirecionado();
