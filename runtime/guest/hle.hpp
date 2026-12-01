@@ -119,6 +119,11 @@ struct Runtime {
     u32 text_begin = 0, text_end = 0;                 // faixa do .text recompilado (prova de origem)
     bool verify_triangle = false, verify_indexed_quad = false;
     int expect_mul = 0;                               // CARS_EXPECT_MUL: confere a fórmula de cor do PoC
+    bool measure_thunks=false, thunk_crt_complete=false;
+    std::mutex thunk_mutex;
+    std::uint32_t thunk_frame=0;
+    // key: phase (0 CRT, 1 application), present interval, EIP, slot
+    std::map<std::array<u32,4>,std::uint64_t> thunk_counts;
     unsigned presents = 0, verified = 0; u32 last_color = 0;
 };
 extern Runtime* g_rt;

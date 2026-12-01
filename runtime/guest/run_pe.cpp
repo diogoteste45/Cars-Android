@@ -90,8 +90,9 @@ std::uint32_t address_from_env(const char* key) {
     return static_cast<std::uint32_t>(value);
 }
 void trace_winmain(X86Context& ctx, std::uint8_t* base) {
-    const auto& rt = *cars::hle::g_rt;
+    auto& rt = *cars::hle::g_rt;
     if (ctx.eip_atual == rt.winmain_callsite) {
+        if(rt.measure_thunks){std::lock_guard lock(rt.thunk_mutex);rt.thunk_crt_complete=true;}
         std::cerr << "[MARCO A] WinMain 0x" << std::hex << rt.winmain_address
                   << " chamado de 0x" << rt.winmain_callsite << std::dec << '\n';
         log_registers(ctx);
@@ -119,6 +120,23 @@ void trace_missing(const X86Context& ctx, const std::uint8_t* base, std::uint32_
     }
     std::cerr << ", fora das seções executáveis do PE\n";
 }
+void measure_thunk(const X86Context& ctx,std::uint32_t slot){
+    auto& rt=*cars::hle::g_rt;
+    std::lock_guard lock(rt.thunk_mutex);
+    // Keep first 600 present intervals, then aggregate remaining intervals.
+    const auto frame=std::min(rt.thunk_frame,600u);
+    ++rt.thunk_counts[{rt.thunk_crt_complete?1u:0u,frame,ctx.eip_atual,slot}];
+}
+struct ThunkReport {
+    cars::hle::Runtime& rt;
+    ~ThunkReport(){
+        if(!rt.measure_thunks)return;
+        std::lock_guard lock(rt.thunk_mutex);
+        std::cerr<<"[THUNK-METRIC] crt_complete="<<rt.thunk_crt_complete<<" presents="<<rt.thunk_frame<<" frame>=600 aggregated\n";
+        for(const auto& [key,count]:rt.thunk_counts)
+            std::cerr<<"[THUNK-COUNT]\t"<<key[0]<<'\t'<<key[1]<<'\t'<<std::hex<<key[2]<<'\t'<<key[3]<<std::dec<<'\t'<<count<<'\n';
+    }
+};
 void trace_slot_change(const X86Context& ctx,std::uint32_t slot,std::uint32_t initial,std::uint32_t actual){
     std::cerr<<"[THUNK-MUTADO] EIP=0x"<<std::hex<<ctx.eip_atual<<" slot=0x"<<slot<<" PE=0x"<<initial<<" atual=0x"<<actual<<std::dec<<'\n';
 }
@@ -161,6 +179,8 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         gs.map_rw(pe.image_base, pe.image_size);
         if (auto h = pe.view(0); !h.empty()) std::memcpy(gs.base + pe.image_base, h.data(), h.size());
         hle::Runtime rt; rt.base = gs.base; rt.lenient_imports = lenient_imports;
+        rt.measure_thunks=std::getenv("CARS_MEASURE_THUNKS")!=nullptr;
+        ThunkReport thunk_report{rt};
         rt.mapped=[&gs](u32 a,std::size_t n){return gs.mapped(a,n);};
         rt.image_base = pe.image_base;
         rt.image_size = pe.image_size;
@@ -253,6 +273,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         }
 
         X86Context ctx; ctx.dispatch = table.get(); ctx.fs_base = teb;
+        if(rt.measure_thunks)ctx.observe_thunk=&measure_thunk;
         if (rt.trace) {
             ctx.observe_icall = &trace_api;
             ctx.observe_missing = &trace_missing;

@@ -305,6 +305,7 @@ struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Cont
                     void (*observe_missing)(const X86Context&, const std::uint8_t*, std::uint32_t){};
                     void (*observe_return)(const X86Context&, std::uint32_t, std::uint32_t){};
                     void (*observe_slot_change)(const X86Context&,std::uint32_t,std::uint32_t,std::uint32_t){};
+                    void (*observe_thunk)(const X86Context&,std::uint32_t){};
                     std::array<std::array<std::uint32_t,4>,8> xmm{};
                     std::uint32_t mxcsr{0x1f80};
                     std::array<CarsX87Value,8> x87{};
@@ -1211,7 +1212,7 @@ inline void cars_string(X86Context& c, std::uint8_t* base, StringOp op, unsigned
 }
 inline void cars_store32(std::uint8_t* base,std::uint32_t a,std::uint32_t v) {for(unsigned i=0;i<4;++i) base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
 inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {return std::uint32_t(base[a]) | (std::uint32_t(base[std::uint32_t(a+1)])<<8) | (std::uint32_t(base[std::uint32_t(a+2)])<<16) | (std::uint32_t(base[std::uint32_t(a+3)])<<24);}
-inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,std::uint32_t slot,std::uint32_t initial){auto actual=cars_load32(base,slot);if(actual!=initial&&c.observe_slot_change)c.observe_slot_change(c,slot,initial,actual);return actual;}
+inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,std::uint32_t slot,std::uint32_t initial){auto actual=cars_load32(base,slot);if(c.observe_thunk)c.observe_thunk(c,slot);if(actual!=initial&&c.observe_slot_change)c.observe_slot_change(c,slot,initial,actual);return actual;}
 )CARS";
  for(const auto& [va,unused]:a.functions) { (void)unused; h<<"extern \"C\" void __imp__sub_"<<symbol(va)<<"(X86Context&, std::uint8_t*);\n"; }
  h<<"inline void cars_registrar_funcoes(X86Dispatch& d) {\n";

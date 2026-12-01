@@ -45,6 +45,8 @@ void section_evidence(std::ostream& out, const Pe& pe, const Analysis& a) {
     ZydisDecoder decoder;
     if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32)))
         throw std::runtime_error("Falha ao iniciar Zydis para auditoria de seções");
+    struct ThunkStats {u64 total=0, push_call=0;std::map<u32,u64> dispatchers;};
+    std::map<std::size_t,ThunkStats> thunk_stats;
     std::unordered_set<u32> seen;
     for (const auto& [start, function] : a.functions) {
         (void)start;
@@ -59,7 +61,20 @@ void section_evidence(std::ostream& out, const Pe& pe, const Analysis& a) {
             ++evidence[source].decoded;
             evidence[source].decoded_bytes+=ins.length;
             if((ins.meta.category==ZYDIS_CATEGORY_CALL||ins.mnemonic==ZYDIS_MNEMONIC_JMP)&&ins.operand_count_visible&&ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY&&ops[0].mem.base==ZYDIS_REGISTER_NONE&&ops[0].mem.index==ZYDIS_REGISTER_NONE){
-                ZyanU64 slot=0;if(ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],va,&slot))&&slot<=0xffffffffu){auto rv=pe.rva(static_cast<u32>(slot));if(rv){auto target=pe.read32(*rv);if(target){auto dest=section_at(*target);if(dest<evidence.size()&&pe.sections[dest].executable())++evidence[dest].thunk_slots;}}}
+                ZyanU64 slot=0;if(ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],va,&slot))&&slot<=0xffffffffu){auto rv=pe.rva(static_cast<u32>(slot));if(rv){auto target=pe.read32(*rv);if(target){auto dest=section_at(*target);if(dest<evidence.size()&&pe.sections[dest].executable()){
+                        ++evidence[dest].thunk_slots;
+                        if(ins.mnemonic==ZYDIS_MNEMONIC_JMP){
+                            auto& stats=thunk_stats[dest];++stats.total;
+                            ZydisDecodedInstruction first{},second{};ZydisDecodedOperand fo[ZYDIS_MAX_OPERAND_COUNT]{},so[ZYDIS_MAX_OPERAND_COUNT]{};
+                            auto t=pe.code_view(*target);
+                            if(ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,t.data(),t.size(),&first,fo))&&first.mnemonic==ZYDIS_MNEMONIC_PUSH&&first.operand_count_visible==1&&fo[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE){
+                                auto next=pe.code_view(*target+first.length);
+                                if(ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,next.data(),next.size(),&second,so))&&second.mnemonic==ZYDIS_MNEMONIC_CALL&&second.operand_count_visible==1&&so[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE&&so[0].imm.is_relative){
+                                    ZyanU64 dispatcher=0;if(ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&second,&so[0],*target+first.length,&dispatcher))&&dispatcher<=0xffffffffu){++stats.push_call;++stats.dispatchers[static_cast<u32>(dispatcher)];}
+                                }
+                            }
+                        }
+                    }}}}
             }
             if (ins.meta.category == ZYDIS_CATEGORY_CALL && ins.operand_count_visible &&
                 ops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].imm.is_relative) {
@@ -131,7 +146,19 @@ void section_evidence(std::ostream& out, const Pe& pe, const Analysis& a) {
         }
         out << "]}";
     }
-    out << "]";
+    out << "],\n  \"thunk_pattern_measurements\":[";
+    bool comma=false;
+    for(const auto& [index,stats]:thunk_stats){
+        if(comma)out<<',';comma=true;out<<"{\"section\":";quote(out,section_label(pe.sections[index].name));
+        out<<",\"jmp_sites\":"<<stats.total<<",\"push_imm_call_rel\":"<<stats.push_call<<",\"other\":"<<stats.total-stats.push_call<<",\"distinct_dispatchers\":"<<stats.dispatchers.size()<<",\"dispatcher_samples\":[";
+        bool inner=false;
+        for(const auto& [va,count]:stats.dispatchers){
+            if(inner)out<<',';inner=true;out<<"{\"site_count\":"<<count<<",\"decoded_bytes_candidate\":";
+            auto f=a.functions.find(va);if(f==a.functions.end())out<<"null";else out<<f->second.decoded_bytes;out<<'}';
+        }
+        out<<"]}";
+    }
+    out<<"]";
 }
 
 }
