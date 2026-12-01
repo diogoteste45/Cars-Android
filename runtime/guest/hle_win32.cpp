@@ -1,4 +1,5 @@
 #include "hle.hpp"
+#include <optional>
 #include <chrono>
 #include <algorithm>
 #include <cstring>
@@ -1072,6 +1073,87 @@ void SetEndOfFile(X86Context& c,std::uint8_t* b){
     int fd=guest_fd(arg(c,b,0));if(fd<0)return file_fail(c,b,6,1);auto pos=lseek(fd,0,SEEK_CUR);
     if(pos<0||ftruncate(fd,pos))return file_fail(c,b,file_error(errno),1);
     ret(c,b,1,1);
+}
+
+// Private, process-local registry. No host registry, fabricated installation
+// keys, or license values. Missing keys/values return ERROR_FILE_NOT_FOUND.
+std::optional<std::string> registry_path(u32 key){
+    if(key==0x80000000u)return "hkcr";
+    if(key==0x80000001u)return "hkcu";
+    if(key==0x80000002u)return "hklm";
+    if(key==0x80000003u)return "hku";
+    if(key==0x80000005u)return "hkcc";
+    const auto it=rt().registry_handles.find(key);
+    if(it==rt().registry_handles.end())return {};
+    return it->second.path;
+}
+bool registry_string(std::uint8_t* b,u32 p,std::string& s){
+    s.clear();if(!p)return true;
+    for(unsigned i=0;i<32767;++i){
+        if(!valid_buffer(p+i,1))return false;
+        const char ch=char(b[p+i]);if(!ch)return true;s+=ch;
+    }return false;
+}
+void registry_open(X86Context& c,std::uint8_t* b,unsigned argc,bool create){
+    const auto parent=arg(c,b,0),name=arg(c,b,1),out=arg(c,b,argc-1);
+    auto path=registry_path(parent);std::string sub;
+    if(!path)return ret(c,b,6,argc);
+    if(!valid_buffer(out,4)||!registry_string(b,name,sub))return ret(c,b,87,argc);
+    if(argc==5&&arg(c,b,2)!=0)return ret(c,b,87,argc);
+    const auto access=argc==5?arg(c,b,3):0x2001fu;
+    if(!sub.empty())*path+="\\"+lower(sub);
+    if(rt().trace)std::cerr<<"[REG] "<<(create?"create ":"open ")<<*path<<"\n";
+    if(!sub.empty()&&!rt().registry_keys.contains(*path)){
+        if(!create){cars_store32(b,out,0);return ret(c,b,2,argc);}
+        std::size_t pos=path->find('\\');
+        while(pos!=std::string::npos){pos=path->find('\\',pos+1);rt().registry_keys.try_emplace(path->substr(0,pos));}
+    }
+    const u32 handle=rt().next_registry_handle++;
+    rt().registry_handles.emplace(handle,Runtime::RegistryHandle{*path,access});
+    cars_store32(b,out,handle);ret(c,b,0,argc);
+}
+void RegOpenKeyA(X86Context& c,std::uint8_t* b){registry_open(c,b,3,false);}
+void RegOpenKeyExA(X86Context& c,std::uint8_t* b){registry_open(c,b,5,false);}
+void RegCreateKeyA(X86Context& c,std::uint8_t* b){registry_open(c,b,3,true);}
+void RegCloseKey(X86Context& c,std::uint8_t* b){
+    const auto key=arg(c,b,0);
+    if(!registry_path(key))return ret(c,b,6,1);
+    rt().registry_handles.erase(key);ret(c,b,0,1);
+}
+bool registry_access(u32 key,u32 required){
+    const auto it=rt().registry_handles.find(key);
+    return it==rt().registry_handles.end()||(it->second.access&required)==required;
+}
+void RegSetValueExA(X86Context& c,std::uint8_t* b){
+    const auto key=arg(c,b,0),type=arg(c,b,3),data=arg(c,b,4),size=arg(c,b,5);
+    const auto path=registry_path(key);std::string name;
+    if(!path)return ret(c,b,6,6);
+    if(!registry_access(key,2))return ret(c,b,5,6);
+    if(arg(c,b,2)||!registry_string(b,arg(c,b,1),name)||size>4*1024*1024||!valid_buffer(data,size))return ret(c,b,87,6);
+    Runtime::RegistryValue value{type,{}};
+    if(size)value.data.assign(b+data,b+data+size);
+    rt().registry_keys[*path][lower(name)]=std::move(value);
+    if(rt().trace)std::cerr<<"[REG] set "<<*path<<" / "<<name<<" ("<<size<<" bytes)\n";
+    ret(c,b,0,6);
+}
+void RegQueryValueExA(X86Context& c,std::uint8_t* b){
+    const auto key=arg(c,b,0),type=arg(c,b,3),data=arg(c,b,4),size=arg(c,b,5);
+    const auto path=registry_path(key);std::string name;
+    if(!path)return ret(c,b,6,6);
+    if(!registry_access(key,1))return ret(c,b,5,6);
+    if(arg(c,b,2)||!registry_string(b,arg(c,b,1),name)||(type&&!valid_buffer(type,4))||(size&&!valid_buffer(size,4))||(data&&!size))return ret(c,b,87,6);
+    if(rt().trace)std::cerr<<"[REG] query "<<*path<<" / "<<name<<"\n";
+    const auto k=rt().registry_keys.find(*path);
+    if(k==rt().registry_keys.end())return ret(c,b,2,6);
+    const auto v=k->second.find(lower(name));if(v==k->second.end())return ret(c,b,2,6);
+    const u32 length=static_cast<u32>(v->second.data.size());
+    const auto capacity=size?cars_load32(b,size):0;
+    if(type)cars_store32(b,type,v->second.type);
+    if(size)cars_store32(b,size,length);
+    if(data&&capacity<length)return ret(c,b,234,6);
+    if(data&&!valid_buffer(data,length))return ret(c,b,87,6);
+    if(data&&length)std::memcpy(b+data,v->second.data.data(),length);
+    ret(c,b,0,6);
 }
 
 void InterlockedIncrement(X86Context& c, std::uint8_t* b) {

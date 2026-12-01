@@ -98,6 +98,11 @@ struct Runtime {
     std::map<u32,FindCursor> find_handles;
     std::map<u32,std::shared_ptr<int>> file_handles;
     u32 next_file_handle=0x7a000000;
+    struct RegistryValue {u32 type;std::vector<std::uint8_t> data;};
+    struct RegistryHandle {std::string path;u32 access;};
+    std::map<std::string,std::map<std::string,RegistryValue>> registry_keys;
+    std::map<u32,RegistryHandle> registry_handles;
+    u32 next_registry_handle=0x79000000;
     std::filesystem::path game_root;
     std::filesystem::path game_cwd;
     std::map<std::string, X86Handler> exports;

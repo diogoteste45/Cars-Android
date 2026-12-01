@@ -74,6 +74,8 @@ int main() {
             expected=0; // null buffers rejected; valid dates tested below
         } else if(key.ends_with("!gettimezoneinformation")) {
             expected=0xffffffffu; // null pointer
+        } else if(key.find("advapi32.dll!reg")==0) {
+            expected=6; // invalid key handle
         } else if(key.ends_with("!createwindowexa")) {
             std::memcpy(b + 0x11000, "STATIC", 7);
             set(1, 0x11000);
@@ -393,6 +395,27 @@ int main() {
     if(hadtz)setenv("TZ",tz.c_str(),1);else unsetenv("TZ");tzset();
     cars_store32(b,0x11004,0x80000000u);
     assert(invoke("filetimetosystemtime",{0x11000,0x11100})==0&&cars_load32(b,ctx.fs_base+0x34)==87);
+    auto reg=[&](const char* n,std::initializer_list<u32> args){
+        ctx.esp=64;cars_store32(b,64,0x12345678);unsigned i=0;for(auto v:args)cars_store32(b,68+4*i++,v);
+        runtime.exports.at(std::string("advapi32.dll!")+n)(ctx,b);
+        assert(ctx.esp==68+4*args.size()&&ctx.eip_atual==0x12345678);return ctx.eax;
+    };
+    std::memcpy(b+0x11000,"Software\\Test",14);
+    assert(reg("regopenkeyexa",{0x80000001,0x11000,0,0x20019,0x11080})==2);
+    assert(reg("regcreatekeya",{0x80000001,0x11000,0x11080})==0);
+    const auto key= cars_load32(b,0x11080);
+    std::memcpy(b+0x11020,"Volume",7);cars_store32(b,0x11040,42);
+    assert(reg("regsetvalueexa",{key,0x11020,0,4,0x11040,4})==0);
+    cars_store32(b,0x11084,2);
+    assert(reg("regqueryvalueexa",{key,0x11020,0,0x11088,0x11100,0x11084})==234);
+    assert(cars_load32(b,0x11084)==4);
+    assert(reg("regqueryvalueexa",{key,0x11020,0,0x11088,0x11100,0x11084})==0);
+    assert(cars_load32(b,0x11100)==42&&cars_load32(b,0x11088)==4);
+    assert(reg("regclosekey",{key})==0);
+    assert(reg("regopenkeyexa",{0x80000001,0x11000,0,0x20019,0x11080})==0);
+    const auto ro=cars_load32(b,0x11080);
+    assert(reg("regsetvalueexa",{ro,0x11020,0,4,0x11040,4})==5);
+    assert(reg("regclosekey",{ro})==0);
     unsigned signatures = 0;
     for (const auto& abi : import_abi) {
         ++signatures;
