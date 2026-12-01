@@ -1909,6 +1909,17 @@ u32 di_make(unsigned kind){
     const auto g=di_alloc(4);if(!g)return 0;
     cars_store32(rt().base,g,vt);rt().input_objects.emplace(g,Runtime::InputObject{kind});return g;
 }
+// DirectSound is optional until an Android audio backend is installed.
+// Return the documented failure, not S_OK with a fabricated COM pointer.
+void DirectSoundCreate8(X86Context& c,std::uint8_t* b){
+    const u32 guid=arg(c,b,0),out=arg(c,b,1),outer=arg(c,b,2);
+    if(!valid_buffer(out,4))return ret(c,b,0x80070057u,3);
+    cars_store32(b,out,0);
+    if(outer)return ret(c,b,0x80040110u,3);
+    if(guid&&!valid_buffer(guid,16))return ret(c,b,0x80070057u,3);
+    if(rt().trace)std::cerr<<"[DSOUND] DirectSoundCreate8: audio backend unavailable; DSERR_NODRIVER (0x88780078)\n";
+    ret(c,b,0x88780078u,3);
+}
 void DirectInput8Create(X86Context& c,std::uint8_t* b){
     const auto out=arg(c,b,3);
     if(!valid_buffer(out,4))return ret(c,b,di_invalid,5);
@@ -2084,5 +2095,7 @@ void init_win32(ImportTable& t) {
     t[lower(dll "!" #function)] = &handler;
 #include "imports.def"
 #undef CARS_IMPORT
+    // dsound.dll exports DirectSoundCreate8 at ordinal 11.
+    t["dsound.dll!#11"] = &DirectSoundCreate8;
 }
 }  // namespace cars::hle

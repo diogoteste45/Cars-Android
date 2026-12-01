@@ -98,7 +98,7 @@ int main() {
                   key.ends_with("!translatemessage")||key.ends_with("!unregisterclassa")||
                   key.ends_with("!updatewindow")||key.ends_with("!mapvirtualkeya")) {
             expected=0; // invalid handles/null output; valid cases exercised below
-        } else if(key.ends_with("!directinput8create")) {
+        } else if(key.ends_with("!directsoundcreate8")||key.ends_with("!directinput8create")) {
             expected=0x80070057u;
         } else if(key.ends_with("!showcursor")) {
             expected=0xffffffffu;
@@ -600,6 +600,12 @@ int main() {
         ctx.esp=64;cars_store32(b,64,0x12345678);unsigned i=0;for(auto v:args)cars_store32(b,68+4*i++,v);
         handler(ctx,b);assert(ctx.esp==68+4*args.size()&&ctx.eip_atual==0x12345678);return ctx.eax;
     };
+    assert(runtime.exports.at("dsound.dll!#11")==runtime.exports.at("dsound.dll!directsoundcreate8"));
+    cars_store32(b,0x110a0,0xffffffffu);
+    assert(di_call(runtime.exports.at("dsound.dll!#11"),{0,0x110a0,0})==0x88780078u);
+    assert(cars_load32(b,0x110a0)==0);
+    assert(di_call(runtime.exports.at("dsound.dll!#11"),{0,0x110a0,1})==0x80040110u);
+    assert(di_call(runtime.exports.at("dsound.dll!#11"),{0,0,0})==0x80070057u);
     assert(di_call(runtime.exports.at("dinput8.dll!directinput8create"),{0x400000,0x800,0x11080,0x110a0,0})==0);
     const auto di=cars_load32(b,0x110a0);
     auto method=[&](u32 obj,unsigned slot){return cars_lookup(ctx,cars_load32(b,cars_load32(b,obj)+slot*4));};

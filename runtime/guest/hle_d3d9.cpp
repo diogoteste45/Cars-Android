@@ -621,6 +621,7 @@ void gfx_Reset(X86Context& c,std::uint8_t* b){
     h.SwapEffect=static_cast<D3DSWAPEFFECT>(g.SwapEffect);h.hDeviceWindow=static_cast<HWND>(native_hwnd(g.hDeviceWindow));
     h.Windowed=g.Windowed;h.EnableAutoDepthStencil=g.EnableAutoDepthStencil;h.AutoDepthStencilFormat=static_cast<D3DFORMAT>(g.AutoDepthStencilFormat);
     h.Flags=g.Flags;h.FullScreen_RefreshRateInHz=g.FullScreen_RefreshRateInHz;h.PresentationInterval=g.PresentationInterval;
+    if(rt().trace)std::fprintf(stderr,"[D3D9] Reset guest request %ux%u windowed=%u depth=%u fmt=%u hwnd=0x%08X\n",g.BackBufferWidth,g.BackBufferHeight,g.Windowed,g.EnableAutoDepthStencil,g.BackBufferFormat,g.hDeviceWindow);
     auto hr=d->Reset(&h);
     if(SUCCEEDED(hr)){
         g.BackBufferWidth=h.BackBufferWidth;g.BackBufferHeight=h.BackBufferHeight;g.BackBufferFormat=h.BackBufferFormat;g.BackBufferCount=h.BackBufferCount;
@@ -629,7 +630,7 @@ void gfx_Reset(X86Context& c,std::uint8_t* b){
         g.FullScreen_RefreshRateInHz=h.FullScreen_RefreshRateInHz;g.PresentationInterval=h.PresentationInterval;
         write_guest(b,p,&g,sizeof g);
     }
-    if(rt().trace)std::fprintf(stderr,"[D3D9] Reset hr=0x%08X\n",static_cast<u32>(hr));
+    if(rt().trace)std::fprintf(stderr,"[D3D9] Reset hr=0x%08X resolved=%ux%u\n",static_cast<u32>(hr),h.BackBufferWidth,h.BackBufferHeight);
     GFX_RET(hr,2);
 }
 bool gfx_rect(std::uint8_t* b,u32 p,RECT& out){if(!p)return true;if(!gfx_range(p,sizeof out))return false;read_guest(b,p,&out,sizeof out);return true;}

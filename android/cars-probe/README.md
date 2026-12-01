@@ -44,3 +44,6 @@ Mali: EGL renderer detection separates Turnip and PanVK. PanVK Kbase RC3 lowmem 
 
 ## v0.23
 On-device v0.22 log: successful CreateDevice on Adreno 610, 640x480 A8R8G8B8 + D24S8, followed by missing slot 21. Route SetGammaRamp/GetGammaRamp using the 1536-byte x86 layout and correct void stdcall stack cleanup. Additional real DXVK surface, reset, cursor and status methods are implemented; unsupported slots still trap. No rendered Cars frame verified yet.
+
+## v0.24: audio absence contract
+The v0.23 phone log confirms two Vulkan Presents after a black Clear, successful Reset and subsequent D3D9 buffer calls. The first unresolved API is dsound.dll ordinal 11 (DirectSoundCreate8). Both named and ordinal imports now return the documented DSERR_NODRIVER with a cleared output pointer, rather than aborting the runtime or simulating a working audio device. The game may accept muted mode or may reject the HRESULT; actual Android audio playback is not implemented. Reset logs distinguish guest-requested dimensions from the DXVK-resolved dimensions (previous log showed 2288x608). No forced size change until the cause is established.
