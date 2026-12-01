@@ -84,7 +84,7 @@ const char* cmov_condition(ZydisMnemonic m) {
  }
 }
 std::optional<std::string> mem_address(const ZydisDecodedInstruction& ins,const ZydisDecodedOperand& op,bool wide=false) {
- if(ins.address_width!=32 || op.type!=ZYDIS_OPERAND_TYPE_MEMORY || (op.size!=8 && op.size!=16 && op.size!=32 && !(wide && (op.size==64 || op.size==80)))) return {};
+ if(ins.address_width!=32 || op.type!=ZYDIS_OPERAND_TYPE_MEMORY || (op.size!=8 && op.size!=16 && op.size!=32 && !(wide && (op.size==64 || op.size==80 || op.size==128)))) return {};
  const auto& m=op.mem;
  const bool access=ins.mnemonic!=ZYDIS_MNEMONIC_LEA;
  if(access && m.segment!=ZYDIS_REGISTER_DS && m.segment!=ZYDIS_REGISTER_SS &&
@@ -95,6 +95,67 @@ std::optional<std::string> mem_address(const ZydisDecodedInstruction& ins,const 
  if(access && m.segment==ZYDIS_REGISTER_FS) result+=" + cars_fs_base(ctx)";
  return result+")";
 }
+
+int xmm(const ZydisDecodedOperand& o) {
+ if(o.type!=ZYDIS_OPERAND_TYPE_REGISTER || o.reg.value<ZYDIS_REGISTER_XMM0 || o.reg.value>ZYDIS_REGISTER_XMM7) return -1;
+ return int(o.reg.value-ZYDIS_REGISTER_XMM0);
+}
+bool emit_sse(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDecodedOperand* ops) {
+ if(ins.operand_count_visible<2 || (xmm(ops[0])<0 && xmm(ops[1])<0)) return false;
+ const std::string m=ZydisMnemonicGetString(ins.mnemonic);
+ const auto d=xmm(ops[0]), x=xmm(ops[1]);
+ const auto a=mem_address(ins,ops[0],true), z=mem_address(ins,ops[1],true);
+ const auto gd=ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER?reg(ops[0].reg.value):nullptr;
+ const auto gs=ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER?reg(ops[1].reg.value):nullptr;
+ auto load=[&](unsigned n,bool align=false)->std::string {
+  if(x>=0) return "ctx.xmm["+std::to_string(x)+"]";
+  if(z && ops[1].size==n*8) return "cars_vec_load(ctx,base,"+*z+","+std::to_string(n)+"u,"+(align?"true":"false")+")";
+  if(gs && n==4) return "CarsVec{ctx."+std::string(gs)+",0,0,0}";
+  return {};
+ };
+ const bool full=m=="movaps"||m=="movups"||m=="movdqa"||m=="movdqu";
+ const bool aligned=m=="movaps"||m=="movdqa";
+ const bool half=m=="movlps"||m=="movhps";
+ const bool scalar=m=="movss"||m=="movsd";
+ if(full||half||scalar||m=="movd"||m=="movq") {
+  const unsigned n=full?16:(m=="movss"||m=="movd"?4:8);
+  if(d>=0) {
+   if(half && !z) return false;
+   auto v=load(n,aligned); if(v.empty()) return false;
+   out<<"  cars_vec_move(ctx.xmm["<<d<<"],"<<v<<","<<n<<"u,"<<(m=="movhps"?2:0)<<"u,"<<((half||(scalar&&x>=0))?"true":"false")<<");\n";
+   return true;
+  }
+  if(x<0) return false;
+  if(a && ops[0].size==n*8) {
+   out<<"  cars_vec_store(ctx,base,"<<*a<<",ctx.xmm["<<x<<"],"<<n<<"u,"<<(m=="movhps"?2:0)<<"u,"<<(aligned?"true":"false")<<");\n";return true;
+  }
+  if(gd && m=="movd") {out<<"  ctx."<<gd<<" = ctx.xmm["<<x<<"][0];\n";return true;}
+  return false;
+ }
+ if(m=="cvttss2si"||m=="cvtss2si"||m=="cvttsd2si") {
+  if(!gd || ops[0].size!=32) return false;
+  auto v=load(m=="cvttsd2si"?8:4);if(v.empty())return false;
+  out<<"  ctx."<<gd<<" = cars_sse_to_int(ctx,"<<v<<","<<(m=="cvttsd2si"?"true":"false")<<","<<(m=="cvtss2si"?"false":"true")<<");\n";return true;
+ }
+ if(d<0) return false;
+ if(m=="comiss"||m=="ucomiss") {
+  auto v=load(4);if(v.empty())return false;
+  out<<"  cars_sse_compare(ctx,ctx.xmm["<<d<<"],"<<v<<","<<(m=="comiss"?"true":"false")<<");\n";return true;
+ }
+ if(m=="shufps") {
+  auto v=load(16); if(v.empty()||ins.operand_count_visible!=3||ops[2].type!=ZYDIS_OPERAND_TYPE_IMMEDIATE)return false;
+  out<<"  cars_sse_shuffle(ctx.xmm["<<d<<"],"<<v<<","<<unsigned(ops[2].imm.value.u&255)<<"u);\n";return true;
+ }
+ unsigned n=0;
+ if(m=="cvtsi2ss"||m=="cvtsi2sd"||m=="cvtss2sd"||m.ends_with("ss")) n=4;
+ else if(m=="cvtsd2ss"||m.ends_with("sd")) n=8;
+ else n=16;
+ const std::string allowed="|addss|subss|mulss|divss|minss|maxss|sqrtss|mulps|addps|subps|addsd|mulsd|subsd|divsd|xorps|andps|orps|andnps|pxor|paddd|unpcklps|cvtsi2ss|cvtss2sd|cvtsd2ss|cvtsi2sd|";
+ if(allowed.find("|"+m+"|")==std::string::npos) return false;
+ auto v=load(n);if(v.empty())return false;
+ out<<"  cars_sse_binary(ctx,"<<d<<"u,"<<v<<",CarsSse::"<<m<<");\n";return true;
+}
+
 }
 GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesystem::path& dir) {
  if(!a.complete) throw std::runtime_error("Análise incompleta: aumente o limite antes de gerar código");
@@ -115,12 +176,18 @@ GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesyste
 #include <string>
 #include <vector>
 #include <memory>
+#if defined(__x86_64__) || defined(_M_X64)
+#include <xmmintrin.h>
+#include <emmintrin.h>
+#endif
 struct X86Context;
 using X86Handler = void (*)(X86Context&, std::uint8_t*);
 struct X86Dispatch { std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
 struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){};
                     void (*observe_missing)(const X86Context&, const std::uint8_t*, std::uint32_t){};
                     void (*observe_return)(const X86Context&, std::uint32_t, std::uint32_t){};
+                    std::array<std::array<std::uint32_t,4>,8> xmm{};
+                    std::uint32_t mxcsr{0x1f80};
                     std::array<long double,8> x87{};
                     std::uint16_t x87_control{0x037f},x87_status{};
                     std::uint8_t x87_top{},x87_used{}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{},indirect_target{},eflags_extra{0x202u}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
@@ -432,6 +499,127 @@ inline void cars_x87_compare(X86Context& c,long double right) {
  } else if(left<right) c.x87_status|=0x0100;
  else if(left==right) c.x87_status|=0x4000;
 }
+
+using CarsVec=std::array<std::uint32_t,4>;
+inline CarsVec cars_vec_load(X86Context& c,const std::uint8_t* b,std::uint32_t a,unsigned n,bool aligned) {
+ if(aligned && (a&15u)) x86_trap(c,c.eip_atual,"SSE acesso desalinhado");
+ CarsVec v{};for(unsigned i=0;i<n;++i)v[i/4]|=std::uint32_t(b[std::uint32_t(a+i)])<<((i%4)*8);
+ return v;
+}
+inline void cars_vec_store(X86Context& c,std::uint8_t* b,std::uint32_t a,const CarsVec& v,unsigned n,unsigned lane,bool aligned) {
+ if(aligned && (a&15u)) x86_trap(c,c.eip_atual,"SSE acesso desalinhado");
+ for(unsigned i=0;i<n;++i)b[std::uint32_t(a+i)]=std::uint8_t(v[lane+i/4]>>((i%4)*8));
+}
+inline void cars_vec_move(CarsVec& d,CarsVec v,unsigned n,unsigned lane,bool preserve) {
+ if(!preserve)d={};
+ for(unsigned i=0;i<n/4;++i)d[lane+i]=v[i];
+}
+enum class CarsSse { addss,subss,mulss,divss,minss,maxss,sqrtss,mulps,addps,subps,addsd,mulsd,subsd,divsd,xorps,andps,orps,andnps,pxor,paddd,unpcklps,cvtsi2ss,cvtss2sd,cvtsd2ss,cvtsi2sd };
+inline void cars_sse_shuffle(CarsVec& d,CarsVec s,unsigned imm) {
+ const auto a=d;d={a[imm&3],a[(imm>>2)&3],s[(imm>>4)&3],s[(imm>>6)&3]};
+}
+inline void cars_sse_flags(X86Context& c,unsigned flags) {
+ c.mxcsr|=flags&63u;
+ if((flags&63u)&~(c.mxcsr>>7))x86_trap(c,c.eip_atual,"exceção SSE sem máscara");
+}
+inline float cars_float(std::uint32_t v) {return std::bit_cast<float>(v);}
+inline double cars_double(const CarsVec& v) {return std::bit_cast<double>(std::uint64_t(v[0])|(std::uint64_t(v[1])<<32));}
+inline void cars_put_double(CarsVec& d,double v) {auto b=std::bit_cast<std::uint64_t>(v);d[0]=std::uint32_t(b);d[1]=std::uint32_t(b>>32);}
+inline bool cars_snan(std::uint32_t v) {return (v&0x7f800000u)==0x7f800000u && (v&0x7fffffu) && !(v&0x400000u);}
+inline void cars_sse_compare(X86Context& c,CarsVec a,CarsVec b,bool ordered) {
+ auto normalize=[&](std::uint32_t v){if((v&0x7f800000u)==0 && (v&0x7fffffu)){if(c.mxcsr&64u)return v&0x80000000u;cars_sse_flags(c,2);}return v;};
+ a[0]=normalize(a[0]);b[0]=normalize(b[0]);
+ const auto x=cars_float(a[0]),y=cars_float(b[0]);
+ const bool nan=std::isnan(x)||std::isnan(y);
+ if(nan && (ordered||cars_snan(a[0])||cars_snan(b[0])))cars_sse_flags(c,1);
+ c.zf=nan||x==y;c.pf=nan;c.cf=nan||x<y;c.of=c.sf=c.af=0;
+}
+#if defined(__x86_64__) || defined(_M_X64)
+struct CarsSseHost {
+ X86Context& c; unsigned old;
+ explicit CarsSseHost(X86Context& ctx):c(ctx),old(_mm_getcsr()) {
+  _mm_setcsr((c.mxcsr&0xffc0u)|0x1f80u);
+ }
+ void finish() {cars_sse_flags(c,_mm_getcsr()&63u);}
+ ~CarsSseHost(){_mm_setcsr(old);}
+};
+#endif
+inline std::uint32_t cars_sse_to_int(X86Context& c,CarsVec b,bool dbl,bool trunc) {
+#if defined(__x86_64__) || defined(_M_X64)
+ CarsSseHost host(c);std::int32_t result;
+ if(dbl) {const auto v=std::bit_cast<__m128d>(b);result=trunc?_mm_cvttsd_si32(v):_mm_cvtsd_si32(v);}
+ else {const auto v=std::bit_cast<__m128>(b);result=trunc?_mm_cvttss_si32(v):_mm_cvtss_si32(v);}
+ host.finish();return std::uint32_t(result);
+#else
+ if((c.mxcsr&0xffc0u)!=0x1f80u)x86_trap(c,c.eip_atual,"controle MXCSR ARM64 ainda não validado");
+ const double x=dbl?cars_double(b):cars_float(b[0]);const double v=trunc?std::trunc(x):std::nearbyint(x);
+ if(!std::isfinite(v)||v<-2147483648.0||v>=2147483648.0){cars_sse_flags(c,1);return 0x80000000u;}
+ if(v!=x)cars_sse_flags(c,32);return std::uint32_t(static_cast<std::int32_t>(v));
+#endif
+}
+inline void cars_sse_binary(X86Context& c,unsigned slot,CarsVec b,CarsSse op) {
+ auto& d=c.xmm[slot];
+ switch(op) {
+ case CarsSse::xorps:case CarsSse::pxor:for(unsigned i=0;i<4;++i)d[i]^=b[i];return;
+ case CarsSse::andps:for(unsigned i=0;i<4;++i)d[i]&=b[i];return;
+ case CarsSse::orps:for(unsigned i=0;i<4;++i)d[i]|=b[i];return;
+ case CarsSse::andnps:for(unsigned i=0;i<4;++i)d[i]=~d[i]&b[i];return;
+ case CarsSse::paddd:for(unsigned i=0;i<4;++i)d[i]+=b[i];return;
+ case CarsSse::unpcklps:d={d[0],b[0],d[1],b[1]};return;
+ default:break;
+ }
+#if defined(__x86_64__) || defined(_M_X64)
+ CarsSseHost host(c);
+ const auto a=std::bit_cast<__m128>(d),v=std::bit_cast<__m128>(b);
+ const auto ad=std::bit_cast<__m128d>(d),vd=std::bit_cast<__m128d>(b);
+ CarsVec result=d;
+ switch(op) {
+ case CarsSse::addss:result=std::bit_cast<CarsVec>(_mm_add_ss(a,v));break;
+ case CarsSse::subss:result=std::bit_cast<CarsVec>(_mm_sub_ss(a,v));break;
+ case CarsSse::mulss:result=std::bit_cast<CarsVec>(_mm_mul_ss(a,v));break;
+ case CarsSse::divss:result=std::bit_cast<CarsVec>(_mm_div_ss(a,v));break;
+ case CarsSse::minss:result=std::bit_cast<CarsVec>(_mm_min_ss(a,v));break;
+ case CarsSse::maxss:result=std::bit_cast<CarsVec>(_mm_max_ss(a,v));break;
+ case CarsSse::sqrtss:result=std::bit_cast<CarsVec>(_mm_sqrt_ss(_mm_move_ss(a,v)));break;
+ case CarsSse::mulps:result=std::bit_cast<CarsVec>(_mm_mul_ps(a,v));break;
+ case CarsSse::addps:result=std::bit_cast<CarsVec>(_mm_add_ps(a,v));break;
+ case CarsSse::subps:result=std::bit_cast<CarsVec>(_mm_sub_ps(a,v));break;
+ case CarsSse::addsd:result=std::bit_cast<CarsVec>(_mm_add_sd(ad,vd));break;
+ case CarsSse::mulsd:result=std::bit_cast<CarsVec>(_mm_mul_sd(ad,vd));break;
+ case CarsSse::subsd:result=std::bit_cast<CarsVec>(_mm_sub_sd(ad,vd));break;
+ case CarsSse::divsd:result=std::bit_cast<CarsVec>(_mm_div_sd(ad,vd));break;
+ case CarsSse::cvtsi2ss:result=std::bit_cast<CarsVec>(_mm_cvtsi32_ss(a,std::bit_cast<std::int32_t>(b[0])));break;
+ case CarsSse::cvtsi2sd:result=std::bit_cast<CarsVec>(_mm_cvtsi32_sd(ad,std::bit_cast<std::int32_t>(b[0])));break;
+ case CarsSse::cvtss2sd:result=std::bit_cast<CarsVec>(_mm_cvtss_sd(ad,v));break;
+ case CarsSse::cvtsd2ss:result=std::bit_cast<CarsVec>(_mm_cvtsd_ss(a,vd));break;
+ default:x86_trap(c,c.eip_atual,"SSE op");
+ }
+ host.finish();d=result;
+#else
+ // Portable first pass: only default MXCSR, normal finite values; refuse unvalidated FP edge cases.
+ if((c.mxcsr&0xffc0u)!=0x1f80u)x86_trap(c,c.eip_atual,"controle MXCSR ARM64 ainda não validado");
+ auto normal=[](auto x){return std::isfinite(x)&&(x==0||std::isnormal(x));};
+ auto checked=[&](auto x){if(!normal(x))x86_trap(c,c.eip_atual,"SSE ARM64 caso FP especial");return x;};
+ auto fp=[&](auto x,auto y){x=checked(x);y=checked(y);using T=decltype(x);T v{};
+  switch(op){
+  case CarsSse::addss:case CarsSse::addps:case CarsSse::addsd:v=x+y;break;
+  case CarsSse::subss:case CarsSse::subps:case CarsSse::subsd:v=x-y;break;
+  case CarsSse::mulss:case CarsSse::mulps:case CarsSse::mulsd:v=x*y;break;
+  case CarsSse::divss:case CarsSse::divsd:v=x/y;break;
+  case CarsSse::minss:v=x<y?x:y;break;
+  case CarsSse::maxss:v=x>y?x:y;break;
+  case CarsSse::sqrtss:v=std::sqrt(y);break;
+  default:x86_trap(c,c.eip_atual,"SSE op ARM64");
+  }return checked(v);};
+ if(op==CarsSse::cvtsi2ss)d[0]=std::bit_cast<std::uint32_t>(static_cast<float>(std::bit_cast<std::int32_t>(b[0])));
+ else if(op==CarsSse::cvtsi2sd)cars_put_double(d,static_cast<double>(std::bit_cast<std::int32_t>(b[0])));
+ else if(op==CarsSse::cvtss2sd)cars_put_double(d,static_cast<double>(checked(cars_float(b[0]))));
+ else if(op==CarsSse::cvtsd2ss)d[0]=std::bit_cast<std::uint32_t>(checked(static_cast<float>(checked(cars_double(b)))));
+ else if(op==CarsSse::addsd||op==CarsSse::subsd||op==CarsSse::mulsd||op==CarsSse::divsd)cars_put_double(d,fp(cars_double(d),cars_double(b)));
+ else {const unsigned n=op==CarsSse::mulps||op==CarsSse::addps||op==CarsSse::subps?4:1;for(unsigned i=0;i<n;++i)d[i]=std::bit_cast<std::uint32_t>(fp(cars_float(d[i]),cars_float(b[i])));}
+#endif
+}
+
 enum class StringOp { movs, stos, lods, cmps, scas };
 enum class RepMode { none, repeat, equal, unequal };
 inline void cars_string(X86Context& c, std::uint8_t* base, StringOp op, unsigned bytes,
@@ -490,7 +678,8 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
    auto bytes=pe.code_view(ip); ZydisDecodedInstruction ins{}; ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
    if(bytes.empty() || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&ins,ops)))throw std::runtime_error("Falha ao decodificar instrução durante geração");
    out<<"  ctx.eip_atual = "<<ip<<"u;\n";
-   if(ins.mnemonic==ZYDIS_MNEMONIC_NOP) {out<<"  // nop\n";}
+   if(emit_sse(out,ins,ops)) {}
+   else if(ins.mnemonic==ZYDIS_MNEMONIC_NOP) {out<<"  // nop\n";}
    else if(ins.mnemonic==ZYDIS_MNEMONIC_CPUID) out<<"  cars_cpuid(ctx);\n";
    else if(ins.mnemonic==ZYDIS_MNEMONIC_RDTSC) out<<"  cars_rdtsc(ctx);\n";
    else if(ins.mnemonic==ZYDIS_MNEMONIC_PAUSE) out<<"  std::this_thread::yield();\n";
