@@ -250,18 +250,18 @@ static int testar_x87() {
  }
  return 0;
 }
-static int testar_sse() {
+static int testar_sse(bool golden=false) {
  X86Dispatch dispatch;cars_registrar_funcoes(dispatch);
  unsigned form,flags;
  while(std::cin>>form>>flags){
-  X86Context c; c.dispatch=&dispatch;c.esp=32;c.ebx=128;std::cin>>c.eax;
+  X86Context c; c.dispatch=&dispatch;c.esp=32;c.ebx=128;if(golden)std::cin>>c.mxcsr;std::cin>>c.eax;
   cars_set_status_flags(c,flags);c.of=(flags>>11)&1;c.df=(flags>>10)&1;
   for(auto& v:c.xmm)for(auto& word:v)std::cin>>word;
   std::array<std::uint8_t,256> mem{};
   for(unsigned i=0;i<4;++i){std::uint32_t v;std::cin>>v;cars_store32(mem.data(),128+i*4,v);}
   auto fn=cars_lookup(c,form<99?0x401400u+form*16u:0x405000u+(form-99)*16u);if(!fn)return 99;
-  try{fn(c,mem.data());}catch(const std::exception& e){std::cerr<<form<<": "<<e.what()<<'\n';return 98;}
-  std::cout<<c.eax<<' '<<(cars_flags(c)&0x8d5u);
+  try{fn(c,mem.data());}catch(const std::exception& e){if(golden){std::cout<<"TRAP "<<form<<'\n';continue;}std::cerr<<form<<": "<<e.what()<<'\n';return 98;}
+  std::cout<<c.eax<<' '<<(cars_flags(c)&0x8d5u);if(golden)std::cout<<' '<<c.mxcsr;
   for(auto& v:c.xmm)for(auto word:v)std::cout<<' '<<word;
   for(unsigned i=0;i<4;++i)std::cout<<' '<<cars_load32(mem.data(),128+i*4);
   std::cout<<'\n';
@@ -299,7 +299,32 @@ static int testar_alu_table(){
   std::cout<<fault<<' '<<c.eax<<' '<<c.ecx<<' '<<c.edx<<' '<<(cars_flags(c)&0x8d5u)<<' '<<cars_load32(mem.data(),128)<<'\n';
  }return 0;
 }
+static int testar_x87_golden(){
+ X86Dispatch dispatch;cars_registrar_funcoes(dispatch);
+ unsigned form,flags,cw,top,xe,ye;std::uint32_t eax;std::uint64_t xs,ys,data;
+ while(std::cin>>form>>flags>>eax>>cw>>top>>xs>>xe>>ys>>ye>>data){
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+  X86Context c;c.dispatch=&dispatch;c.esp=32;c.ebx=128;c.eax=eax;
+  c.x87_control=static_cast<std::uint16_t>(cw);c.x87_top=static_cast<std::uint8_t>(top);
+  c.x87_used=static_cast<std::uint8_t>((1u<<top)|(1u<<((top+1)&7)));
+  cars_set_status_flags(c,flags);c.of=(flags>>11)&1;
+  auto init=[](long double& dest,std::uint64_t sig,unsigned exp){std::uint16_t e=static_cast<std::uint16_t>(exp);std::memcpy(&dest,&sig,8);std::memcpy(reinterpret_cast<std::uint8_t*>(&dest)+8,&e,2);};
+  init(c.x87[top],xs,xe);init(c.x87[(top+1)&7],ys,ye);
+  std::array<std::uint8_t,256> mem{};cars_store32(mem.data(),128,std::uint32_t(data));cars_store32(mem.data(),132,std::uint32_t(data>>32));
+  auto fn=cars_lookup(c,0x401a40u+form*16u);if(!fn)return 99;
+  try{fn(c,mem.data());}catch(const std::exception&){std::cout<<"TRAP "<<form<<'\n';continue;}
+  std::cout<<c.eax<<' '<<(cars_flags(c)&0x8d5u)<<' '<<cars_x87_status(c)<<' '<<c.x87_control<<' '<<unsigned(c.x87_used)<<' '<<(std::uint64_t(cars_load32(mem.data(),128))|(std::uint64_t(cars_load32(mem.data(),132))<<32));
+  for(unsigned i=0;i<8;++i){auto index=(c.x87_top+i)&7;if(!(c.x87_used&(1u<<index)))continue;std::uint64_t sig;std::uint16_t exp;std::memcpy(&sig,&c.x87[index],8);std::memcpy(&exp,reinterpret_cast<const std::uint8_t*>(&c.x87[index])+8,2);std::cout<<' '<<sig<<' '<<exp;}
+  std::cout<<'\n';
+#else
+  // No binary128 substitution for ext80. Until SoftFloat is integrated this gate must fail.
+  std::cout<<"TRAP "<<form<<'\n';
+#endif
+ }return 0;
+}
 int main(int argc,char** argv) {
+ if(argc==2 && std::string_view(argv[1])=="--sse-golden")return testar_sse(true);
+ if(argc==2 && std::string_view(argv[1])=="--x87-golden")return testar_x87_golden();
  if(argc==2 && std::string_view(argv[1])=="--alu-table")return testar_alu_table();
  if(argc==2 && std::string_view(argv[1])=="--x87-table")return testar_x87_table();
  if(argc==2 && std::string_view(argv[1])=="--sse")return testar_sse();

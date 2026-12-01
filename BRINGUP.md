@@ -61,3 +61,5 @@ Entradas sem instrução no inventário 15479330117 (todas rdata_pointer): 0x444
 Implementação conservadora de switch: CMP índice32, imediato; JA default; JMP [índice*4+tabela], instruções contíguas, tabela de até 4096 entradas em dados do PE, todos os destinos executáveis. Descobre blocos locais e gera switch com rótulos; valida o endereço lido em execução, sem despacho de destino desconhecido. Demais formas ainda estritas. Fixture de descoberta adicionada; teste de execução e medição pendentes.
 
 Segundo lote SSE2: MOVLPD/MOVHPD/MOVAPD/MOVUPD, operações double packed, lógica PD, PCMPEQD, PSHUFD, PSLLQ/PSRLQ, PEXTRW/PINSRW. Foram adicionadas 68 formas à fixture com nova seção sintética; execução diferencial pendente.
+
+Novo oráculo: execução física x86-64 por asm inline das tabelas ALU/SSE/x87; geração de vetores sintéticos versionáveis e replay idêntico x64/ARM64, com máscaras documentadas. FXSAVE guarda MXCSR e campos ext80. A divergência de FCOMIP já foi resolvida (CI 46629704801). O gate estrito ainda não foi validado: ARM64 x87 não implementado e SSE ARM64 tem limitações de MXCSR e casos FP especiais. Não interpretar um inventário como execução do jogo.
