@@ -6,6 +6,8 @@
 #include <cstring>
 #include <iostream>
 #include <sys/stat.h>
+#include <fstream>
+#include <unistd.h>
 
 namespace cars::hle {
 Runtime* g_rt;
@@ -64,7 +66,9 @@ int main() {
         const auto set = [&](unsigned i, u32 value) { cars_store32(b, 68 + 4 * i, value); };
         const std::string key = lower(name);
         u32 expected = 0;
-        if(key.ends_with("!createwindowexa")) {
+        if(key.ends_with("!findfirstfilea")||key.ends_with("!createfilea")||key.ends_with("!createfilew")) {
+            expected=0xffffffffu;
+        } else if(key.ends_with("!createwindowexa")) {
             std::memcpy(b + 0x11000, "STATIC", 7);
             set(1, 0x11000);
             expected = runtime.next_hwnd;
@@ -329,6 +333,30 @@ int main() {
 #define CARS_IMPORT(dll, name, nargs, convention, handler) run(dll "!" #name, nargs);
 #include "imports.def"
 #undef CARS_IMPORT
+    // Real temporary files, case-insensitive resolution and stdcall ABI.
+    const auto old_root=runtime.game_root;
+    char temp[]="/tmp/cars-fs-XXXXXX";const auto dir=mkdtemp(temp);assert(dir);
+    runtime.game_root=std::filesystem::canonical(dir);runtime.game_cwd.clear();
+    {std::ofstream f(runtime.game_root/"Demo.DAT",std::ios::binary);f<<"abcd";}
+    auto invoke=[&](const char* name,std::initializer_list<u32> args){
+        ctx.esp=64;cars_store32(b,64,0x12345678);unsigned i=0;for(auto v:args)cars_store32(b,68+4*i++,v);
+        runtime.exports.at(std::string("kernel32.dll!")+name)(ctx,b);
+        assert(ctx.esp==68+4*args.size()&&ctx.eip_atual==0x12345678);return ctx.eax;
+    };
+    std::memcpy(b+0x11000,"*.dat",6);
+    const auto search=invoke("findfirstfilea",{0x11000,0x11100});assert(search!=0xffffffffu);
+    assert(std::strcmp(reinterpret_cast<char*>(b+0x11100+44),"Demo.DAT")==0&&cars_load32(b,0x11100+32)==4);
+    assert(invoke("findnextfilea",{search,0x11100})==0&&cars_load32(b,ctx.fs_base+0x34)==18);
+    assert(invoke("findclose",{search})==1);
+    std::memcpy(b+0x11000,"demo.dat",9);
+    const auto file=invoke("createfilea",{0x11000,0xc0000000u,3,0,3,0,0});assert(file!=0xffffffffu);
+    assert(invoke("getfilesize",{file,0})==4);
+    assert(invoke("readfile",{file,0x11100,4,0x11080,0})==1&&cars_load32(b,0x11080)==4&&std::memcmp(b+0x11100,"abcd",4)==0);
+    assert(invoke("setfilepointer",{file,1,0,0})==1);
+    b[0x11100]='Z';assert(invoke("writefile",{file,0x11100,1,0x11080,0})==1);
+    assert(invoke("flushfilebuffers",{file})==1);assert(invoke("closehandle",{file})==1);
+    {std::ifstream f(runtime.game_root/"Demo.DAT",std::ios::binary);std::string val;f>>val;assert(val=="aZcd");}
+    std::filesystem::remove_all(runtime.game_root);runtime.game_root=old_root;
     unsigned signatures = 0;
     for (const auto& abi : import_abi) {
         ++signatures;

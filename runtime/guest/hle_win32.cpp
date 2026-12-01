@@ -10,6 +10,9 @@
 #include <stdexcept>
 #include <thread>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <cerrno>
 #include <sys/sysinfo.h>
 
 namespace cars::hle {
@@ -477,10 +480,10 @@ void SetStdHandle(X86Context& c, std::uint8_t* b) {
     rt().std_handles[index] = arg(c, b, 1);
     ret(c, b, 1, 2);
 }
+int guest_fd(u32 handle);
 void GetFileType(X86Context& c, std::uint8_t* b) {
-    const auto fd = arg(c, b, 0) - Runtime::std_handle_base;
-    if (fd >= rt().std_handles.size())
-        throw std::runtime_error("GetFileType: handles de arquivo além dos descritores padrão ainda não implementados");
+    const auto fd = guest_fd(arg(c,b,0));
+    if(fd<0)return fail(c,b,6,1);
     struct stat info {};
     if (fstat(static_cast<int>(fd), &info) != 0) return fail(c, b, 6, 1);
     const auto mode = info.st_mode;
@@ -812,6 +815,140 @@ void GetFileAttributesA(X86Context& c, std::uint8_t* b) {
     const u32 attributes = std::filesystem::is_directory(status) ? 0x10 : 0x20;
     ret(c, b, attributes | readonly, 1);
 }
+
+bool valid_buffer(u32 a,std::size_t n){return n==0||(a&&rt().mapped&&rt().mapped(a,n));}
+void file_fail(X86Context& c,std::uint8_t* b,u32 error,unsigned nargs,u32 value=0){
+    cars_store32(b,cars_fs_base(c)+0x34,error);ret(c,b,value,nargs);
+}
+u32 file_error(int e){switch(e){case ENOENT:return 2;case ENOTDIR:return 3;case EACCES:case EPERM:case ELOOP:return 5;case EEXIST:return 80;case ENOSPC:return 112;case EBADF:return 6;default:return 87;}}
+std::string file_name(std::uint8_t* b,u32 a,bool wide){
+    std::string result;
+    for(unsigned i=0;i<32767;++i){
+        const unsigned stride=wide?2:1;
+        if(!valid_buffer(a+i*stride,stride))throw std::runtime_error("nome de arquivo fora da memoria convidada");
+        auto ch=cars_load_n(b,a+i*stride,stride);if(!ch)return result;
+        if(!wide)ch=ansi_to_utf16(static_cast<std::uint8_t>(ch));
+        if(ch>=0xd800&&ch<=0xdfff)throw std::runtime_error("nome UTF16 surrogate ainda nao suportado");
+        if(ch<128)result+=char(ch);
+        else if(ch<2048){result+=char(0xc0|(ch>>6));result+=char(0x80|(ch&63));}
+        else{result+=char(0xe0|(ch>>12));result+=char(0x80|((ch>>6)&63));result+=char(0x80|(ch&63));}
+    }throw std::runtime_error("nome de arquivo sem terminador");
+}
+bool file_match(std::string pattern,std::string name){
+    pattern=lower(pattern);name=lower(name);if(pattern=="*.*")pattern="*";
+    std::size_t p=0,n=0,star=std::string::npos,retry=0;
+    while(n<name.size()){
+        if(p<pattern.size()&&(pattern[p]=='?'||pattern[p]==name[n])){++p;++n;}
+        else if(p<pattern.size()&&pattern[p]=='*'){star=p++;retry=n;}
+        else if(star!=std::string::npos){p=star+1;n=++retry;}
+        else return false;
+    }while(p<pattern.size()&&pattern[p]=='*')++p;return p==pattern.size();
+}
+bool find_data(std::uint8_t* b,u32 out,const std::filesystem::path& path){
+    struct stat st{};if(lstat(path.c_str(),&st)!=0||S_ISLNK(st.st_mode))return false;
+    const auto name=path.filename().string();if(name.size()>=260)return false;
+    std::memset(b+out,0,320);
+    cars_store32(b,out,(S_ISDIR(st.st_mode)?16u:32u)|((st.st_mode&S_IWUSR)?0u:1u));
+    auto time=[](std::int64_t sec){return std::uint64_t((sec+11644473600ll)*10000000ll);};
+    store_u64(b,out+4,time(st.st_ctime));store_u64(b,out+12,time(st.st_atime));store_u64(b,out+20,time(st.st_mtime));
+    const auto size=S_ISREG(st.st_mode)?std::uint64_t(st.st_size):0;
+    cars_store32(b,out+28,u32(size>>32));cars_store32(b,out+32,u32(size));
+    std::memcpy(b+out+44,name.c_str(),name.size()+1);return true;
+}
+void FindFirstFileA(X86Context& c,std::uint8_t* b){
+    const auto a=arg(c,b,0),out=arg(c,b,1);
+    if(!valid_buffer(a,1)||!valid_buffer(out,320))return file_fail(c,b,87,2,0xffffffffu);
+    auto pattern=file_name(b,a,false);std::replace(pattern.begin(),pattern.end(),'\\','/');
+    auto slash=pattern.find_last_of('/');std::string dir=slash==std::string::npos?".":pattern.substr(0,slash+1);
+    auto leaf=slash==std::string::npos?pattern:pattern.substr(slash+1);
+    if(slash==std::string::npos&&leaf.size()>1&&leaf[1]==':'){dir=leaf.substr(0,2);leaf.erase(0,2);}
+    const auto root=resolve_guest_path(dir);std::error_code ec;
+    if(root.empty()||!std::filesystem::is_directory(root,ec))return file_fail(c,b,3,2,0xffffffffu);
+    Runtime::FindCursor cursor;
+    for(std::filesystem::directory_iterator it(root,ec),end;!ec&&it!=end;it.increment(ec)){
+        if(file_match(leaf,it->path().filename().string())&&!it->is_symlink(ec))cursor.paths.push_back(it->path());
+    }
+    if(ec)return file_fail(c,b,5,2,0xffffffffu);
+    std::sort(cursor.paths.begin(),cursor.paths.end());
+    while(cursor.next<cursor.paths.size()){
+        if(find_data(b,out,cursor.paths[cursor.next++])){
+            const auto handle=rt().next_file_handle++;rt().find_handles.emplace(handle,std::move(cursor));return ret(c,b,handle,2);
+        }
+    }return file_fail(c,b,2,2,0xffffffffu);
+}
+void FindNextFileA(X86Context& c,std::uint8_t* b){
+    auto it=rt().find_handles.find(arg(c,b,0));const auto out=arg(c,b,1);
+    if(it==rt().find_handles.end())return file_fail(c,b,6,2);
+    if(!valid_buffer(out,320))return file_fail(c,b,87,2);
+    auto& f=it->second;while(f.next<f.paths.size())if(find_data(b,out,f.paths[f.next++]))return ret(c,b,1,2);
+    return file_fail(c,b,18,2);
+}
+void FindClose(X86Context& c,std::uint8_t* b){if(!rt().find_handles.erase(arg(c,b,0)))return file_fail(c,b,6,1);ret(c,b,1,1);}
+int guest_fd(u32 handle){
+    if(handle>=Runtime::std_handle_base&&handle<Runtime::std_handle_base+3)return int(handle-Runtime::std_handle_base);
+    auto it=rt().file_handles.find(handle);return it==rt().file_handles.end()?-1:*it->second;
+}
+void create_file(X86Context& c,std::uint8_t* b,bool wide){
+    const auto a=arg(c,b,0),access=arg(c,b,1),creation=arg(c,b,4),attrs=arg(c,b,5);
+    if(!valid_buffer(a,wide?2:1)||creation<1||creation>5||(attrs&0x40000000u))return file_fail(c,b,87,7,0xffffffffu);
+    if(access&~0xc0000000u)return file_fail(c,b,87,7,0xffffffffu);
+    const bool write=access&0x40000000u,read=access&0x80000000u;
+    if((creation==2||creation==5)&&!write)return file_fail(c,b,5,7,0xffffffffu);
+    const auto path=resolve_guest_path(file_name(b,a,wide),creation<=2||creation==4);
+    if(path.empty())return file_fail(c,b,3,7,0xffffffffu);
+    int flags=write?(read?O_RDWR:O_WRONLY):O_RDONLY;
+    if(creation==1)flags|=O_CREAT|O_EXCL;else if(creation==2)flags|=O_CREAT|O_TRUNC;else if(creation==4)flags|=O_CREAT;else if(creation==5)flags|=O_TRUNC;
+    struct stat before{};const bool existed=stat(path.c_str(),&before)==0;
+    if(existed&&!S_ISREG(before.st_mode))return file_fail(c,b,5,7,0xffffffffu);
+    const auto fd=open(path.c_str(),flags|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0666);
+    if(fd<0)return file_fail(c,b,file_error(errno),7,0xffffffffu);
+    struct stat after{};if(fstat(fd,&after)!=0||!S_ISREG(after.st_mode)){close(fd);return file_fail(c,b,5,7,0xffffffffu);}
+    const auto handle=rt().next_file_handle++;
+    rt().file_handles.emplace(handle,std::shared_ptr<int>(new int(fd),[](int* f){close(*f);delete f;}));
+    if(creation==2||creation==4)cars_store32(b,cars_fs_base(c)+0x34,existed?183:0);
+    ret(c,b,handle,7);
+}
+void CreateFileA(X86Context& c,std::uint8_t* b){create_file(c,b,false);}
+void CreateFileW(X86Context& c,std::uint8_t* b){create_file(c,b,true);}
+void CloseHandle(X86Context& c,std::uint8_t* b){if(!rt().file_handles.erase(arg(c,b,0)))return file_fail(c,b,6,1);ret(c,b,1,1);}
+void file_io(X86Context& c,std::uint8_t* b,bool writing){
+    const auto fd=guest_fd(arg(c,b,0));const auto data=arg(c,b,1),n=arg(c,b,2),done=arg(c,b,3),overlap=arg(c,b,4);
+    if(!valid_buffer(done,4))return file_fail(c,b,87,5);
+    cars_store32(b,done,0);
+    if(fd<0)return file_fail(c,b,6,5);
+    if(overlap||!valid_buffer(data,n)||n>0x7fffffffu)return file_fail(c,b,87,5);
+    ssize_t count;do{count=writing?write(fd,b+data,n):read(fd,b+data,n);}while(count<0&&errno==EINTR);
+    if(count<0)return file_fail(c,b,file_error(errno),5);
+    cars_store32(b,done,u32(count));ret(c,b,1,5);
+}
+void ReadFile(X86Context& c,std::uint8_t* b){file_io(c,b,false);}
+void WriteFile(X86Context& c,std::uint8_t* b){file_io(c,b,true);}
+void GetFileSize(X86Context& c,std::uint8_t* b){
+    const auto fd=guest_fd(arg(c,b,0));const auto hi=arg(c,b,1);struct stat st{};
+    if(hi&&!valid_buffer(hi,4))return file_fail(c,b,87,2,0xffffffffu);
+    if(fd<0||fstat(fd,&st)!=0)return file_fail(c,b,6,2,0xffffffffu);
+    const auto n=std::uint64_t(st.st_size);if(hi)cars_store32(b,hi,u32(n>>32));
+    else if(n>0xffffffffu)return file_fail(c,b,87,2,0xffffffffu);
+    cars_store32(b,cars_fs_base(c)+0x34,0);ret(c,b,u32(n),2);
+}
+void SetFilePointer(X86Context& c,std::uint8_t* b){
+    const int fd=guest_fd(arg(c,b,0));const auto lo=arg(c,b,1),hi=arg(c,b,2),mode=arg(c,b,3);
+    if(fd<0)return file_fail(c,b,6,4,0xffffffffu);
+    if(mode>2||(hi&&!valid_buffer(hi,4)))return file_fail(c,b,87,4,0xffffffffu);
+    const auto offset=hi?std::bit_cast<std::int64_t>((std::uint64_t(cars_load32(b,hi))<<32)|lo):std::int64_t(std::bit_cast<std::int32_t>(lo));
+    const auto result=lseek(fd,offset,mode==0?SEEK_SET:mode==1?SEEK_CUR:SEEK_END);
+    if(result<0)return file_fail(c,b,errno==EINVAL?131:file_error(errno),4,0xffffffffu);
+    if(hi)cars_store32(b,hi,u32(std::uint64_t(result)>>32));
+    cars_store32(b,cars_fs_base(c)+0x34,0);ret(c,b,u32(result),4);
+}
+void FlushFileBuffers(X86Context& c,std::uint8_t* b){
+    int fd=guest_fd(arg(c,b,0));if(fd<0)return file_fail(c,b,6,1);if(fsync(fd))return file_fail(c,b,file_error(errno),1);ret(c,b,1,1);
+}
+void SetEndOfFile(X86Context& c,std::uint8_t* b){
+    int fd=guest_fd(arg(c,b,0));if(fd<0)return file_fail(c,b,6,1);auto pos=lseek(fd,0,SEEK_CUR);
+    if(pos<0||ftruncate(fd,pos))return file_fail(c,b,file_error(errno),1);ret(c,b,1,1);
+}
+
 void InterlockedIncrement(X86Context& c, std::uint8_t* b) {
     const auto old = cars_atomic_update(c, b, arg(c, b, 0), 4, [](u32 value) { return value + 1; });
     ret(c, b, old + 1, 1);

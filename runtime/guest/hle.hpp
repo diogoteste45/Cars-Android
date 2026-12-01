@@ -94,6 +94,10 @@ struct Runtime {
     std::chrono::steady_clock::time_point boot_time = std::chrono::steady_clock::now();
     u32 image_base = 0, image_size = 0, command_line = 0;
     std::string image_name;
+    struct FindCursor {std::vector<std::filesystem::path> paths;std::size_t next=0;};
+    std::map<u32,FindCursor> find_handles;
+    std::map<u32,std::shared_ptr<int>> file_handles;
+    u32 next_file_handle=0x7a000000;
     std::filesystem::path game_root;
     std::filesystem::path game_cwd;
     std::map<std::string, X86Handler> exports;
