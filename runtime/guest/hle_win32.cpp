@@ -834,6 +834,43 @@ std::string file_name(std::uint8_t* b,u32 a,bool wide){
         else{result+=char(0xe0|(ch>>12));result+=char(0x80|((ch>>6)&63));result+=char(0x80|(ch&63));}
     }throw std::runtime_error("nome de arquivo sem terminador");
 }
+// Lexical guest path only: does not require the target to exist or expose host paths.
+void GetFullPathNameA(X86Context& c,std::uint8_t* b){
+    const auto input=arg(c,b,0),capacity=arg(c,b,1),output=arg(c,b,2),part=arg(c,b,3);
+    if(!valid_buffer(input,1)||(part&&!valid_buffer(part,4)))return file_fail(c,b,87,4);
+    std::string name;
+    for(u32 i=0;i<32767;++i){
+        if(!valid_buffer(input+i,1))return file_fail(c,b,87,4);
+        const char ch=char(b[input+i]);if(!ch)break;
+        name+=ch;if(i==32766)return file_fail(c,b,206,4);
+    }
+    if(name.empty())return file_fail(c,b,123,4);
+    std::replace(name.begin(),name.end(),'\\','/');
+    if(name.starts_with("//"))return file_fail(c,b,123,4);
+    if(name.size()>=2&&name[1]==':'){
+        if(name[0]!='C'&&name[0]!='c')return file_fail(c,b,15,4);
+        name.erase(0,2);
+    }
+    if(name.find(':')!=std::string::npos)return file_fail(c,b,123,4);
+    std::vector<std::string> components;
+    if(!name.starts_with('/'))for(const auto& p:rt().game_cwd)if(p!="."&&!p.empty())components.push_back(p.string());
+    for(const auto& p:std::filesystem::path(name)){
+        const auto v=p.string();if(v.empty()||v=="/"||v==".")continue;
+        if(v==".."){if(!components.empty())components.pop_back();}
+        else components.push_back(v);
+    }
+    std::string full="C:\\";
+    for(const auto& v:components){if(full.back()!='\\')full+='\\';full+=v;}
+    const bool directory=components.empty()||name.ends_with('/');
+    if(directory&&full.back()!='\\')full+='\\';
+    const auto needed=static_cast<u32>(full.size()+1);
+    if(capacity<needed)return ret(c,b,needed,4);
+    if(!valid_buffer(output,needed))return file_fail(c,b,87,4);
+    std::memcpy(b+output,full.c_str(),needed);
+    if(part)cars_store32(b,part,directory?0:output+static_cast<u32>(full.find_last_of('\\')+1));
+    ret(c,b,needed-1,4);
+}
+
 bool file_match(std::string pattern,std::string name){
     pattern=lower(pattern);name=lower(name);if(pattern=="*.*")pattern="*";
     std::size_t p=0,n=0,star=std::string::npos,retry=0;
@@ -946,7 +983,8 @@ void FlushFileBuffers(X86Context& c,std::uint8_t* b){
 }
 void SetEndOfFile(X86Context& c,std::uint8_t* b){
     int fd=guest_fd(arg(c,b,0));if(fd<0)return file_fail(c,b,6,1);auto pos=lseek(fd,0,SEEK_CUR);
-    if(pos<0||ftruncate(fd,pos))return file_fail(c,b,file_error(errno),1);ret(c,b,1,1);
+    if(pos<0||ftruncate(fd,pos))return file_fail(c,b,file_error(errno),1);
+    ret(c,b,1,1);
 }
 
 void InterlockedIncrement(X86Context& c, std::uint8_t* b) {

@@ -68,6 +68,8 @@ int main() {
         u32 expected = 0;
         if(key.ends_with("!findfirstfilea")||key.ends_with("!createfilea")||key.ends_with("!createfilew")||key.ends_with("!getfilesize")||key.ends_with("!setfilepointer")) {
             expected=0xffffffffu;
+        } else if(key.ends_with("!closehandle")||key.ends_with("!findclose")||key.ends_with("!findnextfilea")||key.ends_with("!readfile")||key.ends_with("!writefile")||key.ends_with("!flushfilebuffers")||key.ends_with("!setendoffile")||key.ends_with("!getfullpathnamea")) {
+            expected=0;
         } else if(key.ends_with("!createwindowexa")) {
             std::memcpy(b + 0x11000, "STATIC", 7);
             set(1, 0x11000);
@@ -343,6 +345,11 @@ int main() {
         runtime.exports.at(std::string("kernel32.dll!")+name)(ctx,b);
         assert(ctx.esp==68+4*args.size()&&ctx.eip_atual==0x12345678);return ctx.eax;
     };
+    std::memcpy(b+0x11000,"data\\..\\Demo.DAT",17);
+    assert(invoke("getfullpathnamea",{0x11000,0,0,0})==12);
+    assert(invoke("getfullpathnamea",{0x11000,260,0x11100,0x11080})==11);
+    assert(std::strcmp(reinterpret_cast<char*>(b+0x11100),"C:\\Demo.DAT")==0);
+    assert(cars_load32(b,0x11080)==0x11103);
     std::memcpy(b+0x11000,"*.dat",6);
     const auto search=invoke("findfirstfilea",{0x11000,0x11100});assert(search!=0xffffffffu);
     assert(std::strcmp(reinterpret_cast<char*>(b+0x11100+44),"Demo.DAT")==0&&cars_load32(b,0x11100+32)==4);
