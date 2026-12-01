@@ -10,7 +10,26 @@ import java.io.*;
 
 public class MainActivity extends Activity {
     EditText folder; TextView status; Spinner drivers; String[] driverIds;
-    private boolean isAdreno(){return new File("/dev/kgsl-3d0").exists() || (android.os.Build.VERSION.SDK_INT>=31 && "Qualcomm".equalsIgnoreCase(android.os.Build.SOC_MANUFACTURER));}
+    private String gpuName(){
+        android.opengl.EGLDisplay display=android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+        if(display==android.opengl.EGL14.EGL_NO_DISPLAY||!android.opengl.EGL14.eglInitialize(display,null,0,null,0))return "";
+        android.opengl.EGLContext ctx=android.opengl.EGL14.EGL_NO_CONTEXT;
+        android.opengl.EGLSurface surf=android.opengl.EGL14.EGL_NO_SURFACE;
+        try{
+            android.opengl.EGLConfig[] configs=new android.opengl.EGLConfig[1];int[] count=new int[1];
+            int[] attr={android.opengl.EGL14.EGL_RENDERABLE_TYPE,android.opengl.EGL14.EGL_OPENGL_ES2_BIT,android.opengl.EGL14.EGL_SURFACE_TYPE,android.opengl.EGL14.EGL_PBUFFER_BIT,android.opengl.EGL14.EGL_NONE};
+            if(!android.opengl.EGL14.eglChooseConfig(display,attr,0,configs,0,1,count,0)||count[0]==0)return "";
+            ctx=android.opengl.EGL14.eglCreateContext(display,configs[0],android.opengl.EGL14.EGL_NO_CONTEXT,new int[]{android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION,2,android.opengl.EGL14.EGL_NONE},0);
+            surf=android.opengl.EGL14.eglCreatePbufferSurface(display,configs[0],new int[]{android.opengl.EGL14.EGL_WIDTH,1,android.opengl.EGL14.EGL_HEIGHT,1,android.opengl.EGL14.EGL_NONE},0);
+            if(ctx==android.opengl.EGL14.EGL_NO_CONTEXT||surf==android.opengl.EGL14.EGL_NO_SURFACE||!android.opengl.EGL14.eglMakeCurrent(display,surf,surf,ctx))return "";
+            String name=android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER);return name==null?"":name;
+        }finally{
+            android.opengl.EGL14.eglMakeCurrent(display,android.opengl.EGL14.EGL_NO_SURFACE,android.opengl.EGL14.EGL_NO_SURFACE,android.opengl.EGL14.EGL_NO_CONTEXT);
+            if(surf!=android.opengl.EGL14.EGL_NO_SURFACE)android.opengl.EGL14.eglDestroySurface(display,surf);
+            if(ctx!=android.opengl.EGL14.EGL_NO_CONTEXT)android.opengl.EGL14.eglDestroyContext(display,ctx);
+            android.opengl.EGL14.eglTerminate(display);android.opengl.EGL14.eglReleaseThread();
+        }
+    }
     public void onCreate(Bundle b){
         super.onCreate(b);
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(24,32,24,24);
@@ -18,15 +37,18 @@ public class MainActivity extends Activity {
         folder=new EditText(this);folder.setSingleLine(true);folder.setText(getPreferences(0).getString("folder","/storage/emulated/0/Download/Cars"));panel.addView(folder);
         Button access=new Button(this);access.setText("Permitir acesso aos arquivos");panel.addView(access);
         access.setOnClickListener(v->{try{startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName())));}catch(Exception e){startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));}});
-        boolean adreno=isAdreno();
-        driverIds=adreno?new String[]{"gen8","system","r5"}:new String[]{"system"};
-        String[] labels=adreno?new String[]{"Turnip Gen8 V36 (experimental)","Vulkan do sistema","Turnip R5 (experimental)"}:new String[]{"Vulkan do sistema (Mali / outros)"};
+        String gpu=gpuName();String lower=gpu.toLowerCase(java.util.Locale.ROOT);
+        boolean mali=lower.contains("mali")||lower.contains("immortalis");
+        boolean adreno=!mali&&(lower.contains("adreno")||new File("/dev/kgsl-3d0").exists());
+        driverIds=adreno?new String[]{"gen8","system","r5"}:mali?new String[]{"system","panvk"}:new String[]{"system"};
+        String[] labels=adreno?new String[]{"Turnip Gen8 V36 (experimental)","Vulkan do sistema","Turnip R5 (experimental)"}:mali?new String[]{"Vulkan do sistema","PanVK Kbase RC3 lowmem (experimental)"}:new String[]{"Vulkan do sistema"};
+        TextView detected=new TextView(this);detected.setText("GPU: "+(gpu.isEmpty()?"não identificada":gpu));panel.addView(detected);
         drivers=new Spinner(this);
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels);
         drivers.setAdapter(adapter);panel.addView(drivers);
         String saved=getPreferences(0).getString("driver",driverIds[0]);
         for(int i=0;i<driverIds.length;i++)if(driverIds[i].equals(saved))drivers.setSelection(i);
-        TextView warning=new TextView(this);warning.setText("DXVK 3.1.1 exige Vulkan 1.3 e recursos adicionais. PanVK externo ainda não integrado.");panel.addView(warning);
+        TextView warning=new TextView(this);warning.setText("DXVK 3.1.1 exige Vulkan 1.3 e recursos adicionais. PanVK RC3 lowmem foi retestado no Mali-G615; outros modelos não foram validados neste app.");panel.addView(warning);
         Button run=new Button(this);run.setText("Executar com Vulkan");panel.addView(run);
         run.setOnClickListener(v->{
             if(!Environment.isExternalStorageManager()){status.setText("Conceda acesso aos arquivos.");return;}

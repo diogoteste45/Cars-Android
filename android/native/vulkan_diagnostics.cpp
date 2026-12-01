@@ -179,7 +179,7 @@ void VulkanDiagnostics::probe(PFN_vkGetInstanceProcAddr load) const {
 
 }
 
-bool VulkanDiagnostics::checkDriverMaps(const std::string& driver) const {
+bool VulkanDiagnostics::checkDriverMaps(const std::string& driver, const std::string& library) const {
     std::ifstream maps("/proc/self/maps");
     if (!maps) return false;
     std::set<std::string> libraries;
@@ -190,13 +190,13 @@ bool VulkanDiagnostics::checkDriverMaps(const std::string& driver) const {
         if (path.find("vulkan") != std::string::npos || path.find("adrenotools") != std::string::npos)
             libraries.insert(std::move(path));
     }
-    const std::string expected = driver + "/libvulkan_freedreno.so";
+    const std::string expected = driver + "/" + library;
     struct stat expected_file{};
     const bool expected_exists = !driver.empty() && stat(expected.c_str(), &expected_file) == 0;
     bool found = driver.empty();
     for (const auto& path : libraries) {
         record("Biblioteca mapeada", path);
-        if (path.find("libvulkan_freedreno.so") == std::string::npos) continue;
+        if (path.find(library) == std::string::npos) continue;
         struct stat mapped_file{};
         const bool same_file = expected_exists && stat(path.c_str(), &mapped_file) == 0 &&
             expected_file.st_dev == mapped_file.st_dev && expected_file.st_ino == mapped_file.st_ino;
@@ -206,7 +206,7 @@ bool VulkanDiagnostics::checkDriverMaps(const std::string& driver) const {
         }
         found = true;
     }
-    record("Isolamento", found ? "Driver esperado confirmado nos mapas" : "Driver Turnip ausente dos mapas");
+    record("Isolamento", found ? "Driver esperado confirmado nos mapas" : "Driver customizado ausente dos mapas");
     return found;
 }
 

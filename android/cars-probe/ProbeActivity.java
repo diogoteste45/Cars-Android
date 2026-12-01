@@ -15,10 +15,10 @@ public class ProbeActivity extends Activity {
     private native String runProbe(String path,String log,Surface surface,String libraries,String driver,String mode,String diagnostics);
     private String prepareDriver(String mode) throws IOException {
         if("system".equals(mode))return "";
-        if(!"gen8".equals(mode)&&!"r5".equals(mode))throw new IOException("Driver inválido");
+        if(!"gen8".equals(mode)&&!"r5".equals(mode)&&!"panvk".equals(mode))throw new IOException("Driver inválido");
         File directory=new File(getFilesDir(),"drivers/"+mode);
         if(!directory.isDirectory()&&!directory.mkdirs())throw new IOException("Pasta do driver");
-        for(String name:new String[]{"libvulkan_freedreno.so","meta.json"}){
+        for(String name:"panvk".equals(mode)?new String[]{"libvulkan_panfrost.so"}:new String[]{"libvulkan_freedreno.so","meta.json"}){
             File target=new File(directory,name);
             File temp=new File(directory,name+".tmp");
             try(InputStream in=getAssets().open("drivers/"+mode+"/"+name);FileOutputStream out=new FileOutputStream(temp)){

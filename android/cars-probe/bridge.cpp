@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <mutex>
+#include <vector>
 #include <fcntl.h>
 #include <unistd.h>
 namespace {
@@ -63,7 +64,10 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             std::cerr<<"[GRAPHICS] DXVK Native Vulkan; driver="<<selection<<" experimental_quirks="<<(selection=="gen8")<<"\n";
             Library tools,vulkan,dxvk;
             if(driver.empty())vulkan.handle=dlopen("libvulkan.so",RTLD_NOW|RTLD_LOCAL);
-            else{
+            else if(selection=="panvk"){
+                if(access("/dev/mali0",F_OK)!=0)throw std::runtime_error("PanVK requires the Mali kbase kernel device");
+                vulkan.handle=dlopen((driver+"/libvulkan_panfrost.so").c_str(),RTLD_NOW|RTLD_LOCAL);
+            }else{
                 if(access("/dev/kgsl-3d0",F_OK)!=0)throw std::runtime_error("Turnip requires Qualcomm KGSL");
                 tools.handle=dlopen((libs+"/libadrenotools.so").c_str(),RTLD_NOW|RTLD_LOCAL);
                 if(!tools.handle)throw std::runtime_error(std::string("adrenotools: ")+dlerror());
@@ -74,12 +78,23 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
                 vulkan.handle=open(RTLD_NOW,1,nullptr,hooks.c_str(),driver_path.c_str(),"libvulkan_freedreno.so",nullptr,nullptr);
             }
             if(!vulkan.handle)throw std::runtime_error("Selected Vulkan loader failed to load");
-            auto proc=vulkan.sym<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");
+            auto proc=selection=="panvk"?vulkan.sym<PFN_vkGetInstanceProcAddr>("vk_icdGetInstanceProcAddr"):nullptr;
+            if(!proc)proc=vulkan.sym<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");
             if(!proc)throw std::runtime_error("vkGetInstanceProcAddr unavailable");
             cars::android::VulkanDiagnostics diagnostics(dir);
             if(!diagnostics.ready())throw std::runtime_error("Vulkan diagnostic output unavailable");
             diagnostics.probe(proc);
-            if(!diagnostics.checkDriverMaps(driver))throw std::runtime_error("Selected Vulkan driver mapping not confirmed");
+            if(selection=="panvk"){
+                auto enumerate=reinterpret_cast<PFN_vkEnumerateInstanceExtensionProperties>(proc(nullptr,"vkEnumerateInstanceExtensionProperties"));
+                uint32_t n=0;
+                if(!enumerate||enumerate(nullptr,&n,nullptr)!=VK_SUCCESS||!n||n>4096)throw std::runtime_error("PanVK instance extension enumeration failed");
+                std::vector<VkExtensionProperties> extensions(n);
+                if(enumerate(nullptr,&n,extensions.data())!=VK_SUCCESS)throw std::runtime_error("PanVK extension enumeration failed");
+                bool surface=false,android=false;
+                for(uint32_t i=0;i<n;++i){const std::string name=extensions[i].extensionName;surface|=name=="VK_KHR_surface";android|=name=="VK_KHR_android_surface";}
+                if(!surface||!android)throw std::runtime_error("PanVK package lacks Android WSI");
+            }
+            if(!diagnostics.checkDriverMaps(driver,selection=="panvk"?"libvulkan_panfrost.so":"libvulkan_freedreno.so"))throw std::runtime_error("Selected Vulkan driver mapping not confirmed");
             auto* native=ANativeWindow_fromSurface(env,surface);
             if(!native)throw std::runtime_error("Android surface unavailable");
             Window window(native);

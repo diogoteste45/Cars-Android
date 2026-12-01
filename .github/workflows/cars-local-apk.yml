@@ -120,6 +120,13 @@ jobs:
             "$mirror/v36_Turnip_Gen8_V36.zip" 717812c3c51fd2836931ec22b82d13e805d763ec425f86bafdfa92f54c1ac29d
           fetch_driver r5 2a619419c8c968f5f065315030db51a0778eeaf6c57132690a1e52f3d6967313 \
             "$mirror/v26.3.0-R5_Turnip_v26.3.0-R5.zip" adea90efaa977350a201c04363fac587435f1382e7b46037405a0be8f6bda54b
+      - name: Package pinned Mali PanVK driver
+        shell: bash
+        run: |
+          mkdir -p apk-work/assets/drivers/panvk
+          curl -fsSL --retry 3 https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/panvk-kbase-v0.1.0-rc3-lowmem/libvulkan_panfrost-android-aarch64.so -o apk-work/assets/drivers/panvk/libvulkan_panfrost.so
+          echo 'f550a0066d7c3cd1afbb9be0f84d643f6dc2ccf73f8f369216217593f2a0a187  apk-work/assets/drivers/panvk/libvulkan_panfrost.so' | sha256sum -c
+          printf '%s\n' 'PanVK Kbase RC3 lowmem (Mesa 5a07217f); source and licensing: https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v0.1.0-rc3-lowmem' > apk-work/assets/drivers/panvk/SOURCE.txt
       - name: Compile DXVK game launcher without game files
         run: |
           python3 android/cars-probe/build.py --exe "$RUNNER_TEMP/fixture.exe" --recompiler "$PWD/build/carsrecomp" --ndk "$ANDROID_HOME/ndk/28.2.13676358" --build-tools "$ANDROID_HOME/build-tools/35.0.0" --android-jar "$ANDROID_HOME/platforms/android-35/android.jar" --unicorn-source "$RUNNER_TEMP/unicorn" --out "$RUNNER_TEMP/cars-apk" --dxvk-source "$PWD/apk-work/dxvk" --graphics-payload "$PWD/apk-work/payload" --graphics-assets "$PWD/apk-work/assets" --jobs 2
