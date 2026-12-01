@@ -6,6 +6,7 @@ from unicorn.x86_const import UC_X86_REG_EAX,UC_X86_REG_EBX,UC_X86_REG_ECX,UC_X8
 forms=re.findall(r'X\("([^"]+)", (\d+), "([0-9a-f]+)"\)',Path(__file__).with_name("alu_cases.inc").read_text())
 rng=random.Random(0x610);uc=Uc(UC_ARCH_X86,UC_MODE_32);uc.mem_map(0,4096);uc.mem_map(0x400000,4096)
 lines=[];expected=[];labels=[]
+# A fresh emulator per fault-prone case prevents stale pending #DE from affecting the next instruction.
 for i,(name,width,hexcode) in enumerate(forms):
     w=int(width);code=bytes.fromhex(hexcode);addr=0x400000+i*16;uc.mem_write(addr,code)
     mask=(1<<w)-1
@@ -22,6 +23,8 @@ for i,(name,width,hexcode) in enumerate(forms):
             if j==3:eax=0;edx=0x80000000;ecx=data=0xffffffff
         if name in {"shld","shrd"} and hexcode.endswith(("c8",)):ecx=(ecx&~31)|j%w
         lines.append(" ".join(map(str,[i,flags,eax,ecx,edx,data])))
+        if name in {"idiv","div"}:
+            uc=Uc(UC_ARCH_X86,UC_MODE_32);uc.mem_map(0,4096);uc.mem_map(0x400000,4096);uc.mem_write(addr,code)
         for reg,value in [(UC_X86_REG_EAX,eax),(UC_X86_REG_EBX,128),(UC_X86_REG_ECX,ecx),(UC_X86_REG_EDX,edx),(UC_X86_REG_ESP,32),(UC_X86_REG_EFLAGS,flags|0x202)]:
             uc.reg_write(reg,value)
         uc.mem_write(128,struct.pack("<I",data))
