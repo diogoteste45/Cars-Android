@@ -326,7 +326,8 @@ int main(int argc,char** argv) {
  if(argc==2 && std::string_view(argv[1])=="--unresolved-jmp"){
   X86Dispatch t;cars_registrar_funcoes(t);X86Context c;c.dispatch=&t;c.eax=0x4010a0;c.esp=32;
   std::array<std::uint8_t,256> mem{};
-  try{__imp__sub_004013B0(c,mem.data());return 1;}catch(const std::runtime_error&){return c.eip_atual==0x4013b0&&c.indirect_target==0x4010a0&&c.eax==0x4010a0&&c.esp==32?0:2;}
+  cars_store32(mem.data(),32,0x400ff0);__imp__sub_004013B0(c,mem.data());if(c.eax!=41||c.esp!=36||c.eip_atual!=0x400ff0)return 1;
+  c.eax=0xffffffffu;c.esp=32;try{__imp__sub_004013B0(c,mem.data());return 2;}catch(const std::runtime_error&){return c.eip_atual==0x4013b0&&c.indirect_target==0xffffffffu&&c.esp==32?0:3;}
  }
  if(argc==2 && std::string_view(argv[1])=="--sse-golden")return testar_sse(true);
  if(argc==2 && std::string_view(argv[1])=="--x87-golden")return testar_x87_golden();

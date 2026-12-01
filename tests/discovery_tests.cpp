@@ -6,7 +6,7 @@
 #include <sstream>
 void check(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
 int main(){try {
-    auto p=cars::Pe::parse(fixture::make());cars::Config c;c.pdata_rva12=true;c.functions_rva={0x1070};auto a=cars::discover(p,c);
+    auto initial=fixture::make();initial[0x608]=0x30;initial[0x609]=0x10;initial[0x60a]=0x40;initial[0x60b]=0;auto p=cars::Pe::parse(initial);cars::Config c;c.pdata_rva12=true;c.functions_rva={0x1070};auto a=cars::discover(p,c);
     for(auto [address,source]:std::initializer_list<std::pair<cars::u32,const char*>>{{0x401000,"entry_point"},{0x401020,"direct_call"},{0x401030,"rdata_pointer"},{0x401040,"relocation_HIGHLOW"},{0x401050,"export"},{0x401060,"pdata_rva12"},{0x401070,"toml_rva"}})check(a.functions.contains(address)&&a.functions.at(address).sources.contains(source),source);
     check(a.import_calls.size()==1,"CALL IAT");check(a.unresolved.size()==2,"indiretos");check(a.jump_table_candidates.size()==1,"jump table");check(a.functions.at(0x401000).instructions.contains(0x401010),"branch condicional");
     auto isolated=fixture::make();
@@ -29,7 +29,7 @@ int main(){try {
     auto tables=fixture::make();
     // Two aligned executable addresses in a non-.rdata section.
     const auto put=[&](std::size_t pos,cars::u32 va){for(unsigned j=0;j<4;++j) tables[pos+j]=cars::u8(va>>(8*j));};
-    put(0xa40,0x401080); put(0xa44,0x401090); put(0xa50,0x4010a0);
+    put(0xa40,0x401080); put(0xa44,0x401090); put(0xa48,0x4010a0);
     tables[0x480]=0xc3; tables[0x490]=0xc3;
     tables[0x4a0]=0x55; tables[0x4a1]=0x8b; tables[0x4a2]=0xec; tables[0x4a3]=0xc3;
     auto all=c; all.scan_all_pointer_tables=true;

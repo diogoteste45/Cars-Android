@@ -14,7 +14,7 @@ bool suspect(ZydisMnemonic m) {
         case ZYDIS_MNEMONIC_IN: case ZYDIS_MNEMONIC_OUT:
         case ZYDIS_MNEMONIC_INTO: case ZYDIS_MNEMONIC_CLI:
         case ZYDIS_MNEMONIC_ARPL: case ZYDIS_MNEMONIC_BOUND:
-        case ZYDIS_MNEMONIC_AAM: case ZYDIS_MNEMONIC_LES: return true;
+        case ZYDIS_MNEMONIC_INT1: case ZYDIS_MNEMONIC_AAM: case ZYDIS_MNEMONIC_LES: return true;
         default: return false;
     }
 }
@@ -41,6 +41,8 @@ Analysis discover(const Pe& pe,const Config& c) {
     for(auto a:c.functions_va) seed(a,"toml_va",true);
     for(auto r:c.functions_rva) { if(auto a=pe.va(r)) seed(*a,"toml_rva",true); else result.warnings.push_back("RVA manual fora da imagem: "+hex(r)); }
     if(c.scan_relocations) for(auto r:pe.relocations) if(auto a=pe.read32(r)) seed(*a,"relocation_HIGHLOW");
+    auto ascii_pointer=[](u32 va){for(unsigned i=0;i<4;++i){auto ch=(va>>(8*i))&255u;if(ch<32||ch>126)return false;}return true;};
+    auto boundary=[&](u32 va){auto b=pe.code_view(va);auto prev=va?pe.code_view(va-1):std::span<const u8>{};return (b.size()>=3&&b[0]==0x55&&((b[1]==0x8b&&b[2]==0xec)||(b[1]==0x89&&b[2]==0xe5)))||(!prev.empty()&&(prev[0]==0xcc||prev[0]==0xc3));};
     for(const auto& s:pe.sections) {
         if(c.scan_all_pointer_tables || (c.scan_rdata && s.name==".rdata")) {
             // Ponteiros isolados podem ser dados; sequências são possíveis vtables.
@@ -51,17 +53,18 @@ Analysis discover(const Pe& pe,const Config& c) {
                 u64 begin=off; std::vector<u32> group;
                 while(off+4<=s.raw_size) {
                     auto a=pe.read32(s.rva+static_cast<u32>(off));
-                    if(!a || !pe.code(*a) || (c.scan_all_pointer_tables && padding(pe.code_view(*a)))) break;
+                    if(!a || !pe.code(*a)) break;
+                    if(ascii_pointer(*a)||padding(pe.code_view(*a))){result.rdata_candidates.push_back({*a,"pointer_rejected","ASCII/padding; slot "+hex(pe.image_base+s.rva+static_cast<u32>(off))});break;}
                     group.push_back(*a); off+=4;
                 }
-                if(group.size()>=2) {
+                if(group.size()>=3 || (group.size()==2 && std::all_of(group.begin(),group.end(),boundary))) {
                     for(auto a:group) if(section_targets.insert(a).second) vtables.emplace_back(a,source);
-                } else if(group.size()==1) {
-                    const auto va=group[0]; const auto bytes=pe.code_view(va);
+                } else for(auto va:group) {
+                    const auto bytes=pe.code_view(va);
                     const auto before=va?pe.code_view(va-1):std::span<const u8>{};
                     const bool prologue=bytes.size()>=3 && bytes[0]==0x55 && bytes[1]==0x8b && bytes[2]==0xec;
                     const bool boundary=!before.empty() && (before[0]==0xcc || before[0]==0xc3);
-                    if(c.scan_all_pointer_tables && (prologue || boundary)) {
+                    if(prologue || boundary) {
                         if(section_targets.insert(va).second) vtables.emplace_back(va,source);
                     } else result.rdata_candidates.push_back({va,"pointer_isolated","Ponteiro isolado em "+hex(pe.image_base+s.rva+static_cast<u32>(begin))+" ("+s.name+"); não analisado automaticamente"});
                 }
@@ -81,7 +84,7 @@ Analysis discover(const Pe& pe,const Config& c) {
     std::set<std::pair<u32,std::string>> reported;
     auto site=[&](std::vector<Site>& dest,u32 a,std::string type,std::string detail) {if(reported.emplace(a,type).second) dest.push_back({a,std::move(type),std::move(detail)});};
     while((!pending.empty() || !vtables.empty()) && result.complete) {
-        if(pending.empty()) { auto [va,source]=vtables.front(); vtables.pop_front(); seed(va,source); if(pending.empty()) continue; }
+        if(pending.empty()) { auto [va,source]=vtables.front(); vtables.pop_front(); auto prev=decoded_lengths.upper_bound(va); if(prev!=decoded_lengths.begin()){--prev;if(prev->first<va && u64(prev->first)+prev->second>va){result.rdata_candidates.push_back({va,"pointer_rejected","meio de instrucao "+hex(prev->first)});continue;}} seed(va,source); if(pending.empty()) continue; }
         u32 start=pending.front(); pending.pop_front(); auto& fn=result.functions.at(start); std::deque<u32> blocks{start};
         const bool weak = fn.sources.size()==1 && (fn.sources.contains("rdata_pointer") || fn.sources.begin()->starts_with("section_pointer:"));
         bool cut_function=false;
@@ -130,6 +133,11 @@ Analysis discover(const Pe& pe,const Config& c) {
                     } else if(auto slot=absolute_slot(d,a); slot && iat.contains(*slot)) site(result.import_calls,a,call?"import_call":"import_jump",iat.at(*slot));
                     else {
                         bool resolved=false;
+                        if(auto slot=absolute_slot(d,a);slot){if(auto rv=pe.rva(*slot);rv){if(auto t=pe.read32(*rv);t&&pe.code(*t)&&!padding(pe.code_view(*t))&&!ascii_pointer(*t)){
+                            auto prev=decoded_lengths.upper_bound(*t);bool middle=false;if(prev!=decoded_lengths.begin()){--prev;middle=prev->first<*t&&u64(prev->first)+prev->second>*t;}
+                            if(!middle){seed(*t,"absolute_thunk");site(result.jump_table_candidates,a,"absolute_thunk",hex(*slot)+" -> "+hex(*t));}
+                            else site(result.rdata_candidates,*t,"pointer_rejected","thunk aponta para meio de instrucao");
+                        }}}
                         if(!call&&!conditional&&d.ins.mnemonic==ZYDIS_MNEMONIC_JMP&&d.ins.operand_count_visible==1&&d.ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY){
                             const auto& m=d.ops[0].mem;
                             // Conservative contiguous pattern: CMP index, imm; JA default; JMP [index*4+table].

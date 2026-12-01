@@ -277,7 +277,7 @@ using CarsX87Value=long double;
 #endif
 struct X86Context;
 using X86Handler = void (*)(X86Context&, std::uint8_t*);
-struct X86Dispatch { std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
+struct X86Dispatch { std::vector<std::pair<std::uint32_t,std::uint64_t>> executable; std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
 struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){};
                     void (*observe_missing)(const X86Context&, const std::uint8_t*, std::uint32_t){};
                     void (*observe_return)(const X86Context&, std::uint32_t, std::uint32_t){};
@@ -293,7 +293,16 @@ inline std::uint32_t cars_fs_base(X86Context& ctx) {
  if(!ctx.fs_base) x86_trap(ctx,ctx.eip_atual,"TEB da thread convidada sem inicialização");
  return ctx.fs_base;
 }
+inline bool cars_in_exec(const X86Dispatch* d,std::uint32_t address){if(!d)return false;for(const auto& [lo,hi]:d->executable)if(address>=lo&&address<hi)return true;return false;}
 inline void x86_icall(X86Context& c,std::uint8_t* base,std::uint32_t address) {auto f=cars_lookup(c,address);if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}c.indirect_target=address;if(c.observe_icall)c.observe_icall(c,address);f(c,base);}
+inline void cars_dynamic_jump(X86Context& c,std::uint8_t* base,std::uint32_t address){
+ c.indirect_target=address;
+ if(!cars_in_exec(c.dispatch,address)){const auto msg=std::string("JMP fora de secao executavel, alvo=")+std::to_string(address);x86_trap(c,c.eip_atual,msg.c_str());}
+ auto f=cars_lookup(c,address);
+ if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}
+ if(c.observe_icall)c.observe_icall(c,address);
+ f(c,base);
+}
 inline std::uint32_t cars_arit_n(X86Context& c, std::uint32_t a, std::uint32_t b,
                                 unsigned width, bool sub, bool use_carry = false) {
  const std::uint32_t mask = std::uint32_t((std::uint64_t{1} << width) - 1);
@@ -1031,7 +1040,8 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
 )CARS";
  for(const auto& [va,unused]:a.functions) { (void)unused; h<<"extern \"C\" void __imp__sub_"<<symbol(va)<<"(X86Context&, std::uint8_t*);\n"; }
  h<<"inline void cars_registrar_funcoes(X86Dispatch& d) {\n";
- for(const auto& [va,unused]:a.functions) { (void)unused; h<<"  cars_register(d,"<<va<<"u,&__imp__sub_"<<symbol(va)<<");\n"; }
+ for(const auto& section:pe.sections)if(section.executable())h<<"  d.executable.emplace_back("<<u64(pe.image_base)+section.rva<<"u,"<<u64(pe.image_base)+section.rva+std::max(section.raw_size,section.virtual_size)<<"ull);\n";
+ for(const auto& [va,unused]:a.functions) { if(unused.instructions.empty())continue; h<<"  cars_register(d,"<<va<<"u,&__imp__sub_"<<symbol(va)<<");\n"; }
  h<<"}\n";
  if(!h)throw std::runtime_error("Falha ao gravar cabeçalho");
  ZydisDecoder decoder; if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))throw std::runtime_error("Falha ao iniciar Zydis");
@@ -1052,6 +1062,7 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
  traps<<"Função | Endereço | Instrução ou motivo\n";
  for(const auto& [start,fn]:a.functions) {
   std::ostringstream out;
+  bool local_dynamic=false;
   const auto emit_tail=[&](u32 target) {
    out<<"{ auto f = cars_lookup(ctx,"<<target<<"u); if(f) f(ctx,base); else __imp__sub_"
       <<symbol(target)<<"(ctx,base); return; }\n";
@@ -1505,7 +1516,7 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
       else if(a.functions.contains(target)) emit_tail(target);
       else {out<<"x86_trap(ctx,"<<ip<<"u,\"switch destino sem bloco\");\n";++result.unsupported;}
     }
-    out<<"    default:x86_trap(ctx,"<<ip<<"u,\"switch destino fora da tabela confirmada\");\n  }\n";
+    out<<"    default:ctx.indirect_target=cars_load32(base,"<<*mem_address(ins,ops[0])<<"); goto Ldynamic;\n  }\n";local_dynamic=true;
     done=true;
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_JMP && ins.operand_count_visible==1 && ops[0].type!=ZYDIS_OPERAND_TYPE_IMMEDIATE) {
     const auto& op=ops[0];
@@ -1527,7 +1538,7 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
           else reason="slot sem bytes no PE";
         }else reason="slot fora do PE";
       }
-      if(guarded)reason="destino estatico guardado; qualquer outro alvo gera trap";
+      if(guarded)reason="thunk estatico com fallback dinamico";
       char assembly[384]{};ZydisFormatterFormatInstruction(&formatter,&ins,ops,ins.operand_count_visible,assembly,sizeof(assembly),ip,nullptr);
       jumps<<hex(start)<<'\t'<<hex(ip)<<'\t'<<reason<<'\t'<<known<<'\t'<<assembly<<'\n';
       out<<"  ctx.indirect_target = ";
@@ -1539,8 +1550,9 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
         out<<"  if(ctx.indirect_target == "<<*guarded<<"u) ";
         if(fn.instructions.contains(*guarded))out<<"goto L"<<symbol(*guarded)<<";\n";
         else out<<"{ __imp__sub_"<<symbol(*guarded)<<"(ctx,base); return; }\n";
-      }else ++result.unsupported;
-      out<<"  { const auto detail=std::string(\"JMP indireto sem prova estatica, alvo=\")+std::to_string(ctx.indirect_target); x86_trap(ctx,"<<ip<<"u,detail.c_str()); }\n";
+      }
+      if(op.size==32 && (addr||(op.type==ZYDIS_OPERAND_TYPE_REGISTER&&reg(op.reg.value)))){out<<"  goto Ldynamic;\n";local_dynamic=true;}
+      else {out<<"  x86_trap(ctx,"<<ip<<"u,\"JMP formato nao suportado\");\n";++result.unsupported;}
     }
     done=true;
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_JMP || branch_condition(ins.mnemonic)) && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].imm.is_relative) {
@@ -1627,6 +1639,7 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
     traps<<hex(start)<<" | "<<hex(ip)<<" | "<<(mnemonic?mnemonic:"desconhecido")
          <<" (instrução, alvo ou continuação não suportada) | "<<(formatted?assembly:"")<<'\n'; }
   }
+  if(local_dynamic){out<<"Ldynamic:\n  switch(ctx.indirect_target){\n";for(auto target:fn.instructions)out<<"    case "<<target<<"u: goto L"<<symbol(target)<<";\n";out<<"    default: cars_dynamic_jump(ctx,base,ctx.indirect_target); return;\n  }\n";}
   out<<"}\n";
   out<<"#if (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)\nextern \"C\" void sub_"<<name<<"(X86Context&, std::uint8_t*) __attribute__((weak, alias(\"__imp__sub_"<<name<<"\")));\n#endif\n";
   const auto body=std::move(out).str();

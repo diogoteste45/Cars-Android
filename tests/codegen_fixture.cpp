@@ -459,7 +459,7 @@ int main(int argc,char** argv){try {
   const auto va=0x401d60u+static_cast<cars::u32>(i)*16u;
   a.functions[va].instructions={va,va+static_cast<cars::u32>(std::string_view(alu_forms[i]).size()/2)};
  }
- auto s=cars::generate_cpp(pe,a,argv[1]);if(s.functions!=139+std::size(sse_forms)+std::size(x87_forms)+std::size(alu_forms) || s.unsupported!=3) {
+ auto s=cars::generate_cpp(pe,a,argv[1]);if(s.functions!=139+std::size(sse_forms)+std::size(x87_forms)+std::size(alu_forms) || s.unsupported!=2) {
   std::cerr<<"Funções: "<<s.functions<<"; traps: "<<s.unsupported<<'\n';
   std::cerr<<std::ifstream(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt").rdbuf();
   return 3;
