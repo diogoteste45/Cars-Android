@@ -215,6 +215,9 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         cars_store32(rt.base, teb + 0x24, 8);                  // ID da thread inicial
         cars_store32(rt.base, teb + 0x30, peb);
         cars_store32(rt.base, peb + 0x08, pe.image_base);
+#ifdef CARS_REAL_D3D9
+        rt.heap_end=0x11000000; // 16 MiB bounded COM/shadow arena; stops before the Win32 heap.
+#endif
         gs.map_rw(rt.heap, rt.heap_end - rt.heap);             // objetos COM e vtables
         if (pe.image_base < rt.heap_arena_end && u64(pe.image_base) + pe.image_size > rt.heap_arena_begin)
             throw std::runtime_error("Imagem PE sobrepõe a arena dos heaps convidados");

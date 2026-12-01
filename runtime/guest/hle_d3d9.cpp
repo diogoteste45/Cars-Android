@@ -1,6 +1,7 @@
 #include "hle.hpp"
 #include <d3d9.h>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <cstddef>
 #include <cstring>
@@ -65,7 +66,8 @@ u32 make_object(ComObject::Kind kind, void* real) {   // 8 bytes no convidado: [
     const u32 g = r.heap; r.heap += 8;
     cars_store32(r.base, g, kind == ComObject::D3D9 ? r.vtbl_d3d9 :
                       kind == ComObject::Device ? r.vtbl_dev :
-                      kind == ComObject::VertexBuffer ? r.vtbl_vb : r.vtbl_ib);
+                      kind == ComObject::VertexBuffer ? r.vtbl_vb :
+                      kind == ComObject::IndexBuffer ? r.vtbl_ib : r.vtbl_extra.at(static_cast<unsigned>(kind)-4));
     cars_store32(r.base, g + 4, 0);
     r.com[g] = {kind, real};
     return g;
@@ -93,6 +95,12 @@ void com_release(X86Context& c, std::uint8_t* b) {
     const u32 g = arg(c, b, 0);
     auto it = rt().com.find(g);
     if (it == rt().com.end()) throw std::runtime_error("Release em objeto desconhecido");
+#ifdef CARS_REAL_D3D9
+    if(it->second.guest_refs==1&&it->second.locked_native){
+        if(it->second.kind==ComObject::Texture)static_cast<IDirect3DTexture9*>(it->second.real)->UnlockRect(it->second.locked_level);
+        else if(it->second.kind==ComObject::Surface)static_cast<IDirect3DSurface9*>(it->second.real)->UnlockRect();
+    }
+#endif
     const ULONG n = static_cast<IUnknown*>(it->second.real)->Release();
     if (--it->second.guest_refs == 0) { cars_store32(b, g, 0); rt().com.erase(it); }     // vtbl zerada: uso após Release vira trap, não UB silencioso
     ret(c, b, static_cast<u32>(n), 1);
@@ -541,9 +549,178 @@ void dev_set_render_state(X86Context& c, std::uint8_t* b) {
         static_cast<D3DRENDERSTATETYPE>(arg(c, b, 1)), arg(c, b, 2))), 3);
 }
 
+
+#ifdef CARS_REAL_D3D9
+// Real DXVK guest ABI. Only fixed-layout PODs cross directly by value;
+// host pointers and COM references always remain in the runtime.
+bool gfx_range(u32 p,std::size_t n){return p&&std::uint64_t(p)+n<=0x100000000ull&&(!rt().mapped||rt().mapped(p,n));}
+IDirect3DDevice9* gfx_device(X86Context& c,std::uint8_t* b){return static_cast<IDirect3DDevice9*>(object(arg(c,b,0),ComObject::Device).real);}
+template<class T> T* gfx_obj(u32 g,ComObject::Kind kind){return g?static_cast<T*>(object(g,kind).real):nullptr;}
+template<class T> void gfx_return_object(X86Context& c,std::uint8_t* b,u32 out,ComObject::Kind kind,T* obj,HRESULT hr,unsigned argc){
+    if(SUCCEEDED(hr)&&obj){
+        try{cars_store32(b,out,make_object(kind,obj));}catch(...){obj->Release();throw;}
+    }else if(SUCCEEDED(hr))hr=D3DERR_INVALIDCALL;
+    ret(c,b,static_cast<u32>(hr),argc);
+}
+#define GFX_BEGIN(name) enter(c,"IDirect3DDevice9::" #name);auto* d=gfx_device(c,b)
+#define GFX_RET(expr,n) ret(c,b,static_cast<u32>(expr),n)
+#define GFX_A(i) arg(c,b,i)
+#define GFX_SIMPLE(name,expr,n) void gfx_##name(X86Context& c,std::uint8_t* b){GFX_BEGIN(name);GFX_RET(expr,n);}
+GFX_SIMPLE(TestCooperativeLevel,d->TestCooperativeLevel(),1)
+GFX_SIMPLE(GetAvailableTextureMem,d->GetAvailableTextureMem(),1)
+GFX_SIMPLE(EvictManagedResources,d->EvictManagedResources(),1)
+GFX_SIMPLE(SetSamplerState,d->SetSamplerState(GFX_A(1),static_cast<D3DSAMPLERSTATETYPE>(GFX_A(2)),GFX_A(3)),4)
+GFX_SIMPLE(SetTextureStageState,d->SetTextureStageState(GFX_A(1),static_cast<D3DTEXTURESTAGESTATETYPE>(GFX_A(2)),GFX_A(3)),4)
+GFX_SIMPLE(SetSoftwareVertexProcessing,d->SetSoftwareVertexProcessing(GFX_A(1)!=0),2)
+GFX_SIMPLE(GetSoftwareVertexProcessing,d->GetSoftwareVertexProcessing(),1)
+GFX_SIMPLE(LightEnable,d->LightEnable(GFX_A(1),GFX_A(2)!=0),3)
+GFX_SIMPLE(SetTexture,d->SetTexture(GFX_A(1),gfx_obj<IDirect3DTexture9>(GFX_A(2),ComObject::Texture)),3)
+GFX_SIMPLE(SetRenderTarget,d->SetRenderTarget(GFX_A(1),gfx_obj<IDirect3DSurface9>(GFX_A(2),ComObject::Surface)),3)
+GFX_SIMPLE(SetDepthStencilSurface,d->SetDepthStencilSurface(gfx_obj<IDirect3DSurface9>(GFX_A(1),ComObject::Surface)),2)
+GFX_SIMPLE(SetVertexDeclaration,d->SetVertexDeclaration(gfx_obj<IDirect3DVertexDeclaration9>(GFX_A(1),ComObject::VertexDeclaration)),2)
+GFX_SIMPLE(SetVertexShader,d->SetVertexShader(gfx_obj<IDirect3DVertexShader9>(GFX_A(1),ComObject::VertexShader)),2)
+GFX_SIMPLE(SetPixelShader,d->SetPixelShader(gfx_obj<IDirect3DPixelShader9>(GFX_A(1),ComObject::PixelShader)),2)
+GFX_SIMPLE(SetStreamSourceFreq,d->SetStreamSourceFreq(GFX_A(1),GFX_A(2)),3)
+GFX_SIMPLE(SetNPatchMode,d->SetNPatchMode(std::bit_cast<float>(GFX_A(1))),2)
+GFX_SIMPLE(GetNPatchMode,std::bit_cast<u32>(d->GetNPatchMode()),1)
+GFX_SIMPLE(SetDialogBoxMode,d->SetDialogBoxMode(GFX_A(1)!=0),2)
+#define GFX_IN(name,T,idx,n,expr) void gfx_##name(X86Context& c,std::uint8_t* b){GFX_BEGIN(name);T v{};if(!gfx_range(GFX_A(idx),sizeof v))return GFX_RET(D3DERR_INVALIDCALL,n);read_guest(b,GFX_A(idx),&v,sizeof v);GFX_RET(expr,n);}
+GFX_IN(SetTransform,D3DMATRIX,2,3,d->SetTransform(static_cast<D3DTRANSFORMSTATETYPE>(GFX_A(1)),&v))
+GFX_IN(MultiplyTransform,D3DMATRIX,2,3,d->MultiplyTransform(static_cast<D3DTRANSFORMSTATETYPE>(GFX_A(1)),&v))
+GFX_IN(SetViewport,D3DVIEWPORT9,1,2,d->SetViewport(&v))
+GFX_IN(SetMaterial,D3DMATERIAL9,1,2,d->SetMaterial(&v))
+GFX_IN(SetLight,D3DLIGHT9,2,3,d->SetLight(GFX_A(1),&v))
+GFX_IN(SetScissorRect,RECT,1,2,d->SetScissorRect(&v))
+GFX_IN(SetClipStatus,D3DCLIPSTATUS9,1,2,d->SetClipStatus(&v))
+#define GFX_OUT(name,T,idx,n,expr) void gfx_##name(X86Context& c,std::uint8_t* b){GFX_BEGIN(name);T v{};if(!gfx_range(GFX_A(idx),sizeof v))return GFX_RET(D3DERR_INVALIDCALL,n);auto hr=expr;if(SUCCEEDED(hr))write_guest(b,GFX_A(idx),&v,sizeof v);GFX_RET(hr,n);}
+GFX_OUT(GetTransform,D3DMATRIX,2,3,d->GetTransform(static_cast<D3DTRANSFORMSTATETYPE>(GFX_A(1)),&v))
+GFX_OUT(GetViewport,D3DVIEWPORT9,1,2,d->GetViewport(&v))
+GFX_OUT(GetMaterial,D3DMATERIAL9,1,2,d->GetMaterial(&v))
+GFX_OUT(GetLight,D3DLIGHT9,2,3,d->GetLight(GFX_A(1),&v))
+GFX_OUT(GetRenderState,DWORD,2,3,d->GetRenderState(static_cast<D3DRENDERSTATETYPE>(GFX_A(1)),&v))
+GFX_OUT(GetTextureStageState,DWORD,3,4,d->GetTextureStageState(GFX_A(1),static_cast<D3DTEXTURESTAGESTATETYPE>(GFX_A(2)),&v))
+GFX_OUT(GetSamplerState,DWORD,3,4,d->GetSamplerState(GFX_A(1),static_cast<D3DSAMPLERSTATETYPE>(GFX_A(2)),&v))
+GFX_OUT(GetScissorRect,RECT,1,2,d->GetScissorRect(&v))
+GFX_OUT(GetFVF,DWORD,1,2,d->GetFVF(&v))
+GFX_OUT(GetClipStatus,D3DCLIPSTATUS9,1,2,d->GetClipStatus(&v))
+GFX_OUT(ValidateDevice,DWORD,1,2,d->ValidateDevice(&v))
+GFX_OUT(GetDisplayMode,D3DDISPLAYMODE,2,3,d->GetDisplayMode(GFX_A(1),&v))
+#define GFX_CONSTANT(name,T,stride) void gfx_##name(X86Context& c,std::uint8_t* b){GFX_BEGIN(name);const auto count=GFX_A(3);if(count>4096||!gfx_range(GFX_A(2),std::size_t(count)*stride*sizeof(T)))return GFX_RET(D3DERR_INVALIDCALL,4);std::vector<T> data(std::size_t(count)*stride);read_guest(b,GFX_A(2),data.data(),data.size()*sizeof(T));GFX_RET(d->name(GFX_A(1),data.data(),count),4);}
+GFX_CONSTANT(SetVertexShaderConstantF,float,4)
+GFX_CONSTANT(SetVertexShaderConstantI,int,4)
+GFX_CONSTANT(SetVertexShaderConstantB,BOOL,1)
+GFX_CONSTANT(SetPixelShaderConstantF,float,4)
+GFX_CONSTANT(SetPixelShaderConstantI,int,4)
+GFX_CONSTANT(SetPixelShaderConstantB,BOOL,1)
+#define GFX_NEW(name,T,kind,outidx,n,expr) void gfx_##name(X86Context& c,std::uint8_t* b){GFX_BEGIN(name);const auto out=GFX_A(outidx);if(!gfx_range(out,4))return GFX_RET(D3DERR_INVALIDCALL,n);cars_store32(b,out,0);T* obj=nullptr;auto hr=expr;gfx_return_object(c,b,out,ComObject::kind,obj,hr,n);}
+GFX_NEW(GetBackBuffer,IDirect3DSurface9,Surface,4,5,d->GetBackBuffer(GFX_A(1),GFX_A(2),static_cast<D3DBACKBUFFER_TYPE>(GFX_A(3)),&obj))
+GFX_NEW(GetRenderTarget,IDirect3DSurface9,Surface,2,3,d->GetRenderTarget(GFX_A(1),&obj))
+GFX_NEW(GetDepthStencilSurface,IDirect3DSurface9,Surface,1,2,d->GetDepthStencilSurface(&obj))
+void gfx_CreateTexture(X86Context& c,std::uint8_t* b){
+    GFX_BEGIN(CreateTexture);const auto out=GFX_A(7);
+    if(!gfx_range(out,4)||GFX_A(8))return GFX_RET(D3DERR_INVALIDCALL,9);
+    cars_store32(b,out,0);IDirect3DTexture9* obj=nullptr;
+    const auto hr=d->CreateTexture(GFX_A(1),GFX_A(2),GFX_A(3),GFX_A(4),static_cast<D3DFORMAT>(GFX_A(5)),static_cast<D3DPOOL>(GFX_A(6)),&obj,nullptr);
+    gfx_return_object(c,b,out,ComObject::Texture,obj,hr,9);
+}
+void gfx_CreateVertexDeclaration(X86Context& c,std::uint8_t* b){
+    GFX_BEGIN(CreateVertexDeclaration);const auto out=GFX_A(2),p=GFX_A(1);
+    if(!gfx_range(out,4))return GFX_RET(D3DERR_INVALIDCALL,3);
+    cars_store32(b,out,0);std::vector<D3DVERTEXELEMENT9> elements;
+    for(unsigned i=0;i<65;++i){D3DVERTEXELEMENT9 e{};const auto pos=std::uint64_t(p)+i*sizeof e;
+        if(pos>0xffffffffu||!gfx_range(static_cast<u32>(pos),sizeof e))return GFX_RET(D3DERR_INVALIDCALL,3);
+        read_guest(b,static_cast<u32>(pos),&e,sizeof e);elements.push_back(e);
+        if(e.Stream==0xff&&e.Type==D3DDECLTYPE_UNUSED)break;
+    }
+    if(elements.empty()||elements.back().Stream!=0xff||elements.back().Type!=D3DDECLTYPE_UNUSED)return GFX_RET(D3DERR_INVALIDCALL,3);
+    IDirect3DVertexDeclaration9* obj=nullptr;auto hr=d->CreateVertexDeclaration(elements.data(),&obj);
+    gfx_return_object(c,b,out,ComObject::VertexDeclaration,obj,hr,3);
+}
+bool gfx_shader(std::uint8_t* b,u32 p,std::vector<DWORD>& tokens,bool pixel){
+    // SM2/3 instructions carry their operand length; comment blocks have their
+    // own count. Never scan arbitrary guest memory looking for END.
+    auto read=[&](DWORD& v){if(!gfx_range(p,4)||p>0xfffffffbu||tokens.size()>=65536)return false;v=cars_load32(b,p);p+=4;tokens.push_back(v);return true;};
+    DWORD token=0;if(!read(token)||(token>>16)!=(pixel?0xffffu:0xfffeu)||((token>>8)&0xff)<2||((token>>8)&0xff)>3)return false;
+    while(read(token)){
+        const auto op=token&0xffffu;if(op==0xffffu)return token==0x0000ffffu;
+        const unsigned len=op==0xfffeu?(token>>16)&0x7fffu:(token>>24)&15u;
+        for(unsigned i=0;i<len;++i)if(!read(token))return false;
+    }
+    return false;
+}
+template<bool Pixel> void gfx_create_shader(X86Context& c,std::uint8_t* b){
+    enter(c,Pixel?"IDirect3DDevice9::CreatePixelShader":"IDirect3DDevice9::CreateVertexShader");
+    auto* d=gfx_device(c,b);const auto out=GFX_A(2);
+    if(!gfx_range(out,4))return GFX_RET(D3DERR_INVALIDCALL,3);
+    cars_store32(b,out,0);std::vector<DWORD> tokens;
+    if(!gfx_shader(b,GFX_A(1),tokens,Pixel))return GFX_RET(D3DERR_INVALIDCALL,3);
+    if constexpr(Pixel){IDirect3DPixelShader9* obj=nullptr;auto hr=d->CreatePixelShader(tokens.data(),&obj);gfx_return_object(c,b,out,ComObject::PixelShader,obj,hr,3);}
+    else{IDirect3DVertexShader9* obj=nullptr;auto hr=d->CreateVertexShader(tokens.data(),&obj);gfx_return_object(c,b,out,ComObject::VertexShader,obj,hr,3);}
+}
+void gfx_texture_desc(X86Context& c,std::uint8_t* b){
+    enter(c,"IDirect3DTexture9::GetLevelDesc");auto* t=gfx_obj<IDirect3DTexture9>(GFX_A(0),ComObject::Texture);D3DSURFACE_DESC v{};
+    if(!gfx_range(GFX_A(2),sizeof v))return GFX_RET(D3DERR_INVALIDCALL,3);auto hr=t->GetLevelDesc(GFX_A(1),&v);if(SUCCEEDED(hr))write_guest(b,GFX_A(2),&v,sizeof v);GFX_RET(hr,3);
+}
+void gfx_texture_surface(X86Context& c,std::uint8_t* b){
+    enter(c,"IDirect3DTexture9::GetSurfaceLevel");auto* t=gfx_obj<IDirect3DTexture9>(GFX_A(0),ComObject::Texture);const auto out=GFX_A(2);
+    if(!gfx_range(out,4))return GFX_RET(D3DERR_INVALIDCALL,3);cars_store32(b,out,0);IDirect3DSurface9* obj=nullptr;auto hr=t->GetSurfaceLevel(GFX_A(1),&obj);gfx_return_object(c,b,out,ComObject::Surface,obj,hr,3);
+}
+void gfx_texture_levels(X86Context& c,std::uint8_t* b){enter(c,"IDirect3DTexture9::GetLevelCount");GFX_RET(gfx_obj<IDirect3DTexture9>(GFX_A(0),ComObject::Texture)->GetLevelCount(),1);}
+void gfx_texture_mips(X86Context& c,std::uint8_t* b){enter(c,"IDirect3DTexture9::GenerateMipSubLevels");gfx_obj<IDirect3DTexture9>(GFX_A(0),ComObject::Texture)->GenerateMipSubLevels();GFX_RET(0,1);}
+void gfx_surface_desc(X86Context& c,std::uint8_t* b){
+    enter(c,"IDirect3DSurface9::GetDesc");auto* t=gfx_obj<IDirect3DSurface9>(GFX_A(0),ComObject::Surface);D3DSURFACE_DESC v{};
+    if(!gfx_range(GFX_A(1),sizeof v))return GFX_RET(D3DERR_INVALIDCALL,2);auto hr=t->GetDesc(&v);if(SUCCEEDED(hr))write_guest(b,GFX_A(1),&v,sizeof v);GFX_RET(hr,2);
+}
+// Full-level locks: copy between host DXVK memory and a bounded guest shadow.
+// Rectangular locks and unknown compressed layouts are rejected explicitly.
+template<bool Texture> void gfx_lock_rect(X86Context& c,std::uint8_t* b){
+    constexpr unsigned n=Texture?5:4;
+    enter(c,Texture?"IDirect3DTexture9::LockRect":"IDirect3DSurface9::LockRect");
+    auto& o=object(GFX_A(0),Texture?ComObject::Texture:ComObject::Surface);
+    const u32 level=Texture?GFX_A(1):0,out=GFX_A(Texture?2:1),rect=GFX_A(Texture?3:2),flags=GFX_A(Texture?4:3);
+    if(o.locked_native||rect||!gfx_range(out,8))return GFX_RET(D3DERR_INVALIDCALL,n);
+    D3DSURFACE_DESC desc{};D3DLOCKED_RECT lock{};HRESULT hr;
+    auto unlock=[&](){if constexpr(Texture)return static_cast<IDirect3DTexture9*>(o.real)->UnlockRect(level);else return static_cast<IDirect3DSurface9*>(o.real)->UnlockRect();};
+    if constexpr(Texture){auto* t=static_cast<IDirect3DTexture9*>(o.real);hr=t->GetLevelDesc(level,&desc);if(SUCCEEDED(hr))hr=t->LockRect(level,&lock,nullptr,flags);}
+    else{auto* t=static_cast<IDirect3DSurface9*>(o.real);hr=t->GetDesc(&desc);if(SUCCEEDED(hr))hr=t->LockRect(&lock,nullptr,flags);}
+    if(FAILED(hr))return GFX_RET(hr,n);
+    auto rows=desc.Height;
+    const auto fmt=static_cast<u32>(desc.Format);
+    // DXT1..5 are block compressed. Other FOURCCs need a dedicated layout.
+    if(fmt==0x31545844u||fmt==0x32545844u||fmt==0x33545844u||fmt==0x34545844u||fmt==0x35545844u)rows=(rows+3)/4;
+    else if(fmt>255){unlock();return GFX_RET(D3DERR_NOTAVAILABLE,n);}
+    const auto bytes=std::uint64_t(lock.Pitch>0?lock.Pitch:0)*rows;
+    if(!lock.pBits||!bytes||bytes>8u*1024u*1024u){unlock();return GFX_RET(D3DERR_INVALIDCALL,n);}
+    if(bytes>o.shadow_capacity){
+        const auto padded=(bytes+3)&~std::uint64_t(3);
+        if(padded>rt().heap_end-rt().heap){unlock();return GFX_RET(E_OUTOFMEMORY,n);}
+        o.shadow=rt().heap;rt().heap+=static_cast<u32>(padded);o.shadow_capacity=static_cast<u32>(padded);
+    }
+    o.locked_native=lock.pBits;o.locked_pitch=static_cast<u32>(lock.Pitch);o.locked_level=level;o.lock_size=static_cast<u32>(bytes);o.lock_flags=flags;
+    if(flags&D3DLOCK_DISCARD)std::memset(b+o.shadow,0,o.lock_size);else std::memcpy(b+o.shadow,lock.pBits,o.lock_size);
+    cars_store32(b,out,o.locked_pitch);cars_store32(b,out+4,o.shadow);GFX_RET(S_OK,n);
+}
+template<bool Texture> void gfx_unlock_rect(X86Context& c,std::uint8_t* b){
+    constexpr unsigned n=Texture?2:1;enter(c,Texture?"IDirect3DTexture9::UnlockRect":"IDirect3DSurface9::UnlockRect");
+    auto& o=object(GFX_A(0),Texture?ComObject::Texture:ComObject::Surface);
+    if(!o.locked_native||(Texture&&GFX_A(1)!=o.locked_level))return GFX_RET(D3DERR_INVALIDCALL,n);
+    if(!(o.lock_flags&D3DLOCK_READONLY))std::memcpy(o.locked_native,b+o.shadow,o.lock_size);
+    HRESULT hr;if constexpr(Texture)hr=static_cast<IDirect3DTexture9*>(o.real)->UnlockRect(o.locked_level);else hr=static_cast<IDirect3DSurface9*>(o.real)->UnlockRect();
+    o.locked_native=nullptr;o.lock_size=0;GFX_RET(hr,n);
+}
+#undef GFX_BEGIN
+#undef GFX_RET
+#undef GFX_A
+#undef GFX_SIMPLE
+#undef GFX_IN
+#undef GFX_OUT
+#undef GFX_CONSTANT
+#undef GFX_NEW
+#endif
+
 // ---- slots sem implementação: trap explícito, nunca sucesso silencioso
 template <unsigned Iface, unsigned Slot> void unimplemented(X86Context& c, std::uint8_t*) {
-    throw std::runtime_error(std::string(Iface == 3 ? "IDirect3DIndexBuffer9" : Iface == 2 ? "IDirect3DVertexBuffer9" : Iface == 1 ? "IDirect3DDevice9" : "IDirect3D9") + " slot " + std::to_string(Slot) + " não implementado (eip=0x" + hx(c.eip_atual) + ")");
+    throw std::runtime_error(std::string(Iface == 8 ? "IDirect3DPixelShader9" : Iface == 7 ? "IDirect3DVertexShader9" : Iface == 6 ? "IDirect3DVertexDeclaration9" : Iface == 5 ? "IDirect3DSurface9" : Iface == 4 ? "IDirect3DTexture9" : Iface == 3 ? "IDirect3DIndexBuffer9" : Iface == 2 ? "IDirect3DVertexBuffer9" : Iface == 1 ? "IDirect3DDevice9" : "IDirect3D9") + " slot " + std::to_string(Slot) + " não implementado (eip=0x" + hx(c.eip_atual) + ")");
 }
 template <unsigned Iface, unsigned... I> std::array<X86Handler, sizeof...(I)> traps(std::integer_sequence<unsigned, I...>) {
     return {&unimplemented<Iface, I>...};
@@ -626,14 +803,80 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     ib[11] = &buffer_lock<ComObject::IndexBuffer>;
     ib[12] = &buffer_unlock<ComObject::IndexBuffer, IDirect3DIndexBuffer9>;
     dev[27] = &dev_create_index_buffer; dev[82] = &dev_draw_indexed; dev[104] = &dev_set_indices;
+#ifdef CARS_REAL_D3D9
+    dev[3]=gfx_TestCooperativeLevel;
+    dev[4]=gfx_GetAvailableTextureMem;
+    dev[5]=gfx_EvictManagedResources;
+    dev[8]=gfx_GetDisplayMode;
+    dev[18]=gfx_GetBackBuffer;
+    dev[20]=gfx_SetDialogBoxMode;
+    dev[23]=gfx_CreateTexture;
+    dev[37]=gfx_SetRenderTarget;
+    dev[38]=gfx_GetRenderTarget;
+    dev[39]=gfx_SetDepthStencilSurface;
+    dev[40]=gfx_GetDepthStencilSurface;
+    dev[44]=gfx_SetTransform;
+    dev[45]=gfx_GetTransform;
+    dev[46]=gfx_MultiplyTransform;
+    dev[47]=gfx_SetViewport;
+    dev[48]=gfx_GetViewport;
+    dev[49]=gfx_SetMaterial;
+    dev[50]=gfx_GetMaterial;
+    dev[51]=gfx_SetLight;
+    dev[52]=gfx_GetLight;
+    dev[53]=gfx_LightEnable;
+    dev[58]=gfx_GetRenderState;
+    dev[62]=gfx_SetClipStatus;
+    dev[63]=gfx_GetClipStatus;
+    dev[65]=gfx_SetTexture;
+    dev[66]=gfx_GetTextureStageState;
+    dev[67]=gfx_SetTextureStageState;
+    dev[68]=gfx_GetSamplerState;
+    dev[69]=gfx_SetSamplerState;
+    dev[70]=gfx_ValidateDevice;
+    dev[75]=gfx_SetScissorRect;
+    dev[76]=gfx_GetScissorRect;
+    dev[77]=gfx_SetSoftwareVertexProcessing;
+    dev[78]=gfx_GetSoftwareVertexProcessing;
+    dev[79]=gfx_SetNPatchMode;
+    dev[80]=gfx_GetNPatchMode;
+    dev[86]=gfx_CreateVertexDeclaration;
+    dev[87]=gfx_SetVertexDeclaration;
+    dev[90]=gfx_GetFVF;
+    dev[92]=gfx_SetVertexShader;
+    dev[94]=gfx_SetVertexShaderConstantF;
+    dev[96]=gfx_SetVertexShaderConstantI;
+    dev[98]=gfx_SetVertexShaderConstantB;
+    dev[102]=gfx_SetStreamSourceFreq;
+    dev[107]=gfx_SetPixelShader;
+    dev[109]=gfx_SetPixelShaderConstantF;
+    dev[111]=gfx_SetPixelShaderConstantI;
+    dev[113]=gfx_SetPixelShaderConstantB;
+    dev[91]=gfx_create_shader<false>;dev[106]=gfx_create_shader<true>;
+    auto texture=traps<4>(std::make_integer_sequence<unsigned,22>{});
+    texture[1]=com_addref;texture[2]=com_release;texture[13]=gfx_texture_levels;texture[16]=gfx_texture_mips;
+    texture[17]=gfx_texture_desc;texture[18]=gfx_texture_surface;texture[19]=gfx_lock_rect<true>;texture[20]=gfx_unlock_rect<true>;
+    auto surface=traps<5>(std::make_integer_sequence<unsigned,17>{});
+    surface[1]=com_addref;surface[2]=com_release;surface[12]=gfx_surface_desc;surface[13]=gfx_lock_rect<false>;surface[14]=gfx_unlock_rect<false>;
+    auto declaration=traps<6>(std::make_integer_sequence<unsigned,5>{});declaration[1]=com_addref;declaration[2]=com_release;
+    auto vs=traps<7>(std::make_integer_sequence<unsigned,5>{});vs[1]=com_addref;vs[2]=com_release;
+    auto ps=traps<8>(std::make_integer_sequence<unsigned,5>{});ps[1]=com_addref;ps[2]=com_release;
+    r.vtbl_extra={alloc_vtable(r,texture),alloc_vtable(r,surface),alloc_vtable(r,declaration),alloc_vtable(r,vs),alloc_vtable(r,ps)};
+#endif
     r.vtbl_ib = alloc_vtable(r, ib);
     r.vtbl_d3d9 = alloc_vtable(r, d3d); r.vtbl_dev = alloc_vtable(r, dev); r.vtbl_vb = alloc_vtable(r, vb);
     imports["d3d9.dll!direct3dcreate9"] = &hle_Direct3DCreate9;
 }
 void release_all(Runtime& r) {
-    for (auto kind : {ComObject::IndexBuffer, ComObject::VertexBuffer, ComObject::Device, ComObject::D3D9})
+    for (auto kind : {ComObject::Surface, ComObject::Texture, ComObject::VertexDeclaration, ComObject::VertexShader, ComObject::PixelShader, ComObject::IndexBuffer, ComObject::VertexBuffer, ComObject::Device, ComObject::D3D9})
         for (auto it = r.com.begin(); it != r.com.end();) {
             if (it->second.kind != kind) { ++it; continue; }
+#ifdef CARS_REAL_D3D9
+            if(it->second.locked_native){
+                if(kind==ComObject::Texture)static_cast<IDirect3DTexture9*>(it->second.real)->UnlockRect(it->second.locked_level);
+                else if(kind==ComObject::Surface)static_cast<IDirect3DSurface9*>(it->second.real)->UnlockRect();
+            }
+#endif
             for (unsigned ref = 0; ref < it->second.guest_refs; ++ref)
                 static_cast<IUnknown*>(it->second.real)->Release();
             it = r.com.erase(it);

@@ -58,12 +58,14 @@ struct GuestSpace {                                   // base + endereço_convid
 };
 
 struct ComObject {
-    enum Kind : std::uint8_t { D3D9, Device, VertexBuffer, IndexBuffer } kind;
+    enum Kind : std::uint8_t { D3D9, Device, VertexBuffer, IndexBuffer, Texture, Surface, VertexDeclaration, VertexShader, PixelShader } kind;
     void* real;
     unsigned guest_refs = 1;
     u32 size = 0, shadow = 0, usage = 0;
     u32 lock_offset = 0, lock_size = 0, lock_flags = 0;
     u32 index_buffer = 0;
+    void* locked_native = nullptr;
+    u32 locked_pitch=0, locked_level=0, shadow_capacity=0;
 };
 
 struct Runtime {
@@ -154,6 +156,7 @@ struct Runtime {
     bool quit_pending=false;u32 quit_message=0;
     std::unordered_map<u32, ComObject> com;
     u32 vtbl_d3d9 = 0, vtbl_dev = 0, vtbl_vb = 0, vtbl_ib = 0;
+    std::array<u32,5> vtbl_extra{};
     struct CodeRegion {
         std::string name;
         u32 first, end;

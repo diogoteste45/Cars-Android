@@ -37,3 +37,5 @@ dependem de validação no dispositivo.
 
 ## v0.22: DXVK Native integration
 The local game launcher now builds against real DXVK Native headers and packages DXVK 3.1.1, Android WSI patches, libadrenotools and the two pinned Turnip builds. System Vulkan remains selectable. The custom driver loader follows the existing Cars PoC and the KGSL check used by Strato; driver selection follows PistonPort's vendor separation. MoonfallCurse's driver-quirk policy informs the Gen8-only opt-in. No PanVK custom loading is claimed. The original PE runs through Unicorn; this is not yet a native recompilation or complete D3D9 guest ABI. Missing calls still stop explicitly. The APK workflow uses a synthetic fixture and includes no game data.
+
+The Android DXVK build additionally routes device state, transforms, sampler state, shader constants, SM2/3 shaders, vertex declarations, 2D textures, and full-level texture/surface locks to the real D3D9 backend. Partial locks, unsupported resources, and missing COM slots remain explicit errors. Guest shadow storage is bounded (16 MiB arena); not production-ready for arbitrary assets.
