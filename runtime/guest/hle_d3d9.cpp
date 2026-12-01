@@ -584,6 +584,86 @@ GFX_SIMPLE(SetStreamSourceFreq,d->SetStreamSourceFreq(GFX_A(1),GFX_A(2)),3)
 GFX_SIMPLE(SetNPatchMode,d->SetNPatchMode(std::bit_cast<float>(GFX_A(1))),2)
 GFX_SIMPLE(GetNPatchMode,std::bit_cast<u32>(d->GetNPatchMode()),1)
 GFX_SIMPLE(SetDialogBoxMode,d->SetDialogBoxMode(GFX_A(1)!=0),2)
+GFX_SIMPLE(GetNumberOfSwapChains,d->GetNumberOfSwapChains(),1)
+GFX_SIMPLE(ShowCursor,d->ShowCursor(GFX_A(1)!=0),2)
+GFX_SIMPLE(SetCursorProperties,d->SetCursorProperties(GFX_A(1),GFX_A(2),gfx_obj<IDirect3DSurface9>(GFX_A(3),ComObject::Surface)),4)
+GFX_SIMPLE(UpdateTexture,d->UpdateTexture(gfx_obj<IDirect3DTexture9>(GFX_A(1),ComObject::Texture),gfx_obj<IDirect3DTexture9>(GFX_A(2),ComObject::Texture)),3)
+GFX_SIMPLE(GetRenderTargetData,d->GetRenderTargetData(gfx_obj<IDirect3DSurface9>(GFX_A(1),ComObject::Surface),gfx_obj<IDirect3DSurface9>(GFX_A(2),ComObject::Surface)),3)
+GFX_SIMPLE(GetFrontBufferData,d->GetFrontBufferData(GFX_A(1),gfx_obj<IDirect3DSurface9>(GFX_A(2),ComObject::Surface)),3)
+static_assert(sizeof(D3DGAMMARAMP)==1536,"D3D9 x86 gamma ramp: 3 arrays of 256 WORDs");
+void gfx_SetGammaRamp(X86Context& c,std::uint8_t* b){
+    GFX_BEGIN(SetGammaRamp);
+    D3DGAMMARAMP ramp{};
+    if(!gfx_range(GFX_A(3),sizeof ramp))throw std::runtime_error("SetGammaRamp: invalid guest ramp");
+    read_guest(b,GFX_A(3),&ramp,sizeof ramp);
+    d->SetGammaRamp(GFX_A(1),GFX_A(2),&ramp);
+    // void method: stdcall still consumes this + 3 arguments.
+    GFX_RET(0,4);
+}
+void gfx_GetGammaRamp(X86Context& c,std::uint8_t* b){
+    GFX_BEGIN(GetGammaRamp);
+    D3DGAMMARAMP ramp{};
+    if(!gfx_range(GFX_A(2),sizeof ramp))throw std::runtime_error("GetGammaRamp: invalid guest ramp");
+    d->GetGammaRamp(GFX_A(1),&ramp);
+    write_guest(b,GFX_A(2),&ramp,sizeof ramp);
+    GFX_RET(0,3);
+}
+void gfx_SetCursorPosition(X86Context& c,std::uint8_t* b){
+    GFX_BEGIN(SetCursorPosition);d->SetCursorPosition(static_cast<int>(GFX_A(1)),static_cast<int>(GFX_A(2)),GFX_A(3));GFX_RET(0,4);
+}
+void gfx_Reset(X86Context& c,std::uint8_t* b){
+    GFX_BEGIN(Reset);const auto p=GFX_A(1);
+    if(!gfx_range(p,sizeof(GuestPresentParams)))return GFX_RET(D3DERR_INVALIDCALL,2);
+    GuestPresentParams g{};read_guest(b,p,&g,sizeof g);D3DPRESENT_PARAMETERS h{};
+    h.BackBufferWidth=g.BackBufferWidth;h.BackBufferHeight=g.BackBufferHeight;
+    h.BackBufferFormat=static_cast<D3DFORMAT>(g.BackBufferFormat);h.BackBufferCount=g.BackBufferCount;
+    h.MultiSampleType=static_cast<D3DMULTISAMPLE_TYPE>(g.MultiSampleType);h.MultiSampleQuality=g.MultiSampleQuality;
+    h.SwapEffect=static_cast<D3DSWAPEFFECT>(g.SwapEffect);h.hDeviceWindow=static_cast<HWND>(native_hwnd(g.hDeviceWindow));
+    h.Windowed=g.Windowed;h.EnableAutoDepthStencil=g.EnableAutoDepthStencil;h.AutoDepthStencilFormat=static_cast<D3DFORMAT>(g.AutoDepthStencilFormat);
+    h.Flags=g.Flags;h.FullScreen_RefreshRateInHz=g.FullScreen_RefreshRateInHz;h.PresentationInterval=g.PresentationInterval;
+    auto hr=d->Reset(&h);
+    if(SUCCEEDED(hr)){
+        g.BackBufferWidth=h.BackBufferWidth;g.BackBufferHeight=h.BackBufferHeight;g.BackBufferFormat=h.BackBufferFormat;g.BackBufferCount=h.BackBufferCount;
+        g.MultiSampleType=h.MultiSampleType;g.MultiSampleQuality=h.MultiSampleQuality;g.SwapEffect=h.SwapEffect;g.Windowed=h.Windowed;
+        g.EnableAutoDepthStencil=h.EnableAutoDepthStencil;g.AutoDepthStencilFormat=h.AutoDepthStencilFormat;g.Flags=h.Flags;
+        g.FullScreen_RefreshRateInHz=h.FullScreen_RefreshRateInHz;g.PresentationInterval=h.PresentationInterval;
+        write_guest(b,p,&g,sizeof g);
+    }
+    if(rt().trace)std::fprintf(stderr,"[D3D9] Reset hr=0x%08X\n",static_cast<u32>(hr));
+    GFX_RET(hr,2);
+}
+bool gfx_rect(std::uint8_t* b,u32 p,RECT& out){if(!p)return true;if(!gfx_range(p,sizeof out))return false;read_guest(b,p,&out,sizeof out);return true;}
+void gfx_StretchRect(X86Context& c,std::uint8_t* b){
+    GFX_BEGIN(StretchRect);RECT src{},dst{};
+    if(!gfx_rect(b,GFX_A(2),src)||!gfx_rect(b,GFX_A(4),dst))return GFX_RET(D3DERR_INVALIDCALL,6);
+    GFX_RET(d->StretchRect(gfx_obj<IDirect3DSurface9>(GFX_A(1),ComObject::Surface),GFX_A(2)?&src:nullptr,gfx_obj<IDirect3DSurface9>(GFX_A(3),ComObject::Surface),GFX_A(4)?&dst:nullptr,static_cast<D3DTEXTUREFILTERTYPE>(GFX_A(5))),6);
+}
+void gfx_ColorFill(X86Context& c,std::uint8_t* b){
+    GFX_BEGIN(ColorFill);RECT rect{};if(!gfx_rect(b,GFX_A(2),rect))return GFX_RET(D3DERR_INVALIDCALL,4);
+    GFX_RET(d->ColorFill(gfx_obj<IDirect3DSurface9>(GFX_A(1),ComObject::Surface),GFX_A(2)?&rect:nullptr,GFX_A(3)),4);
+}
+void gfx_UpdateSurface(X86Context& c,std::uint8_t* b){
+    GFX_BEGIN(UpdateSurface);RECT rect{};POINT point{};
+    if(!gfx_rect(b,GFX_A(2),rect)||(GFX_A(4)&&!gfx_range(GFX_A(4),sizeof point)))return GFX_RET(D3DERR_INVALIDCALL,5);
+    if(GFX_A(4))read_guest(b,GFX_A(4),&point,sizeof point);
+    GFX_RET(d->UpdateSurface(gfx_obj<IDirect3DSurface9>(GFX_A(1),ComObject::Surface),GFX_A(2)?&rect:nullptr,gfx_obj<IDirect3DSurface9>(GFX_A(3),ComObject::Surface),GFX_A(4)?&point:nullptr),5);
+}
+template<bool Depth>void gfx_create_target(X86Context& c,std::uint8_t* b){
+    enter(c,Depth?"IDirect3DDevice9::CreateDepthStencilSurface":"IDirect3DDevice9::CreateRenderTarget");
+    auto* d=gfx_device(c,b);const auto out=GFX_A(7);
+    if(!gfx_range(out,4)||GFX_A(8))return GFX_RET(D3DERR_INVALIDCALL,9);
+    cars_store32(b,out,0);IDirect3DSurface9* obj=nullptr;HRESULT hr;
+    if constexpr(Depth)hr=d->CreateDepthStencilSurface(GFX_A(1),GFX_A(2),static_cast<D3DFORMAT>(GFX_A(3)),static_cast<D3DMULTISAMPLE_TYPE>(GFX_A(4)),GFX_A(5),GFX_A(6)!=0,&obj,nullptr);
+    else hr=d->CreateRenderTarget(GFX_A(1),GFX_A(2),static_cast<D3DFORMAT>(GFX_A(3)),static_cast<D3DMULTISAMPLE_TYPE>(GFX_A(4)),GFX_A(5),GFX_A(6)!=0,&obj,nullptr);
+    gfx_return_object(c,b,out,ComObject::Surface,obj,hr,9);
+}
+void gfx_CreateOffscreenPlainSurface(X86Context& c,std::uint8_t* b){
+    GFX_BEGIN(CreateOffscreenPlainSurface);const auto out=GFX_A(5);
+    if(!gfx_range(out,4)||GFX_A(6))return GFX_RET(D3DERR_INVALIDCALL,7);
+    cars_store32(b,out,0);IDirect3DSurface9* obj=nullptr;
+    auto hr=d->CreateOffscreenPlainSurface(GFX_A(1),GFX_A(2),static_cast<D3DFORMAT>(GFX_A(3)),static_cast<D3DPOOL>(GFX_A(4)),&obj,nullptr);
+    gfx_return_object(c,b,out,ComObject::Surface,obj,hr,7);
+}
 #define GFX_IN(name,T,idx,n,expr) void gfx_##name(X86Context& c,std::uint8_t* b){GFX_BEGIN(name);T v{};if(!gfx_range(GFX_A(idx),sizeof v))return GFX_RET(D3DERR_INVALIDCALL,n);read_guest(b,GFX_A(idx),&v,sizeof v);GFX_RET(expr,n);}
 GFX_IN(SetTransform,D3DMATRIX,2,3,d->SetTransform(static_cast<D3DTRANSFORMSTATETYPE>(GFX_A(1)),&v))
 GFX_IN(MultiplyTransform,D3DMATRIX,2,3,d->MultiplyTransform(static_cast<D3DTRANSFORMSTATETYPE>(GFX_A(1)),&v))
@@ -605,6 +685,9 @@ GFX_OUT(GetFVF,DWORD,1,2,d->GetFVF(&v))
 GFX_OUT(GetClipStatus,D3DCLIPSTATUS9,1,2,d->GetClipStatus(&v))
 GFX_OUT(ValidateDevice,DWORD,1,2,d->ValidateDevice(&v))
 GFX_OUT(GetDisplayMode,D3DDISPLAYMODE,2,3,d->GetDisplayMode(GFX_A(1),&v))
+GFX_OUT(GetRasterStatus,D3DRASTER_STATUS,2,3,d->GetRasterStatus(GFX_A(1),&v))
+GFX_OUT(GetLightEnable,BOOL,2,3,d->GetLightEnable(GFX_A(1),&v))
+GFX_OUT(GetStreamSourceFreq,UINT,2,3,d->GetStreamSourceFreq(GFX_A(1),&v))
 #define GFX_CONSTANT(name,T,stride) void gfx_##name(X86Context& c,std::uint8_t* b){GFX_BEGIN(name);const auto count=GFX_A(3);if(count>4096||!gfx_range(GFX_A(2),std::size_t(count)*stride*sizeof(T)))return GFX_RET(D3DERR_INVALIDCALL,4);std::vector<T> data(std::size_t(count)*stride);read_guest(b,GFX_A(2),data.data(),data.size()*sizeof(T));GFX_RET(d->name(GFX_A(1),data.data(),count),4);}
 GFX_CONSTANT(SetVertexShaderConstantF,float,4)
 GFX_CONSTANT(SetVertexShaderConstantI,int,4)
@@ -613,6 +696,7 @@ GFX_CONSTANT(SetPixelShaderConstantF,float,4)
 GFX_CONSTANT(SetPixelShaderConstantI,int,4)
 GFX_CONSTANT(SetPixelShaderConstantB,BOOL,1)
 #define GFX_NEW(name,T,kind,outidx,n,expr) void gfx_##name(X86Context& c,std::uint8_t* b){GFX_BEGIN(name);const auto out=GFX_A(outidx);if(!gfx_range(out,4))return GFX_RET(D3DERR_INVALIDCALL,n);cars_store32(b,out,0);T* obj=nullptr;auto hr=expr;gfx_return_object(c,b,out,ComObject::kind,obj,hr,n);}
+GFX_NEW(GetDirect3D,IDirect3D9,D3D9,1,2,d->GetDirect3D(&obj))
 GFX_NEW(GetBackBuffer,IDirect3DSurface9,Surface,4,5,d->GetBackBuffer(GFX_A(1),GFX_A(2),static_cast<D3DBACKBUFFER_TYPE>(GFX_A(3)),&obj))
 GFX_NEW(GetRenderTarget,IDirect3DSurface9,Surface,2,3,d->GetRenderTarget(GFX_A(1),&obj))
 GFX_NEW(GetDepthStencilSurface,IDirect3DSurface9,Surface,1,2,d->GetDepthStencilSurface(&obj))
@@ -809,7 +893,14 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     dev[5]=gfx_EvictManagedResources;
     dev[8]=gfx_GetDisplayMode;
     dev[18]=gfx_GetBackBuffer;
-    dev[20]=gfx_SetDialogBoxMode;
+    dev[6]=gfx_GetDirect3D;
+    dev[10]=gfx_SetCursorProperties;dev[11]=gfx_SetCursorPosition;dev[12]=gfx_ShowCursor;
+    dev[15]=gfx_GetNumberOfSwapChains;dev[16]=gfx_Reset;dev[19]=gfx_GetRasterStatus;
+    dev[20]=gfx_SetDialogBoxMode;dev[21]=gfx_SetGammaRamp;dev[22]=gfx_GetGammaRamp;
+    dev[28]=gfx_create_target<false>;dev[29]=gfx_create_target<true>;
+    dev[30]=gfx_UpdateSurface;dev[31]=gfx_UpdateTexture;dev[32]=gfx_GetRenderTargetData;
+    dev[33]=gfx_GetFrontBufferData;dev[34]=gfx_StretchRect;dev[35]=gfx_ColorFill;dev[36]=gfx_CreateOffscreenPlainSurface;
+    dev[54]=gfx_GetLightEnable;dev[103]=gfx_GetStreamSourceFreq;
     dev[23]=gfx_CreateTexture;
     dev[37]=gfx_SetRenderTarget;
     dev[38]=gfx_GetRenderTarget;

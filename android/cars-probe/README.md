@@ -41,3 +41,6 @@ The local game launcher now builds against real DXVK Native headers and packages
 The Android DXVK build additionally routes device state, transforms, sampler state, shader constants, SM2/3 shaders, vertex declarations, 2D textures, and full-level texture/surface locks to the real D3D9 backend. Partial locks, unsupported resources, and missing COM slots remain explicit errors. Guest shadow storage is bounded (16 MiB arena); not production-ready for arbitrary assets.
 
 Mali: EGL renderer detection separates Turnip and PanVK. PanVK Kbase RC3 lowmem is pinned to the PanProbe release manifest SHA-256. Direct ICD loading follows PanProbe's vkinfo loader, checks /dev/mali0 and both Android WSI extensions before passing its entry point to DXVK. Experimental: not tested in Cars on Mali. Sources: https://github.com/zenithblue-oss/panvk-kbase-android and https://github.com/zenithblue-oss/panprobe .
+
+## v0.23
+On-device v0.22 log: successful CreateDevice on Adreno 610, 640x480 A8R8G8B8 + D24S8, followed by missing slot 21. Route SetGammaRamp/GetGammaRamp using the 1536-byte x86 layout and correct void stdcall stack cleanup. Additional real DXVK surface, reset, cursor and status methods are implemented; unsupported slots still trap. No rendered Cars frame verified yet.
