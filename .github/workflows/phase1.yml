@@ -36,6 +36,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           "$RUNNER_TEMP/cars-venv/bin/python" tests/sse_differential.py build/codegen_run
+      - name: Comparar x87 em lote com Unicorn
+        if: runner.os == 'Linux'
+        run: |
+          "$RUNNER_TEMP/cars-venv/bin/python" tests/x87_differential.py build/codegen_run
       - name: Conferir contratos dos imports Win32
         if: runner.os == 'Linux'
         run: |

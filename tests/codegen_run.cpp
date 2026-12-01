@@ -268,7 +268,26 @@ static int testar_sse() {
  }
  return 0;
 }
+static int testar_x87_table() {
+ X86Dispatch dispatch;cars_registrar_funcoes(dispatch);
+ unsigned form,flags;std::uint32_t eax;std::uint64_t x,y,data;
+ while(std::cin>>form>>flags>>eax>>x>>y>>data){
+  X86Context c;c.dispatch=&dispatch;c.esp=32;c.ebx=128;c.eax=eax;
+  cars_set_status_flags(c,flags);c.of=(flags>>11)&1;
+  cars_x87_push(c,std::bit_cast<double>(y));cars_x87_push(c,std::bit_cast<double>(x));
+  std::array<std::uint8_t,256> mem{};
+  cars_store32(mem.data(),128,std::uint32_t(data));cars_store32(mem.data(),132,std::uint32_t(data>>32));
+  auto fn=cars_lookup(c,0x401a40u+form*16u);if(!fn)return 99;
+  try{fn(c,mem.data());}catch(const std::exception& e){std::cerr<<form<<": "<<e.what()<<'\n';return 98;}
+  const auto count=std::popcount(c.x87_used);
+  std::cout<<c.eax<<' '<<(cars_flags(c)&0x8d5u)<<' '<<cars_x87_status(c)<<' '<<c.x87_control<<' '<<count<<' '<<(std::uint64_t(cars_load32(mem.data(),128))|(std::uint64_t(cars_load32(mem.data(),132))<<32));
+  for(unsigned i=0;i<static_cast<unsigned>(count);++i)std::cout<<' '<<std::bit_cast<std::uint64_t>(static_cast<double>(cars_x87_get(c,i)));
+  std::cout<<'\n';
+ }
+ return 0;
+}
 int main(int argc,char** argv) {
+ if(argc==2 && std::string_view(argv[1])=="--x87-table")return testar_x87_table();
  if(argc==2 && std::string_view(argv[1])=="--sse")return testar_sse();
  if(argc==2 && std::string_view(argv[1])=="--x87") return testar_x87();
  if(argc==2 && std::string_view(argv[1])=="--blocos-separados") return testar_divisao_de_bloco();

@@ -60,7 +60,7 @@ if(BUILD_TESTING)
     add_custom_command(
       OUTPUT "${CARS_GENERATED_DIR}/funcoes_0.cpp" "${CARS_GENERATED_DIR}/cars_runtime.hpp"
       COMMAND $<TARGET_FILE:codegen_fixture> "${CARS_GENERATED_DIR}"
-      DEPENDS codegen_fixture tests/sse_cases.inc
+      DEPENDS codegen_fixture tests/sse_cases.inc tests/x87_cases.inc
       VERBATIM)
     add_executable(codegen_run tests/codegen_run.cpp "${CARS_GENERATED_DIR}/funcoes_0.cpp")
     target_include_directories(codegen_run PRIVATE "${CARS_GENERATED_DIR}")

@@ -7,13 +7,13 @@ int main(int argc,char** argv){try {
  if(argc!=2)return 2;
  auto b=fixture::make();
  // Abre mais uma página de arquivo na seção .text desta fixture.
- b.insert(b.begin()+0x600,0xa00,0);
+ b.insert(b.begin()+0x600,0xe00,0);
  auto w32=[&](std::size_t offset, std::uint32_t value) {
   for(unsigned i=0;i<4;++i) b[offset+i]=static_cast<std::uint8_t>(value>>(i*8));
  };
  constexpr std::size_t section=0x98+224;
- w32(section+8,0xc00); w32(section+16,0xc00);
- for(unsigned i=1;i<4;++i) w32(section+i*40+20,0xe00+i*0x200);
+ w32(section+8,0x1000); w32(section+16,0x1000);
+ for(unsigned i=1;i<4;++i) w32(section+i*40+20,0x1200+i*0x200);
  // mov eax, 0x12345678; mov ecx, eax; nop; ret
  const unsigned char code[]={0xb8,0x78,0x56,0x34,0x12,0x89,0xc1,0x83,0xc0,0x01,0x90,0xc3};
  std::copy(std::begin(code),std::end(code),b.begin()+0x400);
@@ -275,6 +275,17 @@ int main(int argc,char** argv){try {
   for(std::size_t j=0;j<hex.size()/2;++j)b[off+j]=static_cast<cars::u8>(std::stoul(hex.substr(j*2,2),nullptr,16));
   b[off+hex.size()/2]=0xc3;
  }
+ static constexpr const char* x87_forms[]={
+#define X(name, bytes, delta) bytes,
+#include "x87_cases.inc"
+#undef X
+ };
+ static_assert(std::size(sse_forms)<=100 && std::size(x87_forms)<=92);
+ for(std::size_t i=0;i<std::size(x87_forms);++i){
+  const std::string hex=x87_forms[i];const auto off=0xe40+i*16;
+  for(std::size_t j=0;j<hex.size()/2;++j)b[off+j]=static_cast<cars::u8>(std::stoul(hex.substr(j*2,2),nullptr,16));
+  b[off+hex.size()/2]=0xc3;
+ }
  auto pe=cars::Pe::parse(std::move(b));cars::Analysis a;cars::Function f;f.instructions={0x401000,0x401005,0x401007,0x40100a,0x40100b};a.functions.emplace(0x401000,std::move(f));
  cars::Function unsupported;unsupported.instructions={0x401020};a.functions.emplace(0x401020,std::move(unsupported));
  cars::Function stack_fn;stack_fn.instructions={0x401040,0x401041,0x401043,0x401044,0x401045,0x401046};a.functions.emplace(0x401040,std::move(stack_fn));
@@ -418,7 +429,11 @@ int main(int argc,char** argv){try {
   const auto va=0x401400u+static_cast<cars::u32>(i)*16u;
   a.functions[va].instructions={va,va+static_cast<cars::u32>(std::string_view(sse_forms[i]).size()/2)};
  }
- auto s=cars::generate_cpp(pe,a,argv[1]);if(s.functions!=138+std::size(sse_forms) || s.unsupported!=2) {
+ for(std::size_t i=0;i<std::size(x87_forms);++i){
+  const auto va=0x401a40u+static_cast<cars::u32>(i)*16u;
+  a.functions[va].instructions={va,va+static_cast<cars::u32>(std::string_view(x87_forms[i]).size()/2)};
+ }
+ auto s=cars::generate_cpp(pe,a,argv[1]);if(s.functions!=138+std::size(sse_forms)+std::size(x87_forms) || s.unsupported!=2) {
   std::cerr<<"Funções: "<<s.functions<<"; traps: "<<s.unsupported<<'\n';
   std::cerr<<std::ifstream(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt").rdbuf();
   return 3;
