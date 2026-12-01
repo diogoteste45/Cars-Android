@@ -3,6 +3,7 @@
 #include <chrono>
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
 #include <ctime>
 #include <limits>
 #include <locale.h>
@@ -36,6 +37,7 @@ void CreateWindowExA(X86Context& c, std::uint8_t* b) {
     void* native = rt().window->create(title.c_str(), x, y, w, h);
     if (!native) { ret(c, b, 0, 12); return; }
     const u32 g = rt().next_hwnd; rt().next_hwnd += 4; rt().hwnds[g] = native; rt().window_titles[g] = title;
+    rt().window_rects[g]={static_cast<u32>(x),static_cast<u32>(y),static_cast<u32>(std::max(w,0)),static_cast<u32>(std::max(h,0))};
     ret(c, b, g, 12);
 }
 void Sleep(X86Context& c, std::uint8_t* b) {
@@ -1394,7 +1396,7 @@ void DestroyWindow(X86Context& c,std::uint8_t* b){
     const auto hwnd=arg(c,b,0);
     const auto it=rt().hwnds.find(hwnd);
     if(it==rt().hwnds.end()||!rt().window)return file_fail(c,b,1400,1);
-    rt().window->destroy(it->second);rt().hwnds.erase(it);rt().window_titles.erase(hwnd);
+    rt().window->destroy(it->second);rt().hwnds.erase(it);rt().window_titles.erase(hwnd);rt().window_rects.erase(hwnd);
     ret(c,b,1,1);
 }
 
@@ -1430,6 +1432,142 @@ void IsBadReadPtr(X86Context& c,std::uint8_t* b){
 }
 void IsBadWritePtr(X86Context& c,std::uint8_t* b){
     ret(c,b,!valid_buffer(arg(c,b,0),arg(c,b,1)),2);
+}
+
+// Same-process handles only. Preserve underlying object and shared file offset.
+void DuplicateHandle(X86Context& c,std::uint8_t* b){
+    const auto source=arg(c,b,1),out=arg(c,b,3),flags=arg(c,b,6);
+    if(arg(c,b,0)!=0xffffffffu||arg(c,b,2)!=0xffffffffu)return file_fail(c,b,6,7);
+    if(!valid_buffer(out,4)||arg(c,b,5)||!(flags&2u)||(flags&~3u))return file_fail(c,b,87,7);
+    u32 result=0;
+    if(auto f=rt().file_handles.find(source);f!=rt().file_handles.end()){
+        result=rt().next_file_handle++;rt().file_handles.emplace(result,f->second);
+        if(flags&1)rt().file_handles.erase(f);
+    }else{
+        std::lock_guard lock(rt().sync_mutex);
+        auto it=rt().sync_handles.find(source);
+        if(it==rt().sync_handles.end())return file_fail(c,b,6,7);
+        result=rt().next_sync_handle++;rt().sync_handles.emplace(result,it->second);
+        if(flags&1)rt().sync_handles.erase(it);
+    }
+    cars_store32(b,out,result);ret(c,b,1,7);
+}
+void CancelIo(X86Context& c,std::uint8_t* b){
+    if(guest_fd(arg(c,b,0))<0)return file_fail(c,b,6,1);
+    // All supported file requests are synchronous; no outstanding request exists.
+    ret(c,b,1,1);
+}
+void IsBadCodePtr(X86Context& c,std::uint8_t* b){
+    const auto p=arg(c,b,0);
+    const bool code=std::any_of(rt().code_regions.begin(),rt().code_regions.end(),[&](const auto& region){return p>=region.first&&p<region.end;});
+    ret(c,b,!(code||rt().api_labels.contains(p)),1);
+}
+void TerminateProcess(X86Context& c,std::uint8_t* b){
+    if(arg(c,b,0)!=0xffffffffu)return file_fail(c,b,6,2);
+    throw GuestExit{static_cast<int>(arg(c,b,1))};
+}
+// The locale profile is the same explicit en-US profile as GetACP and LCMapString.
+void locale_info(X86Context& c,std::uint8_t* b,bool wide){
+    const auto id=arg(c,b,0),raw=arg(c,b,1),out=arg(c,b,2);
+    const auto cap=static_cast<std::int32_t>(arg(c,b,3));
+    if(!supported_locale(id)||id==0x7f||cap<0)return file_fail(c,b,87,4);
+    const u32 kind=raw&0xffffu;
+    if(raw&~(0x80000000u|0x40000000u|0x20000000u|0xffffu))return file_fail(c,b,1004,4);
+    const char* value=nullptr;
+    switch(kind){
+    case 1:value="0409";break;case 2:value="English (United States)";break;
+    case 3:value="ENU";break;case 4:value="English";break;
+    case 5:value="1";break;case 6:value="United States";break;
+    case 7:value="USA";break;case 8:value="United States";break;
+    case 9:value="0409";break;case 10:value="1";break;case 11:value="437";break;
+    case 12:value=",";break;case 13:value="0";break;case 14:value=".";break;
+    case 15:value=",";break;case 16:value="3;0";break;case 17:value="2";break;
+    case 18:value="1";break;case 19:value="0123456789";break;
+    case 20:value="$";break;case 21:value="USD";break;case 22:value=".";break;
+    case 23:value=",";break;case 24:value="3;0";break;case 25:value="2";break;
+    case 26:value="2";break;case 27:value="0";break;case 28:value="0";break;
+    case 29:value="/";break;case 30:value=":";break;case 31:value="M/d/yyyy";break;
+    case 32:value="dddd, MMMM d, yyyy";break;case 33:value="0";break;
+    case 34:value="0";break;case 35:value="0";break;case 36:value="1";break;
+    case 37:value="0";break;case 38:value="0";break;case 39:value="0";break;
+    case 40:value="AM";break;case 41:value="PM";break;
+    case 0x1004:value="1252";break;
+    case 0x1003:value="h:mm:ss tt";break;
+    case 0x59:value="+";break;case 0x51:value="-";break;
+    default:return file_fail(c,b,1004,4);
+    }
+    if(raw&0x20000000u){
+        if(kind==1||kind==9)return file_fail(c,b,1004,4);
+        char* end=nullptr;const auto n=std::strtoul(value,&end,10);
+        if(!*value||*end)return file_fail(c,b,1004,4);
+        const u32 need=wide?2:4;
+        if(!cap)return ret(c,b,need,4);
+        if(static_cast<u32>(cap)<need)return file_fail(c,b,122,4);
+        if(!valid_buffer(out,4))return file_fail(c,b,87,4);
+        cars_store32(b,out,static_cast<u32>(n));return ret(c,b,need,4);
+    }
+    const u32 need=static_cast<u32>(std::strlen(value)+1),stride=wide?2:1;
+    if(!cap)return ret(c,b,need,4);
+    if(static_cast<u32>(cap)<need)return file_fail(c,b,122,4);
+    if(!valid_buffer(out,need*stride))return file_fail(c,b,87,4);
+    for(u32 i=0;i<need;++i)cars_store_n(b,out+i*stride,static_cast<unsigned char>(value[i]),stride);
+    ret(c,b,need,4);
+}
+void GetLocaleInfoA(X86Context& c,std::uint8_t* b){locale_info(c,b,false);}
+void GetLocaleInfoW(X86Context& c,std::uint8_t* b){locale_info(c,b,true);}
+// Limited collation: ASCII alphanumeric strings, optionally ignoring case.
+// Reject unsupported collation rather than claim full Windows NLS equivalence.
+void compare_string(X86Context& c,std::uint8_t* b,bool wide){
+    const auto flags=arg(c,b,1)&~0x40000000u;
+    if(!supported_locale(arg(c,b,0))||(flags&~1u))return file_fail(c,b,1004,6);
+    auto read=[&](u32 p,std::int32_t n,std::vector<u32>& v){
+        if(!p||!n||n< -1||n>1048576)return false;
+        const u32 stride=wide?2:1,limit=n<0?1048576u:static_cast<u32>(n);
+        for(u32 i=0;i<limit;++i){
+            const auto offset=std::uint64_t(p)+std::uint64_t(i)*stride;
+            if(offset>0xffffffffu||!valid_buffer(static_cast<u32>(offset),stride))return false;
+            const auto ch=cars_load_n(b,static_cast<u32>(offset),stride);
+            if(!ch)return true;
+            if(!((ch>='A'&&ch<='Z')||(ch>='a'&&ch<='z')||(ch>='0'&&ch<='9')||ch==' '))return false;
+            v.push_back((flags&1)&&ch>='A'&&ch<='Z'?ch+32:ch);
+        }return n>=0;
+    };
+    std::vector<u32> a,d;
+    if(!read(arg(c,b,2),static_cast<std::int32_t>(arg(c,b,3)),a)||!read(arg(c,b,4),static_cast<std::int32_t>(arg(c,b,5)),d))return file_fail(c,b,87,6);
+    ret(c,b,a<d?1:a==d?2:3,6);
+}
+void CompareStringA(X86Context& c,std::uint8_t* b){compare_string(c,b,false);}
+void CompareStringW(X86Context& c,std::uint8_t* b){compare_string(c,b,true);}
+void GetClientRect(X86Context& c,std::uint8_t* b){
+    const auto it=rt().window_rects.find(arg(c,b,0));const auto out=arg(c,b,1);
+    if(it==rt().window_rects.end())return file_fail(c,b,1400,2);
+    if(!valid_buffer(out,16))return file_fail(c,b,87,2);
+    cars_store32(b,out,0);cars_store32(b,out+4,0);
+    cars_store32(b,out+8,it->second[2]);cars_store32(b,out+12,it->second[3]);ret(c,b,1,2);
+}
+void ClientToScreen(X86Context& c,std::uint8_t* b){
+    const auto it=rt().window_rects.find(arg(c,b,0));const auto out=arg(c,b,1);
+    if(it==rt().window_rects.end())return file_fail(c,b,1400,2);
+    if(!valid_buffer(out,8))return file_fail(c,b,87,2);
+    cars_store32(b,out,cars_load32(b,out)+it->second[0]);cars_store32(b,out+4,cars_load32(b,out+4)+it->second[1]);ret(c,b,1,2);
+}
+// Only explicit guest quit messages are queued here; native input and
+// WndProc dispatch require a real window/event backend.
+void PostQuitMessage(X86Context& c,std::uint8_t* b){
+    rt().quit_message=arg(c,b,0);rt().quit_pending=true;ret(c,b,0,1);
+}
+void PeekMessageA(X86Context& c,std::uint8_t* b){
+    const auto out=arg(c,b,0),hwnd=arg(c,b,1),flags=arg(c,b,4);
+    if(!valid_buffer(out,28))return file_fail(c,b,87,5);
+    if(hwnd&&hwnd!=0xffffffffu&&!rt().hwnds.contains(hwnd))return file_fail(c,b,1400,5);
+    if(rt().window)rt().window->pump();
+    if(!rt().quit_pending)return ret(c,b,0,5);
+    std::memset(b+out,0,28);cars_store32(b,out+4,0x12);
+    cars_store32(b,out+8,rt().quit_message);
+    const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-rt().boot_time).count();
+    cars_store32(b,out+16,static_cast<u32>(ms));
+    if(flags&1)rt().quit_pending=false;
+    ret(c,b,1,5);
 }
 
 void InterlockedIncrement(X86Context& c, std::uint8_t* b) {

@@ -121,6 +121,8 @@ struct Runtime {
     u32 thunk = 0x7F000000;                           // endereços sem memória: só chaves do dispatch
     std::unordered_map<u32, void*> hwnds; u32 next_hwnd = 0x00010000;
     std::unordered_map<u32,std::string> window_titles;
+    std::unordered_map<u32,std::array<u32,4>> window_rects;
+    bool quit_pending=false;u32 quit_message=0;
     std::unordered_map<u32, ComObject> com;
     u32 vtbl_d3d9 = 0, vtbl_dev = 0, vtbl_vb = 0, vtbl_ib = 0;
     struct CodeRegion {

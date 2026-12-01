@@ -105,6 +105,12 @@ int main() {
             expected=0x409;
         } else if(key.ends_with("!isvalidlocale")||key.ends_with("!outputdebugstringa")||key.ends_with("!isbadreadptr")||key.ends_with("!isbadwriteptr")) {
             expected=0;
+        } else if(key.ends_with("!isbadcodeptr")) {
+            expected=1;
+        } else if(key.ends_with("!duplicatehandle")||key.ends_with("!terminateprocess")||key.ends_with("!getlocaleinfoa")||key.ends_with("!getlocaleinfow")||key.ends_with("!comparestringa")||key.ends_with("!comparestringw")||key.ends_with("!getclientrect")||key.ends_with("!clienttoscreen")||key.ends_with("!peekmessagea")||key.ends_with("!postquitmessage")) {
+            expected=0;
+        } else if(key.ends_with("!cancelio")) {
+            set(0,0xffffffffu);expected=0;
         } else if(key.ends_with("!createwindowexa")) {
             std::memcpy(b + 0x11000, "STATIC", 7);
             set(1, 0x11000);
@@ -399,7 +405,12 @@ int main() {
     assert(invoke("readfile",{file,0x11100,4,0x11080,0})==1&&cars_load32(b,0x11080)==4&&std::memcmp(b+0x11100,"abcd",4)==0);
     assert(invoke("setfilepointer",{file,1,0,0})==1);
     b[0x11100]='Z';assert(invoke("writefile",{file,0x11100,1,0x11080,0})==1);
-    assert(invoke("flushfilebuffers",{file})==1);assert(invoke("closehandle",{file})==1);
+    assert(invoke("flushfilebuffers",{file})==1);
+    assert(invoke("cancelio",{file})==1);
+    assert(invoke("duplicatehandle",{0xffffffffu,file,0xffffffffu,0x11080,0,0,2})==1);
+    const auto duplicate=cars_load32(b,0x11080);
+    assert(duplicate!=file&&invoke("closehandle",{file})==1);
+    assert(invoke("getfilesize",{duplicate,0})==4&&invoke("closehandle",{duplicate})==1);
     {std::ifstream f(runtime.game_root/"Demo.DAT",std::ios::binary);std::string val;f>>val;assert(val=="aZcd");}
     assert(invoke("getlogicaldrives",{})==4);
     std::memcpy(b+0x11000,"C:\\",4);assert(invoke("getdrivetypea",{0x11000})==3);
@@ -510,6 +521,9 @@ int main() {
     assert(user("enumwindows",{0,0})==0);
     std::memcpy(b+0x11000,"STATIC",7);std::memcpy(b+0x11020,"Test title",11);
     const auto wh=user("createwindowexa",{0,0x11000,0x11020,0,0,0,64,64,0,0,0,0});
+    assert(user("getclientrect",{wh,0x11100})==1&&cars_load32(b,0x11108)==64&&cars_load32(b,0x1110c)==64);
+    cars_store32(b,0x11100,12);cars_store32(b,0x11104,15);
+    assert(user("clienttoscreen",{wh,0x11100})==1&&cars_load32(b,0x11100)==12);
     assert(wh&&user("getwindowtexta",{wh,0x11100,5})==4&&std::strcmp(reinterpret_cast<char*>(b+0x11100),"Test")==0);
     bool callback_required=false;
     try{user("enumwindows",{0x11000,0});}catch(const std::runtime_error&){callback_required=true;}
@@ -529,6 +543,24 @@ int main() {
     assert(invoke("isbadwriteptr",{0x11fff,2})==1);
     assert(invoke("isbadreadptr",{0,0})==0);
     assert(invoke("outputdebugstringa",{0x11100})==0);
+    assert(invoke("getlocaleinfoa",{0x409,0x1004,0,0})==5);
+    assert(invoke("getlocaleinfoa",{0x409,0x1004,0x11100,5})==5);
+    assert(std::strcmp(reinterpret_cast<char*>(b+0x11100),"1252")==0);
+    assert(invoke("getlocaleinfow",{0x409,0x20001004,0x11100,2})==2&&cars_load32(b,0x11100)==1252);
+    assert(invoke("getlocaleinfoa",{0x409,0x1004,0x11100,1})==0);
+    std::memcpy(b+0x11000,"Abc",4);std::memcpy(b+0x11010,"abc",4);
+    assert(invoke("comparestringa",{0x409,1,0x11000,0xffffffffu,0x11010,0xffffffffu})==2);
+    cars_store_n(b,0x11000,'1',2);cars_store_n(b,0x11010,'2',2);
+    assert(invoke("comparestringw",{0x409,0,0x11000,1,0x11010,1})==1);
+    runtime.quit_pending=false;
+    assert(user("peekmessagea",{0x11100,0,0,0,0})==0);
+    assert(user("postquitmessage",{42})==0);
+    assert(user("peekmessagea",{0x11100,0,0,0,0})==1&&cars_load32(b,0x11104)==0x12&&cars_load32(b,0x11108)==42);
+    assert(user("peekmessagea",{0x11100,0,0,0,1})==1);
+    assert(user("peekmessagea",{0x11100,0,0,0,1})==0);
+    bool terminated=false;
+    try{invoke("terminateprocess",{0xffffffffu,17});}catch(const GuestExit& ex){terminated=ex.code==17;}
+    assert(terminated);
     unsigned signatures = 0;
     for (const auto& abi : import_abi) {
         ++signatures;
