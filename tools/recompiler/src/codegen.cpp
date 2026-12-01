@@ -156,6 +156,40 @@ bool emit_sse(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDe
  out<<"  cars_sse_binary(ctx,"<<d<<"u,"<<v<<",CarsSse::"<<m<<");\n";return true;
 }
 
+
+bool emit_x87_extra(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDecodedOperand* ops) {
+ const std::string m=ZydisMnemonicGetString(ins.mnemonic);
+ auto st=[](const ZydisDecodedOperand& o)->int{return o.type==ZYDIS_OPERAND_TYPE_REGISTER && o.reg.value>=ZYDIS_REGISTER_ST0 && o.reg.value<=ZYDIS_REGISTER_ST7?int(o.reg.value-ZYDIS_REGISTER_ST0):-1;};
+ const auto n=ins.operand_count_visible;
+ if(m=="fild"||m=="fistp") {
+  if(n!=1 || (ops[0].size!=16&&ops[0].size!=32&&ops[0].size!=64))return false;
+  const auto a=mem_address(ins,ops[0],true);if(!a)return false;
+  out<<"  cars_x87_"<<m<<"(ctx,base,"<<*a<<","<<ops[0].size/8<<"u);\n";return true;
+ }
+ if(m=="fchs"||m=="fabs"){out<<"  cars_x87_change_sign(ctx,"<<(m=="fabs"?"true":"false")<<");\n";return true;}
+ if(m=="fxch" && n>=1 && st(ops[n-1])>=0){out<<"  cars_x87_exchange(ctx,"<<st(ops[n-1])<<"u);\n";return true;}
+ if(m=="fcompp"){out<<"  cars_x87_compare(ctx,cars_x87_get(ctx,1)); cars_x87_pop(ctx); cars_x87_pop(ctx);\n";return true;}
+ if((m=="fcomip"||m=="fucomip")&&n>=1&&st(ops[n-1])>=0){
+  out<<"  cars_x87_compare_flags(ctx,"<<st(ops[n-1])<<"u,"<<(m=="fucomip"?"true":"false")<<");\n";return true;
+ }
+ if((m=="fcom"||m=="fcomp")&&n==1&&st(ops[0])>=0){
+  out<<"  cars_x87_compare(ctx,cars_x87_get(ctx,"<<st(ops[0])<<"u));\n";
+  if(m=="fcomp")out<<"  cars_x87_pop(ctx);\n";return true;
+ }
+ const std::string arithmetic="|fadd|fsub|fsubr|fmul|fdiv|fdivr|faddp|fsubp|fsubrp|fmulp|fdivp|fdivrp|";
+ if(arithmetic.find("|"+m+"|")!=std::string::npos && n>=1 && st(ops[0])>=0 && (n==1||st(ops[1])>=0)){
+  const bool pop=m.ends_with("p");
+  const int dst=n==1?(pop?st(ops[0]):0):st(ops[0]);
+  const int src=n==1?(pop?0:st(ops[0])):st(ops[1]);
+  const auto kind=m.substr(1,m.size()-1-(pop?1:0));
+  out<<"  cars_x87_binary(ctx,"<<dst<<"u,cars_x87_get(ctx,"<<src<<"u),CarsX87Op::"<<kind<<");\n";
+  if(pop)out<<"  cars_x87_pop(ctx);\n";return true;
+ }
+ const std::string native="|frndint|fscale|fsin|fcos|fptan|fpatan|f2xm1|fyl2x|";
+ if(native.find("|"+m+"|")!=std::string::npos){out<<"  cars_x87_native(ctx,CarsX87Native::"<<m<<");\n";return true;}
+ return false;
+}
+
 }
 GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesystem::path& dir) {
  if(!a.complete) throw std::runtime_error("Análise incompleta: aumente o limite antes de gerar código");
@@ -500,6 +534,73 @@ inline void cars_x87_compare(X86Context& c,long double right) {
  else if(left==right) c.x87_status|=0x4000;
 }
 
+
+inline void cars_x87_fild(X86Context& c,const std::uint8_t* b,std::uint32_t a,unsigned n) {
+ cars_require_x87(c);std::uint64_t raw=0;
+ for(unsigned i=0;i<n;++i)raw|=std::uint64_t(b[std::uint32_t(a+i)])<<(i*8);
+ if(n<8 && (raw&(std::uint64_t{1}<<(n*8-1))))raw|=~((std::uint64_t{1}<<(n*8))-1);
+ cars_x87_push(c,static_cast<long double>(std::bit_cast<std::int64_t>(raw)));
+}
+inline void cars_x87_fistp(X86Context& c,std::uint8_t* b,std::uint32_t a,unsigned n) {
+ CarsX87Host host(c);
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+ const auto v=cars_x87_get(c,0);std::uint16_t flags{};std::uint64_t raw{};
+ if(n==2){std::int16_t out;__asm__ volatile("fldt %2; fistps %0; fnstsw %1":"=m"(out),"=am"(flags):"m"(v):"st");raw=std::uint16_t(out);}
+ else if(n==4){std::int32_t out;__asm__ volatile("fldt %2; fistpl %0; fnstsw %1":"=m"(out),"=am"(flags):"m"(v):"st");raw=std::uint32_t(out);}
+ else {std::int64_t out;__asm__ volatile("fldt %2; fistpq %0; fnstsw %1":"=m"(out),"=am"(flags):"m"(v):"st");raw=std::uint64_t(out);}
+ cars_x87_raise(c,flags);c.x87_status=std::uint16_t((c.x87_status&~0x200u)|(flags&0x200u));
+ for(unsigned i=0;i<n;++i)b[std::uint32_t(a+i)]=std::uint8_t(raw>>(i*8));
+ cars_x87_pop(c);
+#else
+ x86_trap(c,c.eip_atual,"FISTP ext80 indisponível");
+#endif
+}
+inline void cars_x87_change_sign(X86Context& c,bool abs) {
+ const auto v=cars_x87_get(c,0);cars_x87_set(c,0,abs?std::fabs(v):-v);c.x87_status&=~0x200u;
+}
+inline void cars_x87_exchange(X86Context& c,unsigned i) {
+ const auto a=cars_x87_get(c,0),b=cars_x87_get(c,i);cars_x87_set(c,0,b);cars_x87_set(c,i,a);c.x87_status&=~0x200u;
+}
+inline void cars_x87_compare_flags(X86Context& c,unsigned i,bool unordered) {
+ CarsX87Host host(c);
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+ const auto a=cars_x87_get(c,0),b=cars_x87_get(c,i);std::uint16_t sw{};unsigned char z,p,carry;
+ // Compare ST0 with ST1, then empty the host stack. Guest stack is separate.
+ if(unordered) {__asm__ volatile("fldt %5; fldt %4; fucomip %%st(1), %%st; setz %0; setp %1; setc %2; fnstsw %3; fstp %%st(0)":"=qm"(z),"=qm"(p),"=qm"(carry),"=am"(sw):"m"(a),"m"(b):"st","cc");}
+ else {__asm__ volatile("fldt %5; fldt %4; fcomip %%st(1), %%st; setz %0; setp %1; setc %2; fnstsw %3; fstp %%st(0)":"=qm"(z),"=qm"(p),"=qm"(carry),"=am"(sw):"m"(a),"m"(b):"st","cc");}
+ cars_x87_raise(c,sw);c.zf=z;c.pf=p;c.cf=carry;c.of=c.sf=c.af=0;c.x87_status&=~0x200u;cars_x87_pop(c);
+#else
+ x86_trap(c,c.eip_atual,"FCOMIP ext80 indisponível");
+#endif
+}
+enum class CarsX87Native { frndint,fscale,fsin,fcos,fptan,fpatan,f2xm1,fyl2x };
+inline void cars_x87_native(X86Context& c,CarsX87Native op) {
+ CarsX87Host host(c);
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+ const auto a=cars_x87_get(c,0);long double out{},extra{};std::uint16_t sw{};
+ const bool two=op==CarsX87Native::fscale||op==CarsX87Native::fpatan||op==CarsX87Native::fyl2x;
+ const auto b=two?cars_x87_get(c,1):0.0L;
+ switch(op) {
+ case CarsX87Native::frndint:__asm__ volatile("fldt %2; frndint; fnstsw %1; fstpt %0":"=m"(out),"=am"(sw):"m"(a):"st");break;
+ case CarsX87Native::fsin:__asm__ volatile("fldt %2; fsin; fnstsw %1; fstpt %0":"=m"(out),"=am"(sw):"m"(a):"st");break;
+ case CarsX87Native::fcos:__asm__ volatile("fldt %2; fcos; fnstsw %1; fstpt %0":"=m"(out),"=am"(sw):"m"(a):"st");break;
+ case CarsX87Native::f2xm1:__asm__ volatile("fldt %2; f2xm1; fnstsw %1; fstpt %0":"=m"(out),"=am"(sw):"m"(a):"st");break;
+ case CarsX87Native::fscale:__asm__ volatile("fldt %3; fldt %2; fscale; fnstsw %1; fstpt %0; fstp %%st(0)":"=m"(out),"=am"(sw):"m"(a),"m"(b):"st");break;
+ case CarsX87Native::fpatan:__asm__ volatile("fldt %3; fldt %2; fpatan; fnstsw %1; fstpt %0":"=m"(out),"=am"(sw):"m"(a),"m"(b):"st");break;
+ case CarsX87Native::fyl2x:__asm__ volatile("fldt %3; fldt %2; fyl2x; fnstsw %1; fstpt %0":"=m"(out),"=am"(sw):"m"(a),"m"(b):"st");break;
+ case CarsX87Native::fptan:
+  __asm__ volatile("fldt %3; fptan; fnstsw %%ax; movw %%ax,%2; testw $0x400,%%ax; jnz 1f; fstpt %0; fstpt %1; jmp 2f; 1: fstpt %0; 2:":"=m"(out),"=m"(extra),"=m"(sw):"m"(a):"ax","st","cc");break;
+ }
+ cars_x87_raise(c,sw);
+ c.x87_status=std::uint16_t((c.x87_status&~0x600u)|(sw&0x600u));
+ if(op==CarsX87Native::fptan&&!(sw&0x400u)){cars_x87_set(c,0,extra);cars_x87_push(c,out);}
+ else if(op==CarsX87Native::fpatan||op==CarsX87Native::fyl2x){cars_x87_set(c,1,out);cars_x87_pop(c);}
+ else cars_x87_set(c,0,out);
+#else
+ x86_trap(c,c.eip_atual,"operação x87 ext80 indisponível");
+#endif
+}
+
 using CarsVec=std::array<std::uint32_t,4>;
 inline CarsVec cars_vec_load(X86Context& c,const std::uint8_t* b,std::uint32_t a,unsigned n,bool aligned) {
  if(aligned && (a&15u)) x86_trap(c,c.eip_atual,"SSE acesso desalinhado");
@@ -678,7 +779,7 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
    auto bytes=pe.code_view(ip); ZydisDecodedInstruction ins{}; ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
    if(bytes.empty() || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&ins,ops)))throw std::runtime_error("Falha ao decodificar instrução durante geração");
    out<<"  ctx.eip_atual = "<<ip<<"u;\n";
-   if(emit_sse(out,ins,ops)) {}
+   if(emit_sse(out,ins,ops) || emit_x87_extra(out,ins,ops)) {}
    else if(ins.mnemonic==ZYDIS_MNEMONIC_NOP) {out<<"  // nop\n";}
    else if(ins.mnemonic==ZYDIS_MNEMONIC_CPUID) out<<"  cars_cpuid(ctx);\n";
    else if(ins.mnemonic==ZYDIS_MNEMONIC_RDTSC) out<<"  cars_rdtsc(ctx);\n";
