@@ -1290,6 +1290,77 @@ void RemoveDirectoryA(X86Context& c,std::uint8_t* b){
     ret(c,b,1,1);
 }
 
+// Read RT_STRING from the original mapped PE32 image, with bounded RVA checks.
+void LoadStringA(X86Context& c,std::uint8_t* b){
+    const auto mod=arg(c,b,0),id=arg(c,b,1)&0xffffu,out=arg(c,b,2);
+    const auto cap=static_cast<std::int32_t>(arg(c,b,3));
+    if(cap<=0||!valid_buffer(out,1))return file_fail(c,b,87,4);
+    b[out]=0;
+    const auto base=rt().image_base,size=rt().image_size;
+    auto image=[&](std::uint64_t off,std::uint64_t n){
+        return off<=size&&n<=size-off&&std::uint64_t(base)+off+n<=0x100000000ull&&valid_buffer(base+static_cast<u32>(off),static_cast<std::size_t>(n));
+    };
+    auto word=[&](u32 off){return cars_load_n(b,base+off,2);};
+    auto dword=[&](u32 off){return cars_load32(b,base+off);};
+    auto missing=[&](u32 err){if(rt().trace)std::cerr<<"[RESOURCE] LoadStringA id="<<id<<" missing error="<<err<<"\n";file_fail(c,b,err,4);};
+    if(!base||(mod&&mod!=base))return missing(1812);
+    if(!image(0,64)||word(0)!=0x5a4d)return missing(1812);
+    const u32 pe=dword(0x3c);
+    if(!image(pe,24+120)||dword(pe)!=0x4550||word(pe+24)!=0x10b||word(pe+20)<120||dword(pe+24+92)<3)return missing(1812);
+    const u32 root=dword(pe+24+112),len=dword(pe+24+116);
+    if(!root||len<16||!image(root,len))return missing(1812);
+    auto span=[&](u32 off,u32 n){return off<=len&&n<=len-off;};
+    // At each level select numeric type/name; choose neutral language or first numeric language.
+    auto child=[&](u32 dir,u32 key,bool language)->std::optional<u32>{
+        if(!span(dir,16))return {};
+        const u32 count=word(root+dir+12)+word(root+dir+14);
+        if(!span(dir+16,count*8))return {};
+        std::optional<u32> fallback;
+        for(u32 i=0;i<count;++i){
+            const u32 p=root+dir+16+i*8,n=dword(p),v=dword(p+4);
+            if(n&0x80000000u)continue;
+            if(n==key)return v;
+            if(language&&!fallback)fallback=v;
+        }return fallback;
+    };
+    const auto type=child(0,6,false);
+    if(!type||!(*type&0x80000000u))return missing(1813);
+    const auto block=child(*type&0x7fffffffu,id/16+1,false);
+    if(!block||!(*block&0x80000000u))return missing(1814);
+    const auto entry=child(*block&0x7fffffffu,0,true);
+    if(!entry||(*entry&0x80000000u)||!span(*entry,16))return missing(1815);
+    u32 pos=dword(root+*entry),bytes=dword(root+*entry+4);
+    if(!image(pos,bytes))return missing(1812);
+    for(u32 i=0;i<=id%16;++i){
+        if(bytes<2)return missing(1812);
+        const u32 count=word(pos);pos+=2;bytes-=2;
+        if(count>bytes/2)return missing(1812);
+        if(i==id%16){
+            const u32 n=std::min(count,static_cast<u32>(cap-1));
+            if(!valid_buffer(out,n+1))return file_fail(c,b,87,4);
+            std::string message;message.reserve(n);
+            for(u32 j=0;j<n;++j){
+                const auto ch=word(pos+2*j);unsigned byte=0;
+                while(byte<256&&ansi_to_utf16(static_cast<std::uint8_t>(byte))!=ch)++byte;
+                message+=byte<256?char(byte):'?';
+            }
+            std::memcpy(b+out,message.data(),n);b[out+n]=0;
+            if(rt().trace)std::cerr<<"[RESOURCE] LoadStringA id="<<id<<" text="<<message<<"\n";
+            return ret(c,b,n,4);
+        }
+        pos+=count*2;bytes-=count*2;
+    }
+}
+// Diagnostic-only: expose the actual dialog and stop rather than automatically
+// accept it, skip an error, or pretend a graphical dialog was shown.
+void MessageBoxA(X86Context& c,std::uint8_t* b){
+    std::string message,title;
+    if(!registry_string(b,arg(c,b,1),message)||!registry_string(b,arg(c,b,2),title))
+        return file_fail(c,b,87,4);
+    std::cerr<<"[DIALOG] "<<title<<": "<<message<<" (flags=0x"<<std::hex<<arg(c,b,3)<<std::dec<<")\n";
+    throw std::runtime_error("MessageBoxA: guest dialog requires user interaction: "+title+": "+message);
+}
+
 void InterlockedIncrement(X86Context& c, std::uint8_t* b) {
     const auto old = cars_atomic_update(c, b, arg(c, b, 0), 4, [](u32 value) { return value + 1; });
     ret(c, b, old + 1, 1);

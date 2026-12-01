@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstring>
 #include <iostream>
+#include <stdexcept>
 #include <sys/stat.h>
 #include <fstream>
 #include <unistd.h>
@@ -90,6 +91,12 @@ int main() {
             expected=1;
         } else if(key.ends_with("!createdirectorya")||key.ends_with("!removedirectorya")) {
             expected=0;
+        } else if(key.ends_with("!loadstringa")) {
+            expected=0;
+        } else if(key.ends_with("!messageboxa")) {
+            bool caught=false;
+            try{runtime.exports.at(key)(ctx,b);}catch(const std::runtime_error&){caught=true;}
+            assert(caught);clear();return;
         } else if(key.ends_with("!createwindowexa")) {
             std::memcpy(b + 0x11000, "STATIC", 7);
             set(1, 0x11000);
@@ -460,6 +467,30 @@ int main() {
     assert(invoke("setevent",{ev})==1&&invoke("waitformultipleobjects",{2,0x11000,1,0})==0);
     assert(invoke("resetevent",{manual})==1&&invoke("waitforsingleobject",{manual,0})==258);
     assert(invoke("closehandle",{ev})==1&&invoke("closehandle",{manual})==1);
+    // Synthetic PE32 resource tree with string id 0 ("Hi"). No game data.
+    const auto saved_base=runtime.image_base,saved_size=runtime.image_size;
+    runtime.image_base=0x10000;runtime.image_size=0x1000;
+    std::memset(b+0x10000,0,0x1000);
+    auto wr=[&](u32 off,u32 value){cars_store32(b,0x10000+off,value);};
+    auto w16=[&](u32 off,u32 value){cars_store_n(b,0x10000+off,value,2);};
+    w16(0,0x5a4d);wr(0x3c,0x80);wr(0x80,0x4550);w16(0x94,224);
+    w16(0x98,0x10b);wr(0x98+92,16);wr(0x98+112,0x200);wr(0x98+116,0x100);
+    w16(0x20e,1);wr(0x210,6);wr(0x214,0x80000020);
+    w16(0x22e,1);wr(0x230,1);wr(0x234,0x80000040);
+    w16(0x24e,1);wr(0x250,1033);wr(0x254,0x60);
+    wr(0x260,0x300);wr(0x264,36);
+    w16(0x300,2);w16(0x302,'H');w16(0x304,'i');
+    auto loadstring=[&](u32 id,u32 cap){
+        ctx.esp=64;cars_store32(b,64,0x12345678);cars_store32(b,68,0);
+        cars_store32(b,72,id);cars_store32(b,76,0x11100);cars_store32(b,80,cap);
+        runtime.exports.at("user32.dll!loadstringa")(ctx,b);
+        assert(ctx.esp==84&&ctx.eip_atual==0x12345678);return ctx.eax;
+    };
+    assert(loadstring(0,8)==2&&std::strcmp(reinterpret_cast<char*>(b+0x11100),"Hi")==0);
+    assert(loadstring(0,2)==1&&b[0x11100]=='H'&&b[0x11101]==0);
+    assert(loadstring(16,8)==0&&b[0x11100]==0);
+    wr(0x264,0xffffffffu);assert(loadstring(0,8)==0);
+    runtime.image_base=saved_base;runtime.image_size=saved_size;
     unsigned signatures = 0;
     for (const auto& abi : import_abi) {
         ++signatures;

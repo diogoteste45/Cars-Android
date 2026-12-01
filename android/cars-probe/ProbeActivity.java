@@ -16,9 +16,9 @@ public class ProbeActivity extends Activity {
         try(BufferedReader in=new BufferedReader(new InputStreamReader(new FileInputStream(log),"UTF-8"))){
             String line;while((line=in.readLine())!=null){
                 if(line.startsWith("[API]"))calls++;
-                else if(line.startsWith("[ERRO]")||line.startsWith("[MEM-FAULT]")||line.startsWith("[STACK]")||line.startsWith("[EXIT]")||line.contains("Estado na interrupção")||line.startsWith("[SEH]")||line.startsWith("[FALTA]")){
+                else if(line.startsWith("[DIALOG]")||line.startsWith("[ERRO]")||line.startsWith("[MEM-FAULT]")||line.startsWith("[STACK]")||line.startsWith("[EXIT]")||line.contains("Estado na interrupção")||line.startsWith("[SEH]")||line.startsWith("[FALTA]")){
                     if(errors.size()==20)errors.removeFirst();errors.addLast(line);
-                }else if(line.startsWith("[FILE]")||line.startsWith("[REG]")||line.startsWith("[SYNC]")||line.startsWith("[DRIVE]")||line.contains("sem HLE")||line.contains("caminho não encontrado")){
+                }else if(line.startsWith("[FILE]")||line.startsWith("[REG]")||line.startsWith("[SYNC]")||line.startsWith("[DRIVE]")||line.startsWith("[RESOURCE]")||line.contains("sem HLE")||line.contains("caminho não encontrado")){
                     if(files.size()==24)files.removeFirst();files.addLast(line);
                 }
                 if(tail.size()==8)tail.removeFirst();tail.addLast(line);
@@ -34,7 +34,7 @@ public class ProbeActivity extends Activity {
     public void onCreate(Bundle b) {
         super.onCreate(b);
         LinearLayout panel=new LinearLayout(this); panel.setOrientation(1); panel.setPadding(24,32,24,24);
-        TextView title=new TextView(this); title.setText("Cars v0.7 • diagnóstico ARM64"); title.setTextSize(23); panel.addView(title);
+        TextView title=new TextView(this); title.setText("Cars v0.8 • diagnóstico ARM64"); title.setTextSize(23); panel.addView(title);
         TextView text=new TextView(this); text.setTextIsSelectable(true);
         ScrollView scroll=new ScrollView(this); scroll.addView(text); panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         Button share=new Button(this); share.setText("Compartilhar diagnóstico"); share.setEnabled(false); panel.addView(share); setContentView(panel);
@@ -47,7 +47,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.7 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.8 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
                 result=runProbe(getIntent().getStringExtra("game"),log.getAbsolutePath());
                 result+="\n"+summarize(log);
             }
