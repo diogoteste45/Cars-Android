@@ -1,5 +1,6 @@
 // cars_poc_run <jogo.exe> <libdxvk_d3d9.so>: mapeia o PE32 no espaço convidado, liga as importações ao dispatch e executa o entry recompilado.
 #include "hle.hpp"
+#include "seh.hpp"
 #include "import_abi.hpp"
 #include "cars/pe.hpp"
 #include "dxvk_d3d9.hpp"
@@ -157,6 +158,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         gs.map_rw(pe.image_base, pe.image_size);
         if (auto h = pe.view(0); !h.empty()) std::memcpy(gs.base + pe.image_base, h.data(), h.size());
         hle::Runtime rt; rt.base = gs.base; rt.lenient_imports = lenient_imports;
+        rt.mapped=[&gs](u32 a,std::size_t n){return gs.mapped(a,n);};
         rt.image_base = pe.image_base;
         rt.image_size = pe.image_size;
         rt.game_root = std::filesystem::canonical(std::filesystem::absolute(pe_path).parent_path());
@@ -278,6 +280,12 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             while (ctx.eip_atual != sentinel) x86_icall(ctx, rt.base, ctx.eip_atual);
             code = static_cast<int>(ctx.eax);
         } catch (const hle::GuestExit& e) { code = e.code; }
+        catch (const CarsGuestFault& e) {
+            const auto snapshot=hle::snapshot_seh(rt,ctx,e);
+            std::cerr<<"[CARS] Excecao convidada code=0x"<<std::hex<<e.code<<" eip=0x"<<e.address<<std::dec<<" cadeia_SEH="<<snapshot.chain.size()<<" valida="<<snapshot.valid_chain<<"; despacho/unwind pendentes\n";
+            for(const auto& [frame,handler]:snapshot.chain)std::cerr<<"[SEH] frame=0x"<<std::hex<<frame<<" handler=0x"<<handler<<std::dec<<"\n";
+            throw;
+        }
         catch (const std::exception&) {
             std::cerr << "[CARS] Estado na interrupção:";
             log_registers(ctx);

@@ -68,6 +68,34 @@ void SetUnhandledExceptionFilter(X86Context& c, std::uint8_t* b) {
     const auto previous = rt().unhandled_exception_filter.exchange(arg(c, b, 0), std::memory_order_acq_rel);
     ret(c, b, previous, 1);
 }
+void RaiseException(X86Context& c,std::uint8_t* b){
+    CarsGuestFault fault(c.eip_atual,arg(c,b,0));
+    fault.flags=arg(c,b,1)&1u;
+    fault.parameter_count=std::min(arg(c,b,2),15u);
+    const auto params=arg(c,b,3);
+    if(fault.parameter_count&&(!params||!rt().mapped||!rt().mapped(params,4u*fault.parameter_count))){
+        CarsGuestFault access(c.eip_atual,0xc0000005u);
+        access.parameter_count=2;access.parameters[0]=0;access.parameters[1]=params;throw access;
+    }
+    for(unsigned i=0;i<fault.parameter_count;++i)fault.parameters[i]=cars_load32(b,params+4*i);
+    // Typed guest exception; first/second pass SEH dispatch and unwind are still pending.
+    throw fault;
+}
+void UnhandledExceptionFilter(X86Context& c,std::uint8_t* b){
+    const auto ptr=arg(c,b,0);
+    const auto filter=rt().unhandled_exception_filter.load(std::memory_order_acquire);
+    if(filter){
+        if(!rt().mapped||!rt().mapped(ptr,8))throw CarsGuestFault(c.eip_atual,0xc0000005u);
+        const auto record=cars_load32(b,ptr),context=cars_load32(b,ptr+4);
+        if(!rt().mapped(record,80)||!rt().mapped(context,716))throw CarsGuestFault(c.eip_atual,0xc0000005u);
+        auto cb=cars_lookup(c,filter);
+        if(!cb)x86_trap(c,c.eip_atual,"filtro SEH sem funcao recompilada");
+        cb(c,b); // same stdcall signature, original guest return address and argument
+        if(c.eax!=0&&c.eax!=1&&c.eax!=0xffffffffu)x86_trap(c,c.eip_atual,"disposicao de filtro SEH invalida");
+        return;
+    }
+    ret(c,b,1,1); // no debugger/WER in the host: EXCEPTION_EXECUTE_HANDLER
+}
 void GetLastError(X86Context& c, std::uint8_t* b) {
     ret(c, b, cars_load32(b, cars_fs_base(c) + 0x34), 0);
 }

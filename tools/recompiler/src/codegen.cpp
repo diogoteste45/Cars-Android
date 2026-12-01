@@ -337,7 +337,8 @@ inline std::uint32_t cars_imul(X86Context& c,std::uint32_t a,std::uint32_t b) {
 }
 
 struct CarsGuestFault : std::runtime_error {
- std::uint32_t address,code;
+ std::uint32_t address,code,flags{},parameter_count{};
+ std::array<std::uint32_t,15> parameters{};
  CarsGuestFault(std::uint32_t ip,std::uint32_t exception):std::runtime_error("Exceção x86 do convidado (SEH pendente) em "+std::to_string(ip)),address(ip),code(exception){}
 };
 inline std::int64_t cars_signed(std::uint32_t x,unsigned w) {
@@ -1518,21 +1519,28 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
       out<<"  x86_icall(ctx,base,cars_load32(base,"<<*addr<<")); return;\n";
     } else {
       std::string reason="destino dinamico sem prova estatica",known="-";
+      std::optional<u32> guarded;
       if(op.type==ZYDIS_OPERAND_TYPE_MEMORY && op.mem.index!=ZYDIS_REGISTER_NONE)reason="tabela nao reconhecida ou sem limites confirmados";
       if(absolute) {
         if(auto rva=pe.rva(slot);rva) {
-          if(auto target=pe.read32(*rva);target){known=hex(*target);if(!pe.code(*target))reason="destino estatico fora de secao executavel do PE";else reason="ponteiro estatico sem prova de imutabilidade";}
+          if(auto target=pe.read32(*rva);target){known=hex(*target);if(!pe.code(*target))reason="destino estatico fora de secao executavel do PE";else {reason="ponteiro estatico sem prova de imutabilidade";if(addr&&(fn.instructions.contains(*target)||(a.functions.contains(*target)&&a.functions.at(*target).instructions.contains(*target))))guarded=*target;}}
           else reason="slot sem bytes no PE";
         }else reason="slot fora do PE";
       }
+      if(guarded)reason="destino estatico guardado; qualquer outro alvo gera trap";
       char assembly[384]{};ZydisFormatterFormatInstruction(&formatter,&ins,ops,ins.operand_count_visible,assembly,sizeof(assembly),ip,nullptr);
       jumps<<hex(start)<<'\t'<<hex(ip)<<'\t'<<reason<<'\t'<<known<<'\t'<<assembly<<'\n';
       out<<"  ctx.indirect_target = ";
       if(op.type==ZYDIS_OPERAND_TYPE_REGISTER && reg(op.reg.value))out<<"ctx."<<reg(op.reg.value);
       else if(addr && op.size==32)out<<"cars_load32(base,"<<*addr<<")";
       else out<<"0u";
-      out<<"; x86_trap(ctx,"<<ip<<"u,\"JMP indireto sem prova estatica\");\n";
-      ++result.unsupported;
+      out<<";\n";
+      if(guarded){
+        out<<"  if(ctx.indirect_target == "<<*guarded<<"u) ";
+        if(fn.instructions.contains(*guarded))out<<"goto L"<<symbol(*guarded)<<";\n";
+        else out<<"{ __imp__sub_"<<symbol(*guarded)<<"(ctx,base); return; }\n";
+      }else ++result.unsupported;
+      out<<"  { const auto detail=std::string(\"JMP indireto sem prova estatica, alvo=\")+std::to_string(ctx.indirect_target); x86_trap(ctx,"<<ip<<"u,detail.c_str()); }\n";
     }
     done=true;
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_JMP || branch_condition(ins.mnemonic)) && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].imm.is_relative) {

@@ -12,8 +12,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Generate on real x86-64
-        run: python3 tests/native_vectors.py generate tests/golden
+      - name: Generate or use the exact versioned x86-64 vectors
+        env:
+          REGENERATE: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[native-golden]') }}
+        run: |
+          if [ "$REGENERATE" = true ] || [ ! -f tests/golden/alu.jsonl.gz ] || [ ! -f tests/golden/sse.jsonl.gz ] || [ ! -f tests/golden/x87.jsonl.gz ]; then
+            python3 tests/native_vectors.py generate tests/golden
+          else
+            sha256sum tests/golden/*.jsonl.gz
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: native-golden-vectors

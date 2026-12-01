@@ -1,4 +1,5 @@
 #include "hle.hpp"
+#include "seh.hpp"
 #include "import_abi.hpp"
 #include <array>
 #include <cassert>
@@ -32,6 +33,7 @@ int main() {
     auto* b = memory.data();
     X86Dispatch dispatch;
     Runtime runtime;
+    runtime.base=b;runtime.mapped=[&](u32 addr,std::size_t n){return std::uint64_t(addr)+n<=memory.size();};
     WindowTest window;
     runtime.heap_arena_begin = 0x2000;
     runtime.heap_arena_end = 0xa000;
@@ -74,6 +76,25 @@ int main() {
             runtime.unhandled_exception_filter.store(0x401000);
             set(0, 0x402000);
             expected = 0x401000;
+        } else if(key.ends_with("!raiseexception")) {
+            set(0,0xe0001234u);set(1,1);set(2,2);set(3,0x11000);
+            cars_store32(b,0x11000,0x1234);cars_store32(b,0x11004,0x5678);
+            cars_store32(b,ctx.fs_base,0x300);cars_store32(b,ctx.fs_base+4,0x400);cars_store32(b,ctx.fs_base+8,0x280);
+            cars_store32(b,0x300,0x320);cars_store32(b,0x304,0x401000);
+            cars_store32(b,0x320,0xffffffffu);cars_store32(b,0x324,0x402000);
+            ctx.eip_atual=0x401234;ctx.eax=42;ctx.mxcsr=0x3f80;
+            bool caught=false;
+            try{runtime.exports.at(key)(ctx,b);}catch(const CarsGuestFault& fault){
+                caught=true;
+                assert(fault.code==0xe0001234u&&fault.flags==1&&fault.parameter_count==2&&fault.parameters[0]==0x1234&&fault.parameters[1]==0x5678);
+                const auto s=snapshot_seh(runtime,ctx,fault);
+                assert(s.valid_chain&&s.chain.size()==2&&s.chain[1].second==0x402000);
+                assert(cars_load32(s.record.data(),0)==fault.code&&cars_load32(s.record.data(),12)==0x401234);
+                assert(cars_load32(s.context.data(),176)==42&&cars_load32(s.context.data(),184)==0x401234&&cars_load32(s.context.data(),228)==0x3f80);
+            }
+            assert(caught);clear();return;
+        } else if(key.ends_with("!unhandledexceptionfilter")) {
+            runtime.unhandled_exception_filter.store(0);expected=1;
         } else if(key.ends_with("!getlasterror")) {
             cars_store32(b, ctx.fs_base + 0x34, 23);
             expected = 23;

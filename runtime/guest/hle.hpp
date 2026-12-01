@@ -36,6 +36,12 @@ struct WindowBackend {                                // única fronteira com SD
 
 struct GuestSpace {                                   // base + endereço_convidado = ponteiro do host
     std::uint8_t* base = nullptr;
+    std::vector<std::pair<std::uint64_t,std::uint64_t>> ranges;
+    bool mapped(u32 addr,std::size_t size) const {
+        const auto end=std::uint64_t(addr)+size;if(end>(std::uint64_t{1}<<32))return false;
+        for(const auto& [lo,hi]:ranges)if(addr>=lo&&end<=hi)return true;
+        return false;
+    }
     GuestSpace() {
         void* p = mmap(nullptr, std::size_t{1} << 32, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         if (p == MAP_FAILED) throw std::runtime_error("mmap de 4 GiB falhou");
@@ -46,6 +52,7 @@ struct GuestSpace {                                   // base + endereço_convid
     void map_rw(u32 addr, u32 size) {
         const u32 a = addr & ~4095u; const std::uint64_t end = (std::uint64_t{addr} + size + 4095) & ~std::uint64_t{4095};
         if (mprotect(base + a, end - a, PROT_READ | PROT_WRITE)) throw std::runtime_error("mprotect do espaço convidado falhou");
+        ranges.emplace_back(a,end);
     }
 };
 
@@ -60,6 +67,7 @@ struct ComObject {
 
 struct Runtime {
     std::uint8_t* base = nullptr;
+    std::function<bool(u32,std::size_t)> mapped;
     X86Dispatch* table = nullptr;
     WindowBackend* window = nullptr;
     std::function<void*(unsigned)> create_d3d9;       // devolve IDirect3D9* nativo (uma referência nova)
