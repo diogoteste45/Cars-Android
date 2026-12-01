@@ -153,7 +153,7 @@ jobs:
           modo=()
           if [[ "$LENIENT_IMPORTS" == true ]]; then modo+=(--lenient-imports); fi
           xvfb-run -a env VK_DRIVER_FILES="$icd" CXX=clang++ CARS_WINMAIN_VA=0x59D7D0 CARS_WINMAIN_CALLSITE=0x691068 \
-            python3 tools/follow_startup.py --config "$RUNNER_TEMP/cars-ci.toml" --out "$RUNNER_TEMP/cars-startup.zip" -- \
+            python3 tools/follow_startup.py --rounds 12 --config "$RUNNER_TEMP/cars-ci.toml" --out "$RUNNER_TEMP/cars-startup.zip" -- \
             bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
               --carsrecomp "$PWD/build/carsrecomp" --timeout 240 --jobs 2 --run --probe-startup \
               --dxvk-library "$lib" --dxvk-includes "$dxvk/include/dxvk" "${modo[@]}"

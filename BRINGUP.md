@@ -47,3 +47,5 @@ um marco de jogabilidade. Os testes locais do recompilador passaram (4/4 CTest,
 ## 2026-12-01: CRT após renomeação
 
 Sondagem privada [46622581312](https://github.com/diogoteste45/Cars-Android/actions/runs/46622581312) avançou por 0x6964A6 e 0x6989A5 (0/16 bytes divergentes) e parou em SetUnhandledExceptionFilter. Este patch persiste ambos os destinos, implementa o registro atômico do filtro com retorno do anterior, sem entrega de exceções SEH, e corrige o oráculo CPUID para preservar os 12 bytes originais. Validação do novo patch pendente.
+
+CI [46623797296](https://github.com/diogoteste45/Cars-Android/actions/runs/46623797296): regressões Linux/Windows aprovadas; sondagem ultrapassou SetUnhandledExceptionFilter e confirmou os destinos 0x6923BC, 0x71170B, 0x71172D, 0x711743 (0/16 bytes alterados). O último ainda não foi executado. Persistidos os quatro destinos; limite de sondagem ampliado para 12 rodadas. Corrigida a extração do cabeçalho sintético do PoC D3D9 (delimitador renomeado, comprimento calculado).
