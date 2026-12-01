@@ -52,12 +52,21 @@ res=subprocess.run([sys.argv[1],"--x87-table"],input="\n".join(lines)+"\n",text=
 if res.returncode:raise SystemExit(res.stderr or f"runner exit {res.returncode}")
 actual=[list(map(int,l.split())) for l in res.stdout.splitlines()]
 assert len(actual)==len(expected)
+unicorn_flag_differences=0
 for label,a,e in zip(labels,actual,expected):
     name=label[0];eax,flags,sw,mask,cw,n,data,stack=e
+    if name in {"fcomip","fucomip"}:
+        # Intel SDM: OF/SF/AF are defined zero; Unicorn 2.1.4 preserves them.
+        # Keep a strict assertion on every defined flag. Independent hardware test
+        # x87_compare_native checks the same behavior, including NaN and ext80 denormals.
+        correct=flags & 0x45
+        if flags!=correct:unicorn_flag_differences+=1
+        flags=correct
     if a[0]!=eax or a[1]!=flags or (a[2]^sw)&mask or a[3:6]!=[cw,n,data]:
         raise SystemExit(f"x87 state mismatch {label}: actual={a} expected={e}")
     for av,ev in zip(a[6:],stack):
         if av==ev:continue
         if name not in trans or not math.isclose(val(av),val(ev),rel_tol=2e-14,abs_tol=2e-15):
             raise SystemExit(f"x87 result mismatch {label}: {val(av)} != {val(ev)}")
+print(f"Unicorn FCOMIP/FUCOMIP OF/SF/AF discrepancies: {unicorn_flag_differences}; checked against SDM and native oracle")
 print(f"{len(actual)} x87 states compared ({len(forms)} forms; normal finite inputs; defined TOP/condition bits; transcendental tolerance)")
