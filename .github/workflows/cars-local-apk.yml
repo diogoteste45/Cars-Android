@@ -6,6 +6,8 @@ on:
     paths:
       - android/cars-probe/**
       - runtime/guest/**
+      - android/native/software/**
+      - tests/poc/mock/**
       - cmake/Unicorn.cmake
       - .github/workflows/cars-local-apk.yml
 permissions:
