@@ -906,6 +906,54 @@ void FileTimeToSystemTime(X86Context& c,std::uint8_t* b){
     ret(c,b,1,2);
 }
 
+// TIME_ZONE_INFORMATION: fixed 172-byte Win32 structure. Derive recurring
+// transition rules from the host timezone in the current year when available.
+void GetTimeZoneInformation(X86Context& c,std::uint8_t* b){
+    const u32 out=arg(c,b,0);
+    if(!valid_buffer(out,172))return file_fail(c,b,87,1,0xffffffffu);
+    const std::time_t now=std::time(nullptr);
+    std::tm current{};if(!localtime_r(&now,&current))return file_fail(c,b,87,1,0xffffffffu);
+    struct Rule {bool present=false;std::tm local{};long offset=0;std::string name;};
+    Rule standard,summer;
+    auto sample=[&](const std::tm& t){auto& r=t.tm_isdst>0?summer:standard;r.present=true;r.local=t;r.offset=t.tm_gmtoff;r.name=t.tm_zone?t.tm_zone:"";};
+    sample(current);
+    struct Transition {bool found=false;std::tm before{};};
+    Transition to_standard,to_summer;
+    std::tm jan{};jan.tm_year=current.tm_year;jan.tm_mon=0;jan.tm_mday=1;jan.tm_isdst=-1;
+    auto start=mktime(&jan);
+    if(start!=std::time_t(-1)){
+        std::tm previous{};localtime_r(&start,&previous);
+        auto prev=start;
+        for(int d=1;d<=370;++d){
+            auto instant=start+std::time_t(d)*86400;
+            std::tm t{};if(!localtime_r(&instant,&t))break;
+            if(t.tm_year!=current.tm_year)break;
+            sample(t);
+            if((previous.tm_isdst>0)!=(t.tm_isdst>0)){
+                auto lo=prev,hi=instant;
+                while(hi-lo>1){auto mid=lo+(hi-lo)/2;std::tm m{};localtime_r(&mid,&m);if((m.tm_isdst>0)==(previous.tm_isdst>0))lo=mid;else hi=mid;}
+                // Windows transition time is local wall clock immediately before the offset change.
+                auto wall=hi+previous.tm_gmtoff;auto& tr=t.tm_isdst>0?to_summer:to_standard;
+                if(gmtime_r(&wall,&tr.before))tr.found=true;
+            }
+            previous=t;prev=instant;
+        }
+    }
+    std::memset(b+out,0,172);
+    auto name=[&](u32 p,const std::string& n){for(unsigned i=0;i<std::min<std::size_t>(31,n.size());++i)cars_store_n(b,p+2*i,static_cast<unsigned char>(n[i]),2);};
+    auto date=[&](u32 p,const Transition& tr){const auto& t=tr.before;const unsigned f[]={unsigned(t.tm_year+1900),unsigned(t.tm_mon+1),unsigned(t.tm_wday),unsigned(t.tm_mday),unsigned(t.tm_hour),unsigned(t.tm_min),unsigned(t.tm_sec),0};for(unsigned i=0;i<8;++i)cars_store_n(b,p+2*i,f[i],2);};
+    const bool seasonal=standard.present&&summer.present&&to_standard.found&&to_summer.found;
+    const auto bias=-static_cast<std::int32_t>((seasonal?standard.offset:current.tm_gmtoff)/60);
+    cars_store32(b,out,u32(bias));name(out+4,seasonal?standard.name:(current.tm_zone?current.tm_zone:""));
+    if(seasonal){
+        date(out+68,to_standard);name(out+88,summer.name);date(out+152,to_summer);
+        cars_store32(b,out+168,u32(-static_cast<std::int32_t>((summer.offset-standard.offset)/60)));
+    }
+    const u32 result=seasonal?(current.tm_isdst>0?2u:1u):0u;
+    if(rt().trace)std::cerr<<"[TIMEZONE] bias="<<bias<<" min result="<<result<<"\n";
+    ret(c,b,result,1);
+}
+
 bool file_match(std::string pattern,std::string name){
     pattern=lower(pattern);name=lower(name);if(pattern=="*.*")pattern="*";
     std::size_t p=0,n=0,star=std::string::npos,retry=0;
@@ -935,18 +983,18 @@ void FindFirstFileA(X86Context& c,std::uint8_t* b){
     auto leaf=slash==std::string::npos?pattern:pattern.substr(slash+1);
     if(slash==std::string::npos&&leaf.size()>1&&leaf[1]==':'){dir=leaf.substr(0,2);leaf.erase(0,2);}
     const auto root=resolve_guest_path(dir);std::error_code ec;
-    if(root.empty()||!std::filesystem::is_directory(root,ec))return file_fail(c,b,3,2,0xffffffffu);
+    if(root.empty()||!std::filesystem::is_directory(root,ec)){if(rt().trace)std::cerr<<"[FILE] FindFirstFile parent not found: "<<dir<<" (error 3)\n";return file_fail(c,b,3,2,0xffffffffu);}
     Runtime::FindCursor cursor;
     for(std::filesystem::directory_iterator it(root,ec),end;!ec&&it!=end;it.increment(ec)){
         if(file_match(leaf,it->path().filename().string())&&!it->is_symlink(ec))cursor.paths.push_back(it->path());
     }
-    if(ec)return file_fail(c,b,5,2,0xffffffffu);
+    if(ec){if(rt().trace)std::cerr<<"[FILE] FindFirstFile enumeration failed: "<<ec.message()<<"\n";return file_fail(c,b,5,2,0xffffffffu);}
     std::sort(cursor.paths.begin(),cursor.paths.end());
     while(cursor.next<cursor.paths.size()){
         if(find_data(b,out,cursor.paths[cursor.next++])){
-            const auto handle=rt().next_file_handle++;rt().find_handles.emplace(handle,std::move(cursor));return ret(c,b,handle,2);
+            const auto handle=rt().next_file_handle++;if(rt().trace)std::cerr<<"[FILE] FindFirstFile found: "<<cursor.paths[cursor.next-1].filename().string()<<"\n";rt().find_handles.emplace(handle,std::move(cursor));return ret(c,b,handle,2);
         }
-    }return file_fail(c,b,2,2,0xffffffffu);
+    }if(rt().trace)std::cerr<<"[FILE] FindFirstFile no match: "<<pattern<<" (error 2)\n";return file_fail(c,b,2,2,0xffffffffu);
 }
 void FindNextFileA(X86Context& c,std::uint8_t* b){
     auto it=rt().find_handles.find(arg(c,b,0));const auto out=arg(c,b,1);

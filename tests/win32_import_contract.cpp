@@ -72,6 +72,8 @@ int main() {
             expected=0;
         } else if(key.ends_with("!filetimetolocalfiletime")||key.ends_with("!filetimetosystemtime")) {
             expected=0; // null buffers rejected; valid dates tested below
+        } else if(key.ends_with("!gettimezoneinformation")) {
+            expected=0xffffffffu; // null pointer
         } else if(key.ends_with("!createwindowexa")) {
             std::memcpy(b + 0x11000, "STATIC", 7);
             set(1, 0x11000);
@@ -376,6 +378,14 @@ int main() {
     assert(invoke("filetimetosystemtime",{0x11000,0x11100})==1);
     const unsigned fields[]={1970,1,4,1,0,0,0,123};
     for(unsigned i=0;i<8;++i)assert(cars_load_n(b,0x11100+2*i,2)==fields[i]);
+    setenv("TZ","UTC3",1);tzset();
+    assert(invoke("gettimezoneinformation",{0x11100})==0);
+    assert(cars_load32(b,0x11100)==180&&cars_load_n(b,0x11100+70,2)==0&&cars_load32(b,0x11100+168)==0);
+    setenv("TZ","EST5EDT,M3.2.0/2,M11.1.0/2",1);tzset();
+    const auto seasonal=invoke("gettimezoneinformation",{0x11100});
+    assert(seasonal==1||seasonal==2);
+    assert(cars_load32(b,0x11100)==300&&cars_load32(b,0x11100+168)==u32(-60));
+    assert(cars_load_n(b,0x11100+70,2)==11&&cars_load_n(b,0x11100+154,2)==3);
     setenv("TZ","UTC3",1);tzset();
     assert(invoke("filetimetolocalfiletime",{0x11000,0x11100})==1);
     const auto expected_local=epoch-3ull*3600*10000000;
