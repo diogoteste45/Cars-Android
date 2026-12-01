@@ -868,6 +868,7 @@ void GetFullPathNameA(X86Context& c,std::uint8_t* b){
     if(!valid_buffer(output,needed))return file_fail(c,b,87,4);
     std::memcpy(b+output,full.c_str(),needed);
     if(part)cars_store32(b,part,directory?0:output+static_cast<u32>(full.find_last_of('\\')+1));
+    if(rt().trace)std::cerr<<"[FILE] GetFullPathName "<<full<<"\n";
     ret(c,b,needed-1,4);
 }
 
@@ -895,7 +896,7 @@ bool find_data(std::uint8_t* b,u32 out,const std::filesystem::path& path){
 void FindFirstFileA(X86Context& c,std::uint8_t* b){
     const auto a=arg(c,b,0),out=arg(c,b,1);
     if(!valid_buffer(a,1)||!valid_buffer(out,320))return file_fail(c,b,87,2,0xffffffffu);
-    auto pattern=file_name(b,a,false);std::replace(pattern.begin(),pattern.end(),'\\','/');
+    auto pattern=file_name(b,a,false);if(rt().trace)std::cerr<<"[FILE] FindFirstFile "<<pattern<<"\n";std::replace(pattern.begin(),pattern.end(),'\\','/');
     auto slash=pattern.find_last_of('/');std::string dir=slash==std::string::npos?".":pattern.substr(0,slash+1);
     auto leaf=slash==std::string::npos?pattern:pattern.substr(slash+1);
     if(slash==std::string::npos&&leaf.size()>1&&leaf[1]==':'){dir=leaf.substr(0,2);leaf.erase(0,2);}
@@ -931,14 +932,18 @@ void create_file(X86Context& c,std::uint8_t* b,bool wide){
     if(access&~0xc0000000u)return file_fail(c,b,87,7,0xffffffffu);
     const bool write=access&0x40000000u,read=access&0x80000000u;
     if((creation==2||creation==5)&&!write)return file_fail(c,b,5,7,0xffffffffu);
-    const auto path=resolve_guest_path(file_name(b,a,wide),creation<=2||creation==4);
-    if(path.empty())return file_fail(c,b,3,7,0xffffffffu);
+    const auto requested=file_name(b,a,wide);
+    // Resolve the parent for OPEN_EXISTING too, so a missing leaf yields ERROR_FILE_NOT_FOUND.
+    const auto path=resolve_guest_path(requested,true);
+    if(rt().trace)std::cerr<<"[FILE] CreateFile "<<requested<<" access=0x"<<std::hex<<access<<std::dec<<" creation="<<creation<<"\n";
+    if(path.empty()){if(rt().trace)std::cerr<<"[FILE] parent missing or invalid\n";return file_fail(c,b,3,7,0xffffffffu);}
+    // A missing file is not synthesized; open() must return the real filesystem error.
     int flags=write?(read?O_RDWR:O_WRONLY):O_RDONLY;
     if(creation==1)flags|=O_CREAT|O_EXCL;else if(creation==2)flags|=O_CREAT|O_TRUNC;else if(creation==4)flags|=O_CREAT;else if(creation==5)flags|=O_TRUNC;
     struct stat before{};const bool existed=stat(path.c_str(),&before)==0;
     if(existed&&!S_ISREG(before.st_mode))return file_fail(c,b,5,7,0xffffffffu);
     const auto fd=open(path.c_str(),flags|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0666);
-    if(fd<0)return file_fail(c,b,file_error(errno),7,0xffffffffu);
+    if(fd<0){const int e=errno;if(rt().trace)std::cerr<<"[FILE] open failed error="<<file_error(e)<<"\n";return file_fail(c,b,file_error(e),7,0xffffffffu);}
     struct stat after{};if(fstat(fd,&after)!=0||!S_ISREG(after.st_mode)){close(fd);return file_fail(c,b,5,7,0xffffffffu);}
     const auto handle=rt().next_file_handle++;
     rt().file_handles.emplace(handle,std::shared_ptr<int>(new int(fd),[](int* f){close(*f);delete f;}));

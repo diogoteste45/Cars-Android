@@ -11,7 +11,8 @@
 namespace cars::hle {
 class UnicornCpu {
  uc_engine* uc=nullptr;
- uc_hook hook{};
+ uc_hook hook{}, fault_hook{};
+ std::uint64_t bad_addr=0;int bad_size=0;uc_mem_type bad_type=UC_MEM_READ_UNMAPPED;bool bad_access=false;
  Runtime& rt;
  const GuestSpace& gs;
  u32 stop=0, end;
@@ -23,6 +24,10 @@ class UnicornCpu {
  template<class T> void rd(int reg,T& v){check(uc_reg_read(uc,reg,&v),"reg_read");}
  static void on_api(uc_engine* u,std::uint64_t addr,std::uint32_t,void* data){
   auto& self=*static_cast<UnicornCpu*>(data);self.stop=static_cast<u32>(addr);uc_emu_stop(u);
+ }
+ static bool on_fault(uc_engine*,uc_mem_type type,std::uint64_t addr,int size,std::int64_t,void* data){
+  auto& self=*static_cast<UnicornCpu*>(data);self.bad_addr=addr;self.bad_size=size;self.bad_type=type;self.bad_access=true;
+  return false; // never map an invalid access or skip the fault
  }
  static std::uint64_t desc(u32 base,u32 limit,unsigned access,unsigned flags){
   return (limit&0xffffull)|((std::uint64_t(base)&0xffffffull)<<16)|(std::uint64_t(access)<<40)|
@@ -75,6 +80,7 @@ public:
    // HLE thunk region has no guest code: stop before executing it.
    check(uc_mem_map(uc,api_first,api_size,UC_PROT_READ|UC_PROT_EXEC),"HLE map");
    check(uc_hook_add(uc,&hook,UC_HOOK_CODE,reinterpret_cast<void*>(&on_api),this,api_first,api_first+api_size-1),"HLE hook");
+   check(uc_hook_add(uc,&fault_hook,UC_HOOK_MEM_INVALID,reinterpret_cast<void*>(&on_fault),this,1,0),"fault hook");
    segments(teb);
   }catch(...){uc_close(uc);uc=nullptr;throw;}
  }
@@ -82,10 +88,14 @@ public:
  void run(X86Context& c,u32 entry){
   c.eip_atual=entry;load(c);unsigned calls=0;
   while(c.eip_atual!=end){
-   stop=0;
+   stop=0;bad_access=false;
    const auto result=uc_emu_start(uc,c.eip_atual,end,0,quantum);save(c);
    if(c.eip_atual==end)break;
-   if(result!=UC_ERR_OK)throw std::runtime_error(std::string("Unicorn guest fault EIP=")+std::to_string(c.eip_atual)+": "+uc_strerror(result));
+   if(result!=UC_ERR_OK){
+    if(bad_access)std::fprintf(stderr,"[MEM-FAULT] EIP=0x%08x addr=0x%llx size=%d type=%d\n",c.eip_atual,static_cast<unsigned long long>(bad_addr),bad_size,int(bad_type));
+    if(gs.mapped(c.esp,32)){std::fprintf(stderr,"[STACK]");for(unsigned i=0;i<8;++i)std::fprintf(stderr," %08x",cars_load32(gs.base,c.esp+4*i));std::fprintf(stderr,"\n");}
+    throw std::runtime_error(std::string("Unicorn guest fault EIP=")+std::to_string(c.eip_atual)+": "+uc_strerror(result));
+   }
    if(!stop)continue;
    if(stop>=rt.thunk||((stop-api_first)&15))throw std::runtime_error("Unicorn HLE address not registered");
    auto h=cars_lookup(c,stop);if(!h)throw std::runtime_error("Unicorn HLE handler missing");

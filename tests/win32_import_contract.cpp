@@ -356,6 +356,9 @@ int main() {
     assert(invoke("findnextfilea",{search,0x11100})==0&&cars_load32(b,ctx.fs_base+0x34)==18);
     assert(invoke("findclose",{search})==1);
     std::memcpy(b+0x11000,"demo.dat",9);
+    std::memcpy(b+0x11000,"absent.dat",11);
+    assert(invoke("createfilea",{0x11000,0x80000000u,1,0,3,0,0})==0xffffffffu&&cars_load32(b,ctx.fs_base+0x34)==2);
+    std::memcpy(b+0x11000,"demo.dat",9);
     const auto file=invoke("createfilea",{0x11000,0xc0000000u,3,0,3,0,0});assert(file!=0xffffffffu);
     assert(invoke("getfilesize",{file,0})==4);
     assert(invoke("readfile",{file,0x11100,4,0x11080,0})==1&&cars_load32(b,0x11080)==4&&std::memcmp(b+0x11100,"abcd",4)==0);
