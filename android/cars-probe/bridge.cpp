@@ -1,51 +1,38 @@
 #include "hle.hpp"
-#include "software_d3d9.hpp"
+#include "vulkan_diagnostics.hpp"
 #include <android/native_window_jni.h>
 #include <jni.h>
+#include <dlfcn.h>
 #include <iostream>
 #include <cstdlib>
+#include <fstream>
+#include <mutex>
 #include <fcntl.h>
 #include <unistd.h>
 namespace {
+std::mutex runtime_mutex;
 struct Window final : cars::hle::WindowBackend {
     ANativeWindow* native;
     bool live=false;
-    unsigned width=0,height=0;
-    Window(ANativeWindow* w):native(w){}
+    explicit Window(ANativeWindow* w):native(w){}
     ~Window() override {ANativeWindow_release(native);}
     void* create(const char* title,int,int,int w,int h) override {
         if(live)throw std::runtime_error("Only one Android guest window supported");
-        live=true;
-        std::cerr<<"[WINDOW] Android surface "<<title<<" requested "<<w<<"x"<<h<<"\n";
-        return native;
+        live=true;std::cerr<<"[WINDOW] Android surface "<<title<<" requested "<<w<<"x"<<h<<"\n";return native;
     }
     void pump() override {}
     void destroy(void*) override {live=false;}
 };
-bool post(const std::uint32_t* src,unsigned width,unsigned height,void* context){
-    auto& w=*static_cast<Window*>(context);
-    if(!width||!height||width>2048||height>2048)return false;
-    if(w.width!=width||w.height!=height){
-        if(ANativeWindow_setBuffersGeometry(w.native,width,height,WINDOW_FORMAT_RGBA_8888)!=0)return false;
-        w.width=width;w.height=height;
-    }
-    ANativeWindow_Buffer dst{};
-    if(ANativeWindow_lock(w.native,&dst,nullptr)!=0)return false;
-    if(dst.width!=int(width)||dst.height!=int(height)||dst.format!=WINDOW_FORMAT_RGBA_8888||!dst.bits||dst.stride<dst.width){
-        ANativeWindow_unlockAndPost(w.native);return false;
-    }
-    for(unsigned y=0;y<height;++y){
-        auto* row=static_cast<std::uint8_t*>(dst.bits)+std::size_t(y)*dst.stride*4;
-        for(unsigned x=0;x<width;++x){
-            const auto color=src[y*width+x];
-            row[4*x]=color>>16;row[4*x+1]=color>>8;row[4*x+2]=color;row[4*x+3]=255;
-        }
-    }
-    return ANativeWindow_unlockAndPost(w.native)==0;
-}
+struct Library {
+    void* handle=nullptr;
+    ~Library(){if(handle)dlclose(handle);}
+    template<class T> T sym(const char* name){return reinterpret_cast<T>(dlsym(handle,name));}
+};
 std::string utf(JNIEnv* env,jstring str){
-    if(!str)throw std::runtime_error("caminho ausente");const char* v=env->GetStringUTFChars(str,nullptr);
-    if(!v)throw std::runtime_error("caminho JNI inválido");std::string s(v);env->ReleaseStringUTFChars(str,v);return s;
+    if(!str)throw std::runtime_error("missing JNI string");
+    const char* v=env->GetStringUTFChars(str,nullptr);
+    if(!v)throw std::runtime_error("invalid JNI string");
+    std::string s(v);env->ReleaseStringUTFChars(str,v);return s;
 }
 struct Log {
     int old=-1;
@@ -57,19 +44,69 @@ struct Log {
     }
     ~Log(){std::cerr.flush();std::fflush(stderr);dup2(old,STDERR_FILENO);close(old);}
 };
+void append_file(const std::string& path,const char* label){
+    std::ifstream file(path);if(!file)return;std::cerr<<"\n["<<label<<"]\n";
+    std::string line;while(std::getline(file,line))std::cerr<<line<<"\n";
+}
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject,jstring input,jstring log,jobject surface) {
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject,jstring input,jstring logfile,jobject surface,jstring libdir,jstring driverdir,jstring mode,jstring diagdir) {
+    std::lock_guard guard(runtime_mutex);
     try{
-        auto path=utf(env,input);Log capture(utf(env,log));
-        setenv("CARS_TRACE","1",1);setenv("CARS_CPU_UNICORN","1",1);
-        auto* native=ANativeWindow_fromSurface(env,surface);
-        if(!native)throw std::runtime_error("Android surface unavailable");
-        Window window(native);
-        cars::software::set_present(post,&window);
-        struct ResetPresent{~ResetPresent(){cars::software::set_present(nullptr,nullptr);}} reset;
-        std::cerr<<"[GRAPHICS] limited software D3D9 backend (not Vulkan)\n";
-        const int rc=cars::hle::run_guest(path.c_str(),"",window);
-        std::cerr<<"\n[EXIT] "<<rc<<"\n";return env->NewStringUTF(("Código de saída: "+std::to_string(rc)+"; exporte o diagnóstico no launcher.").c_str());
+        auto path=utf(env,input),dir=utf(env,diagdir),libs=utf(env,libdir),driver=utf(env,driverdir),selection=utf(env,mode);
+        Log capture(utf(env,logfile));
+        try{
+            setenv("CARS_TRACE","1",1);setenv("CARS_CPU_UNICORN","1",1);
+            for(const char* k:{"CARS_VERIFY","CARS_VERIFY_TRIANGLE","CARS_VERIFY_INDEXED_QUAD","CARS_EXPECT_FRAMES","CARS_EXPECT_MUL"})unsetenv(k);
+            setenv("DXVK_WSI_DRIVER","Android",1);setenv("DXVK_LOG_PATH",dir.c_str(),1);
+            setenv("DXVK_LOG_LEVEL","info",1);setenv("CARS_DXVK_RELAX",selection=="gen8"?"1":"0",1);
+            std::cerr<<"[GRAPHICS] DXVK Native Vulkan; driver="<<selection<<" experimental_quirks="<<(selection=="gen8")<<"\n";
+            Library tools,vulkan,dxvk;
+            if(driver.empty())vulkan.handle=dlopen("libvulkan.so",RTLD_NOW|RTLD_LOCAL);
+            else{
+                if(access("/dev/kgsl-3d0",F_OK)!=0)throw std::runtime_error("Turnip requires Qualcomm KGSL");
+                tools.handle=dlopen((libs+"/libadrenotools.so").c_str(),RTLD_NOW|RTLD_LOCAL);
+                if(!tools.handle)throw std::runtime_error(std::string("adrenotools: ")+dlerror());
+                using Open=void*(*)(int,int,const char*,const char*,const char*,const char*,const char*,void**);
+                auto open=tools.sym<Open>("adrenotools_open_libvulkan");
+                if(!open)throw std::runtime_error("adrenotools entry point missing");
+                const auto hooks=libs+"/",driver_path=driver+"/";
+                vulkan.handle=open(RTLD_NOW,1,nullptr,hooks.c_str(),driver_path.c_str(),"libvulkan_freedreno.so",nullptr,nullptr);
+            }
+            if(!vulkan.handle)throw std::runtime_error("Selected Vulkan loader failed to load");
+            auto proc=vulkan.sym<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");
+            if(!proc)throw std::runtime_error("vkGetInstanceProcAddr unavailable");
+            cars::android::VulkanDiagnostics diagnostics(dir);
+            if(!diagnostics.ready())throw std::runtime_error("Vulkan diagnostic output unavailable");
+            diagnostics.probe(proc);
+            if(!diagnostics.checkDriverMaps(driver))throw std::runtime_error("Selected Vulkan driver mapping not confirmed");
+            auto* native=ANativeWindow_fromSurface(env,surface);
+            if(!native)throw std::runtime_error("Android surface unavailable");
+            Window window(native);
+            const std::string library=libs+"/libdxvk_d3d9.so";
+            dxvk.handle=dlopen(library.c_str(),RTLD_NOW|RTLD_LOCAL);
+            if(!dxvk.handle)throw std::runtime_error(std::string("DXVK: ")+dlerror());
+            using SetWindow=void(*)(ANativeWindow*);
+            using SetVulkan=void(*)(PFN_vkGetInstanceProcAddr);
+            using Count=std::uint64_t(*)();
+            auto set_window=dxvk.sym<SetWindow>("dxvk_android_set_window");
+            auto set_vulkan=dxvk.sym<SetVulkan>("cars_dxvk_set_vulkan_proc");
+            auto count=dxvk.sym<Count>("cars_dxvk_present_count");
+            if(!set_window||!set_vulkan||!count)throw std::runtime_error("DXVK Android exports missing");
+            set_window(native);set_vulkan(proc);
+            struct Reset {SetWindow w;SetVulkan v;~Reset(){w(nullptr);v(nullptr);}} reset{set_window,set_vulkan};
+            const auto first=count();
+            const int rc=cars::hle::run_guest(path.c_str(),library.c_str(),window);
+            const auto frames=count()-first;
+            std::cerr<<"[GRAPHICS] Vulkan presents="<<frames<<"\n[EXIT] "<<rc<<"\n";
+            append_file(dir+"/vulkan.jsonl","VULKAN DIAGNOSTICS");
+            append_file(dir+"/cars_d3d9.log","DXVK LOG");
+            return env->NewStringUTF(("Exit "+std::to_string(rc)+"; Vulkan frames "+std::to_string(frames)).c_str());
+        }catch(const std::exception& e){
+            std::cerr<<"[ERRO] "<<e.what()<<"\n";
+            append_file(dir+"/vulkan.jsonl","VULKAN DIAGNOSTICS");
+            append_file(dir+"/cars_d3d9.log","DXVK LOG");
+            return env->NewStringUTF(e.what());
+        }
     }catch(const std::exception& e){return env->NewStringUTF(e.what());}
 }

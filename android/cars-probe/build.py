@@ -21,6 +21,9 @@ def main():
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--ecj', type=Path, help='Compilador ECJ opcional, usado se javac não estiver instalado')
     p.add_argument('--unicorn-source', type=Path, required=True)
+    p.add_argument('--dxvk-source', type=Path, required=True)
+    p.add_argument('--graphics-payload', type=Path, required=True)
+    p.add_argument('--graphics-assets', type=Path, required=True)
     p.add_argument('--jobs', type=int, default=2)
     a = p.parse_args()
     root = Path(__file__).resolve().parents[2]
@@ -40,6 +43,7 @@ def main():
         '-DCMAKE_TOOLCHAIN_FILE=' + str(ndk / 'build/cmake/android.toolchain.cmake'),
         '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-30', '-DANDROID_STL=c++_static',
         '-DCARS_GENERATED_DIR=' + str(gen), '-DCMAKE_BUILD_TYPE=Release',
+        '-DCARS_DXVK_SOURCE=' + str(a.dxvk_source.resolve()),
         '-DCARS_UNICORN_SOURCE=' + str(a.unicorn_source.resolve()))
     run('cmake', '--build', out / 'native', '--parallel', a.jobs)
     classes, payload = out / 'classes', out / 'payload'
@@ -68,6 +72,12 @@ def main():
     lib = payload / 'lib/arm64-v8a/libcars_cars_probe.so'
     lib.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(out / 'native/libcars_cars_probe.so', lib)
+    for name in ('dxvk_d3d9', 'adrenotools', 'hook_impl', 'main_hook', 'file_redirect_hook', 'gsl_alloc_hook'):
+        source = a.graphics_payload / 'lib/arm64-v8a' / ('lib' + name + '.so')
+        if not source.is_file():
+            p.error('Biblioteca gráfica ausente: ' + str(source))
+        shutil.copyfile(source, lib.parent / source.name)
+    shutil.copytree(a.graphics_assets, payload / 'assets', dirs_exist_ok=True)
     run(ndk / 'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip', '--strip-unneeded', lib)
     license_file = out / "native/SoftFloat-LICENSE.txt"
     if license_file.is_file():

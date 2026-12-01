@@ -1,10 +1,10 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.contatg.carsrecomp.carsprobe" android:versionCode="21" android:versionName="0.21-device-diagnostics">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.contatg.carsrecomp.carsprobe" android:versionCode="22" android:versionName="0.22-dxvk-native">
   <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35"/>
   <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
   <application android:label="Cars Android" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:extractNativeLibs="true">
     <activity android:name=".MainActivity" android:exported="true">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
-    <activity android:name=".ProbeActivity" android:exported="false" android:process=":cars"/>
+    <activity android:name=".ProbeActivity" android:screenOrientation="sensorLandscape" android:exported="false" android:process=":cars"/>
   </application>
 </manifest>

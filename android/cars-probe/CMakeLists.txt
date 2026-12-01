@@ -11,16 +11,22 @@ endif()
 file(GLOB generated CONFIGURE_DEPENDS "${CARS_GENERATED_DIR}/funcoes_*.cpp")
 set(generated "")
 set(CARS_ENABLE_UNICORN ON CACHE BOOL "" FORCE)
+if(NOT EXISTS "${CARS_DXVK_SOURCE}/include/native/directx/d3d9.h")
+  message(FATAL_ERROR "DXVK Native headers required")
+endif()
 add_library(cars_cars_probe SHARED bridge.cpp ${generated}
-  "${root}/android/native/software/software_d3d9.cpp"
+  "${root}/runtime/graphics/dxvk_d3d9.cpp"
+  "${root}/android/native/vulkan_diagnostics.cpp"
   "${root}/runtime/guest/run_pe.cpp" "${root}/runtime/guest/hle_win32.cpp"
   "${root}/runtime/guest/hle_d3d9.cpp" "${root}/tools/recompiler/src/pe.cpp")
 target_compile_definitions(cars_cars_probe PRIVATE CARS_RUNNER_NO_MAIN CARS_UNICORN_ONLY=1)
 target_include_directories(cars_cars_probe PRIVATE "${CARS_GENERATED_DIR}"
-  "${root}/runtime/guest" "${root}/runtime/graphics" "${root}/tests/poc/mock"
-  "${root}/tools/recompiler/include" "${root}/android/native/software")
-target_compile_options(cars_cars_probe PRIVATE -O0 -g0)
-target_link_libraries(cars_cars_probe PRIVATE log android)
+  "${root}/runtime/guest" "${root}/runtime/graphics"
+  "${root}/tools/recompiler/include" "${root}/android/native")
+target_include_directories(cars_cars_probe SYSTEM PRIVATE "${CARS_DXVK_SOURCE}/include/native/windows" "${CARS_DXVK_SOURCE}/include/native/directx")
+target_compile_definitions(cars_cars_probe PRIVATE CARS_REAL_D3D9=1)
+target_compile_options(cars_cars_probe PRIVATE -O2 -g0)
+target_link_libraries(cars_cars_probe PRIVATE log android dl)
 set_target_properties(cars_cars_probe PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 include("${root}/cmake/SoftFloat.cmake")

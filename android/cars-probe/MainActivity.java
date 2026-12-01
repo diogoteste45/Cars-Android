@@ -9,15 +9,25 @@ import android.widget.*;
 import java.io.*;
 
 public class MainActivity extends Activity {
-    EditText folder; TextView status;
+    EditText folder; TextView status; Spinner drivers; String[] driverIds;
+    private boolean isAdreno(){return new File("/dev/kgsl-3d0").exists() || (android.os.Build.VERSION.SDK_INT>=31 && "Qualcomm".equalsIgnoreCase(android.os.Build.SOC_MANUFACTURER));}
     public void onCreate(Bundle b){
         super.onCreate(b);
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(24,32,24,24);
-        status=new TextView(this);status.setText("Cars • diagnóstico local ARM64\nUse uma cópia local da instalação completa de PC. Nada será enviado. Esta versão não inclui renderização jogável.");panel.addView(status);
+        status=new TextView(this);status.setText("Cars • DXVK Native / Vulkan\nUse a instalação completa do jogo de PC. Nada será enviado. Backend gráfico experimental.");panel.addView(status);
         folder=new EditText(this);folder.setSingleLine(true);folder.setText(getPreferences(0).getString("folder","/storage/emulated/0/Download/Cars"));panel.addView(folder);
         Button access=new Button(this);access.setText("Permitir acesso aos arquivos");panel.addView(access);
         access.setOnClickListener(v->{try{startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName())));}catch(Exception e){startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));}});
-        Button run=new Button(this);run.setText("Executar diagnóstico");panel.addView(run);
+        boolean adreno=isAdreno();
+        driverIds=adreno?new String[]{"gen8","system","r5"}:new String[]{"system"};
+        String[] labels=adreno?new String[]{"Turnip Gen8 V36 (experimental)","Vulkan do sistema","Turnip R5 (experimental)"}:new String[]{"Vulkan do sistema (Mali / outros)"};
+        drivers=new Spinner(this);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels);
+        drivers.setAdapter(adapter);panel.addView(drivers);
+        String saved=getPreferences(0).getString("driver",driverIds[0]);
+        for(int i=0;i<driverIds.length;i++)if(driverIds[i].equals(saved))drivers.setSelection(i);
+        TextView warning=new TextView(this);warning.setText("DXVK 3.1.1 exige Vulkan 1.3 e recursos adicionais. PanVK externo ainda não integrado.");panel.addView(warning);
+        Button run=new Button(this);run.setText("Executar com Vulkan");panel.addView(run);
         run.setOnClickListener(v->{
             if(!Environment.isExternalStorageManager()){status.setText("Conceda acesso aos arquivos.");return;}
             try{
@@ -26,7 +36,9 @@ public class MainActivity extends Activity {
                 if(exe==null)throw new IOException("Cars.exe não encontrado");
                 try(RandomAccessFile f=new RandomAccessFile(exe,"r")){if(f.length()<64||f.readUnsignedShort()!=0x4d5a)throw new IOException("PE inválido");}
                 getPreferences(0).edit().putString("folder",dir.getAbsolutePath()).apply();
-                startActivity(new Intent(this,ProbeActivity.class).putExtra("game",exe.getCanonicalPath()));
+                String driver=driverIds[drivers.getSelectedItemPosition()];
+                getPreferences(0).edit().putString("driver",driver).apply();
+                startActivity(new Intent(this,ProbeActivity.class).putExtra("game",exe.getCanonicalPath()).putExtra("driver",driver));
             }catch(Exception e){status.setText("Falha: "+e.getMessage());}
         });
         Button logs=new Button(this);logs.setText("Exportar último diagnóstico");panel.addView(logs);
