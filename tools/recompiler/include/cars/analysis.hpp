@@ -9,7 +9,7 @@ struct Config {
     u32 max_instructions=1000000, max_function_bytes=65536;
 };
 Config read_config(const std::filesystem::path& path);
-struct Function { u64 decoded_bytes{}, zero_bytes{}; std::set<std::string> sources; std::set<u32> instructions, direct_calls, direct_branches; };
+struct Function { u64 decoded_bytes{}, zero_bytes{}; std::set<std::string> sources; std::set<u32> instructions, direct_calls, direct_branches; std::map<u32,std::vector<u32>> switch_targets; };
 struct Site { u32 address{}; std::string type, detail; };
 struct Analysis {
     std::map<u32,Function> functions;

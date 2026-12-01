@@ -129,8 +129,43 @@ Analysis discover(const Pe& pe,const Config& c) {
                         else {fn.direct_branches.insert(*target); if(pe.code(*target)) blocks.push_back(*target); else site(result.external_branches,a,"branch_externo",hex(*target));}
                     } else if(auto slot=absolute_slot(d,a); slot && iat.contains(*slot)) site(result.import_calls,a,call?"import_call":"import_jump",iat.at(*slot));
                     else {
-                        site(result.unresolved,a,call?"indirect_call":"indirect_branch","Alvo depende do estado x86 ou transferência não relativa");
-                        if(!call && d.ins.operand_count_visible && d.ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY) {const auto& m=d.ops[0].mem; if(m.base==ZYDIS_REGISTER_NONE && m.index!=ZYDIS_REGISTER_NONE && m.scale==4 && m.disp.has_displacement && d.ins.address_width==32) site(result.jump_table_candidates,a,"jump_table_candidate",hex(static_cast<u32>(m.disp.value)));}
+                        bool resolved=false;
+                        if(!call&&!conditional&&d.ins.mnemonic==ZYDIS_MNEMONIC_JMP&&d.ins.operand_count_visible==1&&d.ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY){
+                            const auto& m=d.ops[0].mem;
+                            // Conservative contiguous pattern: CMP index, imm; JA default; JMP [index*4+table].
+                            if(m.base==ZYDIS_REGISTER_NONE&&m.index!=ZYDIS_REGISTER_NONE&&m.scale==4&&m.disp.has_displacement&&d.ins.address_width==32&&(m.segment==ZYDIS_REGISTER_DS||m.segment==ZYDIS_REGISTER_NONE)){
+                                auto it=fn.instructions.find(a);
+                                if(it!=fn.instructions.begin()){
+                                    const auto ja_va=*--it;
+                                    if(it!=fn.instructions.begin()){
+                                        const auto cmp_va=*--it;
+                                        Decoded cmp,ja;auto cb=pe.code_view(cmp_va),jb=pe.code_view(ja_va);
+                                        if(ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,cb.data(),cb.size(),&cmp.ins,cmp.ops))&&
+                                           ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,jb.data(),jb.size(),&ja.ins,ja.ops))&&
+                                           cmp_va+cmp.ins.length==ja_va&&ja_va+ja.ins.length==a&&
+                                           cmp.ins.mnemonic==ZYDIS_MNEMONIC_CMP&&ja.ins.mnemonic==ZYDIS_MNEMONIC_JNBE&&
+                                           cmp.ins.operand_count_visible==2&&cmp.ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER&&
+                                           cmp.ops[0].reg.value==m.index&&cmp.ops[0].size==32&&cmp.ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE&&
+                                           cmp.ops[1].imm.value.u<4096&&direct_target(ja,ja_va)){
+                                            const auto limit=static_cast<u32>(cmp.ops[1].imm.value.u);
+                                            const auto table=static_cast<u32>(m.disp.value);
+                                            auto rva=pe.rva(table);std::vector<u32> targets;
+                                            if(rva&&pe.view(*rva).size()>=4ull*(limit+1)){
+                                                for(u32 i=0;i<=limit;++i){auto t=pe.read32(*rva+4*i);if(!t||!pe.code(*t)){targets.clear();break;}targets.push_back(*t);}
+                                            }
+                                            if(!targets.empty()){
+                                                fn.switch_targets[a]=targets;
+                                                for(auto t:targets){fn.direct_branches.insert(t);blocks.push_back(t);}
+                                                site(result.jump_table_candidates,a,"bounded_switch",hex(table)+"; entradas="+std::to_string(targets.size()));
+                                                resolved=true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if(!resolved) site(result.unresolved,a,call?"indirect_call":"indirect_branch","Alvo depende do estado x86 ou transferência não relativa");
+                        if(!resolved && !call && d.ins.operand_count_visible && d.ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY) {const auto& m=d.ops[0].mem; if(m.base==ZYDIS_REGISTER_NONE && m.index!=ZYDIS_REGISTER_NONE && m.scale==4 && m.disp.has_displacement && d.ins.address_width==32) site(result.jump_table_candidates,a,"jump_table_candidate",hex(static_cast<u32>(m.disp.value)));}
                     }
                     if(!call && !conditional) break;
                 } else if(cat==ZYDIS_CATEGORY_RET || cat==ZYDIS_CATEGORY_INTERRUPT || d.ins.mnemonic==ZYDIS_MNEMONIC_HLT || d.ins.mnemonic==ZYDIS_MNEMONIC_UD2 || d.ins.mnemonic==ZYDIS_MNEMONIC_SYSENTER || d.ins.mnemonic==ZYDIS_MNEMONIC_SYSCALL || d.ins.mnemonic==ZYDIS_MNEMONIC_SYSEXIT || d.ins.mnemonic==ZYDIS_MNEMONIC_SYSRET) break;

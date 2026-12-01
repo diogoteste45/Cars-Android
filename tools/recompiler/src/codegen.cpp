@@ -1303,6 +1303,18 @@ inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {retu
     else out<<"cars_logic(ctx,ctx."<<dst<<(mnemonic==ZYDIS_MNEMONIC_XOR?" ^ ":mnemonic==ZYDIS_MNEMONIC_OR?" | ":" & ");
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)out<<static_cast<u32>(ops[1].imm.is_signed ? ops[1].imm.value.s : static_cast<ZyanI64>(ops[1].imm.value.u))<<"u";else if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[1].reg.value); else out<<"cars_load32(base,"<<*mem_address(ins,ops[1])<<")";
     if(mnemonic==ZYDIS_MNEMONIC_CMP)out<<",true);\n";else out<<");\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_JMP && fn.switch_targets.contains(ip) && mem_address(ins,ops[0])) {
+    out<<"  switch(cars_load32(base,"<<*mem_address(ins,ops[0])<<")) {\n";
+    const auto& table=fn.switch_targets.at(ip);
+    const std::set<u32> targets(table.begin(),table.end());
+    for(const auto target:targets){
+      out<<"    case "<<target<<"u: ";
+      if(fn.instructions.contains(target)) out<<"goto L"<<symbol(target)<<";\n";
+      else if(a.functions.contains(target)) emit_tail(target);
+      else {out<<"x86_trap(ctx,"<<ip<<"u,\"switch destino sem bloco\");\n";++result.unsupported;}
+    }
+    out<<"    default:x86_trap(ctx,"<<ip<<"u,\"switch destino fora da tabela confirmada\");\n  }\n";
+    done=true;
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_JMP && ins.operand_width==32 &&
              ins.operand_count_visible==1 && ops[0].size==32 &&
              ((ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && reg(ops[0].reg.value)) ||
