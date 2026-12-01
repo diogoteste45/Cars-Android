@@ -91,6 +91,10 @@ int main() {
             expected=1;
         } else if(key.ends_with("!createdirectorya")||key.ends_with("!removedirectorya")) {
             expected=0;
+        } else if(key.ends_with("!showcursor")) {
+            expected=0xffffffffu;
+        } else if(key.ends_with("!setcursorpos")) {
+            expected=1;
         } else if(key.ends_with("!getsystemmetrics")) {
             expected=640;
         } else if(key.ends_with("!systemparametersinfoa")) {
@@ -568,7 +572,28 @@ int main() {
     assert(custom&&messages==2);
     assert(user("defwindowproca",{custom,0x81,0,0})==1);
     assert(user("showwindow",{custom,5})==0&&user("showwindow",{custom,0})==1);
+    runtime.cursor_display_count=0;
+    assert(user("showcursor",{0})==0xffffffffu&&user("showcursor",{0})==0xfffffffeu);
+    assert(user("showcursor",{1})==0xffffffffu&&user("showcursor",{1})==0);
+    assert(user("setcursorpos",{900,0xffffffffu})==1&&runtime.cursor_pos[0]==639&&runtime.cursor_pos[1]==0);
+    std::memset(b+0x11100,0xff,256);
+    assert(user("getkeyboardstate",{0x11100})==1&&b[0x11100]==0&&b[0x111ff]==0);
+    assert(user("showwindow",{custom,6})==0&&user("isiconic",{custom})==1);
+    assert(user("showwindow",{custom,9})==1&&user("isiconic",{custom})==0);
+    assert(user("setwindowpos",{custom,0,12,14,320,240,0x14})==1);
+    assert(user("getclientrect",{custom,0x11100})==1&&cars_load32(b,0x11108)==320);
+    runtime.guest_callback=[&](X86Context&,u32 proc,std::span<const u32> args){
+        assert(proc==0x11000&&args[0]==custom);
+        if(args.size()==2)return 1u;
+        assert(args.size()==4&&args[1]==0x0f);return 0u;
+    };
+    assert(user("enumwindows",{0x11000,0})==1);
+    assert(user("updatewindow",{custom})==1);
+    std::memset(b+0x11100,0,28);cars_store32(b,0x11100,custom);cars_store32(b,0x11104,0x0f);
+    assert(user("dispatchmessagea",{0x11100})==0&&user("translatemessage",{0x11100})==0);
+    assert(user("unregisterclassa",{atom,0})==0);
     assert(user("destroywindow",{custom})==1);
+    assert(user("unregisterclassa",{atom,0})==1);
     runtime.guest_callback={};
     assert(invoke("getsystemdirectorya",{0,0})==20);
     assert(invoke("getsystemdirectorya",{0x11100,260})==19);

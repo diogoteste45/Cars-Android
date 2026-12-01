@@ -54,9 +54,10 @@ void CreateWindowExA(X86Context& c,std::uint8_t* b){
     const auto g=rt().next_hwnd;rt().next_hwnd+=4;
     rt().hwnds[g]=native;rt().window_titles[g]=title;rt().window_procs[g]=proc;
     rt().window_visible[g]=(style&0x10000000u)!=0;
+    rt().window_minimized[g]=(style&0x20000000u)!=0;rt().window_dirty.insert(g);
     rt().window_rects[g]={static_cast<u32>(x),static_cast<u32>(y),static_cast<u32>(w),static_cast<u32>(h)};
     auto cleanup=[&](){if(rt().hwnds.contains(g)){rt().window->destroy(native);rt().hwnds.erase(g);}
-        rt().window_titles.erase(g);rt().window_procs.erase(g);rt().window_visible.erase(g);rt().window_rects.erase(g);};
+        rt().window_titles.erase(g);rt().window_procs.erase(g);rt().window_visible.erase(g);rt().window_minimized.erase(g);rt().window_dirty.erase(g);rt().window_rects.erase(g);};
     if(proc){
         if(c.esp<48||!valid_buffer(c.esp-48,48)){cleanup();return file_fail(c,b,87,12,0);}
         auto callback_context=c;callback_context.esp-=48;
@@ -1410,8 +1411,17 @@ void EnumWindows(X86Context& c,std::uint8_t* b){
     const auto callback=arg(c,b,0);
     if(!valid_buffer(callback,1))return file_fail(c,b,87,2);
     if(rt().trace)std::cerr<<"[WINDOW] EnumWindows count="<<rt().hwnds.size()<<"\n";
-    if(!rt().hwnds.empty())
-        throw std::runtime_error("EnumWindows: guest callback dispatch not implemented for populated desktop");
+    if(!rt().hwnds.empty()){
+        if(!rt().guest_callback)throw std::runtime_error("EnumWindows: guest callback backend required");
+        std::vector<u32> handles;
+        for(const auto& [hwnd,native]:rt().hwnds){(void)native;handles.push_back(hwnd);}
+        std::sort(handles.begin(),handles.end());
+        for(const auto hwnd:handles){
+            if(!rt().hwnds.contains(hwnd))continue;
+            const std::array<u32,2> args{hwnd,arg(c,b,1)};
+            if(!rt().guest_callback(c,callback,args))return ret(c,b,0,2);
+        }
+    }
     ret(c,b,1,2);
 }
 void GetWindowTextA(X86Context& c,std::uint8_t* b){
@@ -1428,7 +1438,7 @@ void DestroyWindow(X86Context& c,std::uint8_t* b){
     const auto hwnd=arg(c,b,0);
     const auto it=rt().hwnds.find(hwnd);
     if(it==rt().hwnds.end()||!rt().window)return file_fail(c,b,1400,1);
-    rt().window->destroy(it->second);rt().hwnds.erase(it);rt().window_titles.erase(hwnd);rt().window_rects.erase(hwnd);rt().window_procs.erase(hwnd);rt().window_visible.erase(hwnd);
+    rt().window->destroy(it->second);rt().hwnds.erase(it);rt().window_titles.erase(hwnd);rt().window_rects.erase(hwnd);rt().window_procs.erase(hwnd);rt().window_visible.erase(hwnd);rt().window_minimized.erase(hwnd);rt().window_dirty.erase(hwnd);
     ret(c,b,1,1);
 }
 
@@ -1642,6 +1652,8 @@ void DefWindowProcA(X86Context& c,std::uint8_t* b){
     // Default semantics for the window lifecycle subset; other messages remain diagnostic.
     switch(msg){
         case 0x81:return ret(c,b,1,4); // WM_NCCREATE
+        case 0x0f:rt().window_dirty.erase(hwnd);return ret(c,b,0,4); // default WM_PAINT in the virtual desktop
+        case 0x14:return ret(c,b,0,4); // no GDI background brush renderer
         case 1:case 2:case 0x82:case 3:case 5:case 0x18:return ret(c,b,0,4);
         default:throw std::runtime_error("DefWindowProcA: unsupported message "+std::to_string(msg));
     }
@@ -1651,9 +1663,90 @@ void ShowWindow(X86Context& c,std::uint8_t* b){
     auto it=rt().window_visible.find(hwnd);
     if(it==rt().window_visible.end()||cmd>11)return ret(c,b,0,2);
     const bool old=it->second;it->second=cmd!=0;
+    if(cmd!=0){rt().window_minimized[hwnd]=(cmd==2||cmd==6||cmd==7||cmd==11);rt().window_dirty.insert(hwnd);}
     // Android owns the native surface; this is virtual window visibility.
     if(rt().trace)std::cerr<<"[WINDOW] ShowWindow hwnd="<<hwnd<<" cmd="<<cmd<<"\n";
     ret(c,b,old,2);
+}
+// Cursor/input state is local to the virtual desktop, never the Android system.
+void ShowCursor(X86Context& c,std::uint8_t* b){
+    auto& count=rt().cursor_display_count;
+    if(arg(c,b,0)){if(count<std::numeric_limits<std::int32_t>::max())++count;}
+    else if(count>std::numeric_limits<std::int32_t>::min())--count;
+    if(rt().trace)std::cerr<<"[WINDOW] ShowCursor count="<<count<<"\n";
+    ret(c,b,static_cast<u32>(count),1);
+}
+void SetCursorPos(X86Context& c,std::uint8_t* b){
+    const auto& d=rt().desktop;
+    rt().cursor_pos={static_cast<u32>(std::clamp(static_cast<std::int32_t>(arg(c,b,0)),0,static_cast<int>(d.width)-1)),
+                     static_cast<u32>(std::clamp(static_cast<std::int32_t>(arg(c,b,1)),0,static_cast<int>(d.height)-1))};
+    ret(c,b,1,2);
+}
+void GetKeyboardState(X86Context& c,std::uint8_t* b){
+    const auto out=arg(c,b,0);
+    if(!valid_buffer(out,256))return file_fail(c,b,87,1);
+    // No Android input events are connected yet; the initial state has no keys pressed.
+    std::memcpy(b+out,rt().keyboard_state.data(),256);ret(c,b,1,1);
+}
+void IsIconic(X86Context& c,std::uint8_t* b){
+    const auto it=rt().window_minimized.find(arg(c,b,0));
+    ret(c,b,it!=rt().window_minimized.end()&&it->second,1);
+}
+void SetWindowPos(X86Context& c,std::uint8_t* b){
+    const auto hwnd=arg(c,b,0),flags=arg(c,b,6);
+    auto it=rt().window_rects.find(hwnd);
+    if(!rt().hwnds.contains(hwnd)||it==rt().window_rects.end())return file_fail(c,b,1400,7);
+    auto& rect=it->second;
+    if(!(flags&1)&&(static_cast<std::int32_t>(arg(c,b,4))<0||static_cast<std::int32_t>(arg(c,b,5))<0))return file_fail(c,b,87,7);
+    if(!(flags&2)){rect[0]=arg(c,b,2);rect[1]=arg(c,b,3);}
+    if(!(flags&1)){rect[2]=arg(c,b,4);rect[3]=arg(c,b,5);}
+    if(flags&0x40)rt().window_visible[hwnd]=true;
+    if(flags&0x80)rt().window_visible[hwnd]=false;
+    if(!(flags&8))rt().window_dirty.insert(hwnd);
+    // Android surface geometry is owned by the host; this updates guest geometry only.
+    if(rt().trace)std::cerr<<"[WINDOW] SetWindowPos virtual "<<rect[2]<<"x"<<rect[3]<<" flags="<<flags<<"\n";
+    ret(c,b,1,7);
+}
+void UpdateWindow(X86Context& c,std::uint8_t* b){
+    const auto hwnd=arg(c,b,0);
+    if(!rt().hwnds.contains(hwnd))return file_fail(c,b,1400,1);
+    const auto proc=rt().window_procs[hwnd];
+    if(rt().window_dirty.contains(hwnd)&&proc){
+        if(!rt().guest_callback)throw std::runtime_error("UpdateWindow: guest callback backend required");
+        const std::array<u32,4> args{hwnd,0x0f,0,0};rt().guest_callback(c,proc,args);
+    }
+    rt().window_dirty.erase(hwnd);ret(c,b,1,1);
+}
+void DispatchMessageA(X86Context& c,std::uint8_t* b){
+    const auto p=arg(c,b,0);
+    if(!valid_buffer(p,28))return file_fail(c,b,87,1);
+    const auto hwnd=cars_load32(b,p),msg=cars_load32(b,p+4);
+    if(!hwnd||msg==0x12)return ret(c,b,0,1);
+    if(!rt().hwnds.contains(hwnd))return file_fail(c,b,1400,1);
+    const auto proc=rt().window_procs[hwnd];
+    if(!proc)return ret(c,b,0,1);
+    if(!rt().guest_callback)throw std::runtime_error("DispatchMessageA: guest callback backend required");
+    const std::array<u32,4> args{hwnd,msg,cars_load32(b,p+8),cars_load32(b,p+12)};
+    const auto result=rt().guest_callback(c,proc,args);
+    ret(c,b,result,1);
+}
+void TranslateMessage(X86Context& c,std::uint8_t* b){
+    const auto p=arg(c,b,0);
+    if(!valid_buffer(p,28))return file_fail(c,b,87,1);
+    const auto msg=cars_load32(b,p+4);
+    if(msg==0x100||msg==0x101||msg==0x104||msg==0x105)
+        throw std::runtime_error("TranslateMessage: keyboard character queue not implemented");
+    ret(c,b,0,1);
+}
+void UnregisterClassA(X86Context& c,std::uint8_t* b){
+    const auto cls=arg(c,b,0),instance=arg(c,b,1);
+    std::string key;
+    if(cls&&cls<=0xffff){for(const auto& [n,v]:rt().window_classes)if(v.atom==cls){key=n;break;}}
+    else if(!cls||!registry_string(b,cls,key))return file_fail(c,b,87,2);
+    auto it=rt().window_classes.find(lower(key));
+    if(it==rt().window_classes.end()||it->second.instance!=instance)return file_fail(c,b,1411,2);
+    for(const auto& [hwnd,proc]:rt().window_procs)if(proc==it->second.procedure&&rt().hwnds.contains(hwnd))return file_fail(c,b,1412,2);
+    rt().window_classes.erase(it);ret(c,b,1,2);
 }
 void SystemParametersInfoA(X86Context& c,std::uint8_t* b){
     const auto action=arg(c,b,0),value=arg(c,b,1),out=arg(c,b,2),flags=arg(c,b,3);

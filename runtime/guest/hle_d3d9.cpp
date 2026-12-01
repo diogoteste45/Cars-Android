@@ -190,7 +190,7 @@ void check_conversion(X86Context& c,std::uint8_t* b){
 
 // D3DCAPS9 has only 32-bit scalar fields and nested 32-bit scalar structs.
 static_assert(sizeof(D3DCAPS9)==304, "D3DCAPS9 PE32 ABI");
-static_assert(offsetof(D3DCAPS9,MaxPrimitiveCount)==176 && offsetof(D3DCAPS9,MaxStreams)==184);
+static_assert(offsetof(D3DCAPS9,MaxPrimitiveCount)==180 && offsetof(D3DCAPS9,MaxStreams)==188);
 void adapter_caps(X86Context& c,std::uint8_t* b){
     auto* f=factory(c,b,"IDirect3D9::GetDeviceCaps");
     const auto out=arg(c,b,3);

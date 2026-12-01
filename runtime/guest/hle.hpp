@@ -126,6 +126,11 @@ struct Runtime {
     std::map<std::pair<u32,u32>,u32> icons;
     std::unordered_map<u32,u32> window_procs;
     std::unordered_map<u32,bool> window_visible;
+    std::unordered_map<u32,bool> window_minimized;
+    std::unordered_set<u32> window_dirty;
+    std::int32_t cursor_display_count=0;
+    std::array<u32,2> cursor_pos{0,0};
+    std::array<std::uint8_t,256> keyboard_state{};
     std::function<u32(X86Context&,u32,std::span<const u32>)> guest_callback;
     std::unordered_map<u32,std::string> window_titles;
     std::unordered_map<u32,std::array<u32,4>> window_rects;

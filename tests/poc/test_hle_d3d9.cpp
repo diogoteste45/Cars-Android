@@ -200,11 +200,11 @@ int main() {
     const u32 cap=0x002fe500;
     std::memset(b+cap,0xcd,308);
     CHECK(query(14,{d3d,0,1,cap})==0);
-    CHECK(cars_load32(b,cap)==1&&cars_load32(b,cap+176)==123&&cars_load32(b,cap+184)==4);
+    CHECK(cars_load32(b,cap)==1&&cars_load32(b,cap+180)==123&&cars_load32(b,cap+188)==4);
     CHECK(cars_load32(b,cap+304)==0xcdcdcdcd);
     CHECK(query(14,{d3d,1,1,cap})==static_cast<u32>(D3DERR_INVALIDCALL));
     CHECK(query(14,{d3d,0,1,0})==static_cast<u32>(D3DERR_INVALIDCALL));
-    CHECK(cars_load32(b,cap+176)==123);
+    CHECK(cars_load32(b,cap+180)==123);
     // D3DPRESENT_PARAMETERS de 32 bits no convidado (56 bytes), igual ao montado pelo PE de teste
     const u32 pp = 0x002FF000, outp = 0x002FF100;
     const u32 f[14] = {640, 480, 22, 1, 0, 0, 1, hwnd, 1, 0, 0, 0, 0, 0}; for (int i = 0; i < 14; ++i) cars_store32(b, pp + 4 * i, f[i]);
@@ -216,7 +216,7 @@ int main() {
     const u32 dev = cars_load32(b, outp); CHECK(dev != 0 && cars_load32(b, pp + 28) == hwnd);           // hDeviceWindow permanece o handle convidado
     const u32 dvt = cars_load32(b, dev); CHECK(dvt == rt.vtbl_dev && vt == rt.vtbl_d3d9);
     CHECK(call_stdcall(c,b,cars_load32(b,dvt+7*4),{dev,cap},RET)==0);
-    CHECK(cars_load32(b,cap+184)==4&&cars_load32(b,cap+304)==0xcdcdcdcd);
+    CHECK(cars_load32(b,cap+188)==4&&cars_load32(b,cap+304)==0xcdcdcdcd);
     CHECK(call_stdcall(c,b,cars_load32(b,dvt+7*4),{dev,0},RET)==static_cast<u32>(D3DERR_INVALIDCALL));
     for (unsigned i = 0; i < 120; ++i) {                                                                // mesmo laço do PE de teste
         const u32 color = 0xFF000000u | ((i * 2) << 16) | (255u - i * 2);
