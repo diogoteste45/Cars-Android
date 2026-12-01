@@ -5,10 +5,32 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.widget.*;
 import java.io.*;
+import java.util.ArrayDeque;
 
 public class ProbeActivity extends Activity {
     static { System.loadLibrary("cars_cars_probe"); }
     private native String runProbe(String path,String log);
+    private static String summarize(File log) throws IOException {
+        ArrayDeque<String> errors=new ArrayDeque<>(), files=new ArrayDeque<>(), tail=new ArrayDeque<>();
+        long calls=0;
+        try(BufferedReader in=new BufferedReader(new InputStreamReader(new FileInputStream(log),"UTF-8"))){
+            String line;while((line=in.readLine())!=null){
+                if(line.startsWith("[API]"))calls++;
+                else if(line.startsWith("[ERRO]")||line.startsWith("[MEM-FAULT]")||line.startsWith("[STACK]")||line.startsWith("[EXIT]")||line.contains("Estado na interrupção")||line.startsWith("[SEH]")||line.startsWith("[FALTA]")){
+                    if(errors.size()==20)errors.removeFirst();errors.addLast(line);
+                }else if(line.startsWith("[FILE]")||line.contains("sem HLE")||line.contains("caminho não encontrado")){
+                    if(files.size()==24)files.removeFirst();files.addLast(line);
+                }
+                if(tail.size()==8)tail.removeFirst();tail.addLast(line);
+            }
+        }
+        StringBuilder out=new StringBuilder("Chamadas API registradas: "+calls+"\n\nFALHA / SAÍDA:\n");
+        for(String l:errors)out.append(l).append('\n');
+        out.append("\nARQUIVOS E IMPORTS:\n");for(String l:files)out.append(l).append('\n');
+        out.append("\nFINAL DO LOG:\n");for(String l:tail)out.append(l).append('\n');
+        out.append("\nLog completo: volte ao launcher e toque em Exportar último diagnóstico.");
+        return out.toString();
+    }
     public void onCreate(Bundle b) {
         super.onCreate(b);
         LinearLayout panel=new LinearLayout(this); panel.setOrientation(1); panel.setPadding(24,32,24,24);
@@ -27,7 +49,7 @@ public class ProbeActivity extends Activity {
                 File log=new File(getFilesDir(),"cars-startup.txt");
                 try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
                 result=runProbe(getIntent().getStringExtra("game"),log.getAbsolutePath());
-                try(RandomAccessFile f=new RandomAccessFile(log,"r")){int n=(int)Math.min(f.length(),120000);byte[] bytes=new byte[n];f.seek(f.length()-n);f.readFully(bytes);result+="\n"+new String(bytes,"UTF-8");}
+                result+="\n"+summarize(log);
             }
             catch(Throwable e) {result="Falha ao executar sonda: "+e;}
             final String report="Cars Android — teste de inicialização\n"+android.os.Build.MODEL+" / Android "+android.os.Build.VERSION.RELEASE+"\n\n"+result;
