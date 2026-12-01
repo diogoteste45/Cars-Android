@@ -99,6 +99,12 @@ int main() {
             assert(caught);clear();return;
         } else if(key.ends_with("!enumwindows")||key.ends_with("!getwindowtexta")||key.ends_with("!destroywindow")) {
             expected=0;
+        } else if(key.ends_with("!getsystemdirectorya")) {
+            expected=20;
+        } else if(key.ends_with("!getuserdefaultlcid")) {
+            expected=0x409;
+        } else if(key.ends_with("!isvalidlocale")||key.ends_with("!outputdebugstringa")||key.ends_with("!isbadreadptr")||key.ends_with("!isbadwriteptr")) {
+            expected=0;
         } else if(key.ends_with("!createwindowexa")) {
             std::memcpy(b + 0x11000, "STATIC", 7);
             set(1, 0x11000);
@@ -510,6 +516,19 @@ int main() {
     assert(callback_required);
     assert(user("destroywindow",{wh})==1&&user("getwindowtexta",{wh,0x11100,32})==0);
     assert(user("enumwindows",{0x11000,0})==1);
+    assert(invoke("getsystemdirectorya",{0,0})==20);
+    assert(invoke("getsystemdirectorya",{0x11100,260})==19);
+    assert(std::strcmp(reinterpret_cast<char*>(b+0x11100),"C:\\Windows\\System32")==0);
+    assert(invoke("getsystemdirectorya",{0,260})==0);
+    assert(invoke("getuserdefaultlcid",{})==0x409);
+    assert(invoke("isvalidlocale",{0x409,1})==1);
+    assert(invoke("isvalidlocale",{0xffff,1})==0);
+    assert(invoke("isbadreadptr",{0x11100,16})==0);
+    assert(invoke("isbadwriteptr",{0x11100,16})==0);
+    assert(invoke("isbadreadptr",{0,4})==1);
+    assert(invoke("isbadwriteptr",{0x11fff,2})==1);
+    assert(invoke("isbadreadptr",{0,0})==0);
+    assert(invoke("outputdebugstringa",{0x11100})==0);
     unsigned signatures = 0;
     for (const auto& abi : import_abi) {
         ++signatures;

@@ -1398,6 +1398,40 @@ void DestroyWindow(X86Context& c,std::uint8_t* b){
     ret(c,b,1,1);
 }
 
+// Guest Windows namespace only: no Android system files exposed.
+void GetSystemDirectoryA(X86Context& c,std::uint8_t* b){
+    constexpr char path[]="C:\\Windows\\System32";
+    const auto out=arg(c,b,0),cap=arg(c,b,1);
+    if(cap<sizeof(path))return ret(c,b,sizeof(path),2);
+    if(!valid_buffer(out,sizeof(path)))return file_fail(c,b,87,2);
+    std::memcpy(b+out,path,sizeof(path));
+    if(rt().trace)std::cerr<<"[SYSTEM] virtual system directory "<<path<<" (HLE modules only)\n";
+    ret(c,b,sizeof(path)-1,2);
+}
+void GetUserDefaultLCID(X86Context& c,std::uint8_t* b){
+    // Consistent with the existing en-US / CP1252 compatibility profile.
+    ret(c,b,0x409,0);
+}
+void IsValidLocale(X86Context& c,std::uint8_t* b){
+    const auto id=arg(c,b,0),flags=arg(c,b,1);
+    if(!flags||(flags&~3u))return file_fail(c,b,87,2);
+    ret(c,b,id!=0&&supported_locale(id),2);
+}
+void OutputDebugStringA(X86Context& c,std::uint8_t* b){
+    std::string msg;
+    if(!arg(c,b,0)||!registry_string(b,arg(c,b,0),msg))return file_fail(c,b,87,1);
+    if(rt().trace)std::cerr<<"[DEBUG] "<<msg<<"\n";
+    ret(c,b,0,1);
+}
+// Current GuestSpace maps every valid region read/write. Revisit when page
+// protections are implemented; this checks mappings, not host pointers.
+void IsBadReadPtr(X86Context& c,std::uint8_t* b){
+    ret(c,b,!valid_buffer(arg(c,b,0),arg(c,b,1)),2);
+}
+void IsBadWritePtr(X86Context& c,std::uint8_t* b){
+    ret(c,b,!valid_buffer(arg(c,b,0),arg(c,b,1)),2);
+}
+
 void InterlockedIncrement(X86Context& c, std::uint8_t* b) {
     const auto old = cars_atomic_update(c, b, arg(c, b, 0), 4, [](u32 value) { return value + 1; });
     ret(c, b, old + 1, 1);
