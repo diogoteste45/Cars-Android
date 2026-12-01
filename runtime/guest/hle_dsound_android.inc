@@ -1,0 +1,276 @@
+// Included in hle_win32.cpp inside its private namespace.
+// DirectSound PE32 COM bridge to one actual AAudio stereo output stream.
+// Audio callback never accesses guest memory; Lock/Unlock publishes PCM.
+constexpr u32 ds_invalid=0x80070057u,ds_unsupported=0x80004001u,ds_nointerface=0x80004002u,
+ ds_nodriver=0x88780078u,ds_oom=0x8007000eu,ds_badformat=0x88780064u,ds_badcall=0x88780032u,
+ ds_control=0x8878001eu,ds_lost=0x88780096u;
+struct SoundFormat {
+    u32 rate=44100,channels=2,bits=16;
+    u32 align()const{return channels*(bits/8);}
+};
+struct SoundObject {
+    bool buffer=false,primary=false,playing=false,loop=false,locked=false;
+    u32 refs=1,flags=0,shadow=0,lock_offset=0,lock_first=0,lock_second=0,cooperative=1,frequency=44100;
+    SoundFormat fmt;
+    std::vector<std::uint8_t> pcm;
+    double frame=0;
+    int volume=0,pan=0;
+    float left=1,right=1;
+    void gains(){
+        const float v=std::pow(10.f,volume/2000.f);
+        left=v*std::pow(10.f,-std::max(0,pan)/2000.f);
+        right=v*std::pow(10.f,std::min(0,pan)/2000.f);
+    }
+};
+struct SoundState {
+    std::mutex mutex;
+    std::map<u32,SoundObject> objects;
+    AAudioStream* stream=nullptr;
+    std::atomic<bool> failed{false};
+    u32 factory_vt=0,buffer_vt=0,rate=48000;
+    ~SoundState(){
+        if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);}
+    }
+    static aaudio_data_callback_result_t mix(AAudioStream*,void* user,void* output,int32_t count){
+        auto& self=*static_cast<SoundState*>(user);
+        auto* out=static_cast<int16_t*>(output);
+        std::fill_n(out,size_t(count)*2,0);
+        std::unique_lock guard(self.mutex,std::try_to_lock);
+        if(!guard.owns_lock()||self.failed.load())return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        for(int32_t i=0;i<count;++i){
+            float left=0,right=0;
+            for(auto& [id,o]:self.objects){
+                (void)id;
+                if(!o.buffer||o.primary||!o.playing||o.pcm.empty())continue;
+                const auto frames=o.pcm.size()/o.fmt.align();
+                if(o.frame>=frames){
+                    if(!o.loop){o.playing=false;o.frame=0;continue;}
+                    o.frame=std::fmod(o.frame,double(frames));
+                }
+                const auto pos=size_t(o.frame)*o.fmt.align();
+                auto sample=[&](u32 ch)->float{
+                    auto p=pos+ch*(o.fmt.bits/8);
+                    if(o.fmt.bits==8)return (int(o.pcm[p])-128)*256.f;
+                    const auto v=uint16_t(o.pcm[p])|(uint16_t(o.pcm[p+1])<<8);
+                    return float(static_cast<int16_t>(v));
+                };
+                left+=sample(0)*o.left;right+=sample(o.fmt.channels-1)*o.right;
+                o.frame+=double(o.frequency)/self.rate;
+            }
+            out[2*i]=static_cast<int16_t>(std::clamp(left,-32768.f,32767.f));
+            out[2*i+1]=static_cast<int16_t>(std::clamp(right,-32768.f,32767.f));
+        }
+        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    }
+    static void error(AAudioStream*,void* user,aaudio_result_t){
+        static_cast<SoundState*>(user)->failed.store(true);
+    }
+    bool open(){
+        AAudioStreamBuilder* builder=nullptr;
+        if(AAudio_createStreamBuilder(&builder)!=AAUDIO_OK)return false;
+        AAudioStreamBuilder_setDirection(builder,AAUDIO_DIRECTION_OUTPUT);
+        AAudioStreamBuilder_setSharingMode(builder,AAUDIO_SHARING_MODE_SHARED);
+        AAudioStreamBuilder_setPerformanceMode(builder,AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+        AAudioStreamBuilder_setFormat(builder,AAUDIO_FORMAT_PCM_I16);
+        AAudioStreamBuilder_setChannelCount(builder,2);
+        AAudioStreamBuilder_setUsage(builder,AAUDIO_USAGE_GAME);
+        AAudioStreamBuilder_setDataCallback(builder,mix,this);
+        AAudioStreamBuilder_setErrorCallback(builder,error,this);
+        auto result=AAudioStreamBuilder_openStream(builder,&stream);
+        AAudioStreamBuilder_delete(builder);
+        if(result!=AAUDIO_OK||!stream){std::cerr<<"[DSOUND] AAudio open result="<<result<<"\n";return false;}
+        if(AAudioStream_getFormat(stream)!=AAUDIO_FORMAT_PCM_I16||AAudioStream_getChannelCount(stream)!=2)return false;
+        rate=AAudioStream_getSampleRate(stream);
+        if(!rate)return false;
+        result=AAudioStream_requestStart(stream);
+        std::cerr<<"[DSOUND] AAudio start result="<<result<<" rate="<<rate<<" stereo PCM16\n";
+        return result==AAUDIO_OK;
+    }
+};
+SoundState& ds_state(){return *static_cast<SoundState*>(rt().sound_state.get());}
+SoundObject& ds_obj(X86Context& c,std::uint8_t* b){return ds_state().objects.at(arg(c,b,0));}
+bool ds_format(std::uint8_t* b,u32 p,SoundFormat& f){
+    if(!valid_buffer(p,16)||cars_load_n(b,p,2)!=1)return false;
+    f.channels=cars_load_n(b,p+2,2);f.rate=cars_load32(b,p+4);f.bits=cars_load_n(b,p+14,2);
+    return (f.channels==1||f.channels==2)&&(f.bits==8||f.bits==16)&&f.rate>=100&&f.rate<=200000&&
+        cars_load_n(b,p+12,2)==f.align()&&cars_load32(b,p+8)==f.rate*f.align();
+}
+void ds_write_format(std::uint8_t* b,u32 p,const SoundFormat& f){
+    cars_store_n(b,p,1,2);cars_store_n(b,p+2,f.channels,2);cars_store32(b,p+4,f.rate);
+    cars_store32(b,p+8,f.rate*f.align());cars_store_n(b,p+12,f.align(),2);cars_store_n(b,p+14,f.bits,2);cars_store_n(b,p+16,0,2);
+}
+u32 ds_make(SoundObject o);
+template<unsigned slot>void ds_missing(X86Context&,std::uint8_t*){throw std::runtime_error("DirectSound unimplemented COM slot "+std::to_string(slot));}
+template<size_t... I>auto ds_defaults(std::index_sequence<I...>){return std::array<X86Handler,sizeof...(I)>{&ds_missing<I>...};}
+void ds_query(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);u32 id=arg(c,b,1),out=arg(c,b,2);
+    if(!valid_buffer(out,4))return ret(c,b,ds_invalid,3);cars_store32(b,out,0);
+    constexpr InputGuid factory={0x83,0xfa,0x9a,0x27,0x81,0x49,0xce,0x11,0xa5,0x21,0,0x20,0xaf,0x0b,0xe5,0x60};
+    constexpr InputGuid factory8={0x93,0x7e,0x0a,0xc5,0x95,0xf3,0x34,0x48,0x9e,0xf6,0x7f,0xa9,0x9d,0xe5,9,0x66};
+    constexpr InputGuid buffer={0x85,0xfa,0x9a,0x27,0x81,0x49,0xce,0x11,0xa5,0x21,0,0x20,0xaf,0x0b,0xe5,0x60};
+    constexpr InputGuid buffer8={0x49,0xa4,0x25,0x68,0x24,0x75,0x82,0x4d,0x92,0x0f,0x50,0xe3,0x6a,0xb3,0xab,0x1e};
+    if(!di_guid(b,id,di_iunknown)&&!(o.buffer?(di_guid(b,id,buffer)||(!o.primary&&di_guid(b,id,buffer8))):(di_guid(b,id,factory)||di_guid(b,id,factory8))))
+        return ret(c,b,ds_nointerface,3);
+    ++o.refs;cars_store32(b,out,arg(c,b,0));ret(c,b,0,3);
+}
+void ds_addref(X86Context& c,std::uint8_t* b){std::lock_guard guard(ds_state().mutex);ret(c,b,++ds_obj(c,b).refs,1);}
+void ds_release(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);u32 g=arg(c,b,0),n=--ds_obj(c,b).refs;
+    if(!n){cars_store32(b,g,0);ds_state().objects.erase(g);}ret(c,b,n,1);
+}
+void ds_create_buffer(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto desc=arg(c,b,1),out=arg(c,b,2);
+    if(!valid_buffer(out,4))return ret(c,b,ds_invalid,4);cars_store32(b,out,0);
+    if(arg(c,b,3))return ret(c,b,0x80040110u,4);
+    if(!valid_buffer(desc,20)||(cars_load32(b,desc)!=20&&cars_load32(b,desc)!=36))return ret(c,b,ds_invalid,4);
+    SoundObject o;o.buffer=true;o.flags=cars_load32(b,desc+4);o.primary=(o.flags&1)!=0;
+    u32 bytes=cars_load32(b,desc+8),format=cars_load32(b,desc+16);
+    if(o.flags&(4|0x10|0x200))return ret(c,b,ds_unsupported,4); // no hardware/3D/FX
+    if(o.primary){if(bytes||format)return ret(c,b,ds_invalid,4);}
+    else{
+        if(!ds_format(b,format,o.fmt))return ret(c,b,ds_badformat,4);
+        if(!bytes||bytes>4*1024*1024||bytes%o.fmt.align())return ret(c,b,ds_invalid,4);
+        size_t used=0;for(auto& [id,v]:ds_state().objects){(void)id;used+=v.pcm.size();}
+        if(used+bytes>32*1024*1024)return ret(c,b,ds_oom,4);
+        o.pcm.assign(bytes,o.fmt.bits==8?128:0);o.flags|=8;
+    }
+    o.frequency=o.fmt.rate;
+    std::cerr<<"[DSOUND] CreateSoundBuffer flags="<<std::hex<<o.flags<<std::dec<<" bytes="<<bytes<<" rate="<<o.fmt.rate<<" channels="<<o.fmt.channels<<" bits="<<o.fmt.bits<<"\n";
+    auto obj=ds_make(std::move(o));if(!obj)return ret(c,b,ds_oom,4);
+    cars_store32(b,out,obj);ret(c,b,0,4);
+}
+void ds_caps(X86Context& c,std::uint8_t* b){
+    u32 p=arg(c,b,1);
+    if(!valid_buffer(p,96)||cars_load32(b,p)<96)return ret(c,b,ds_invalid,2);
+    std::memset(b+p,0,96);cars_store32(b,p,96);cars_store32(b,p+4,0xf1f);
+    cars_store32(b,p+8,100);cars_store32(b,p+12,200000);cars_store32(b,p+16,1);ret(c,b,0,2);
+}
+void ds_duplicate(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);u32 out=arg(c,b,2);
+    if(!valid_buffer(out,4))return ret(c,b,ds_invalid,3);cars_store32(b,out,0);
+    auto it=ds_state().objects.find(arg(c,b,1));
+    if(it==ds_state().objects.end()||!it->second.buffer||it->second.primary)return ret(c,b,ds_invalid,3);
+    size_t used=0;for(auto& [id,v]:ds_state().objects){(void)id;used+=v.pcm.size();}
+    if(used+it->second.pcm.size()>32*1024*1024)return ret(c,b,ds_oom,3);
+    SoundObject o=it->second;o.refs=1;o.playing=false;o.locked=false;o.frame=0;o.shadow=0;
+    auto obj=ds_make(std::move(o));if(!obj)return ret(c,b,ds_oom,3);
+    cars_store32(b,out,obj);ret(c,b,0,3);
+}
+void ds_cooperative(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto level=arg(c,b,2);
+    if(!rt().hwnds.contains(arg(c,b,1))||level<1||level>4)return ret(c,b,ds_invalid,3);
+    ds_obj(c,b).cooperative=level;ret(c,b,0,3);
+}
+void ds_compact(X86Context& c,std::uint8_t* b){ret(c,b,0,1);}
+void ds_get_speaker(X86Context& c,std::uint8_t* b){u32 out=arg(c,b,1);if(!valid_buffer(out,4))return ret(c,b,ds_invalid,2);cars_store32(b,out,4);ret(c,b,0,2);}
+void ds_set_speaker(X86Context& c,std::uint8_t* b){ret(c,b,(arg(c,b,1)&255)==4?0:ds_unsupported,2);}
+void ds_already(X86Context& c,std::uint8_t* b){ret(c,b,0x88780082u,2);}
+void ds_certify(X86Context& c,std::uint8_t* b){auto p=arg(c,b,1);if(!valid_buffer(p,4))return ret(c,b,ds_invalid,2);cars_store32(b,p,1);ret(c,b,0,2);}
+void ds_buf_caps(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);auto p=arg(c,b,1);
+    if(!valid_buffer(p,20)||cars_load32(b,p)<20)return ret(c,b,ds_invalid,2);
+    std::memset(b+p,0,20);cars_store32(b,p,20);cars_store32(b,p+4,o.flags);cars_store32(b,p+8,o.pcm.size());ret(c,b,0,2);
+}
+u32 ds_cursor(const SoundObject& o){return o.pcm.empty()?0:u32(size_t(o.frame)% (o.pcm.size()/o.fmt.align()))*o.fmt.align();}
+u32 ds_write_cursor(const SoundObject& o){return o.pcm.empty()?0:(ds_cursor(o)+(o.frequency/50)*o.fmt.align())%o.pcm.size();}
+void ds_position(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);auto p=arg(c,b,1),w=arg(c,b,2);
+    if((p&&!valid_buffer(p,4))||(w&&!valid_buffer(w,4)))return ret(c,b,ds_invalid,3);
+    if(p)cars_store32(b,p,ds_cursor(o));if(w)cars_store32(b,w,ds_write_cursor(o));ret(c,b,0,3);
+}
+void ds_get_format(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);auto p=arg(c,b,1),n=arg(c,b,2),out=arg(c,b,3);
+    if((out&&!valid_buffer(out,4))||(p&&(n<18||!valid_buffer(p,18)))||(!p&&!out))return ret(c,b,ds_invalid,4);
+    if(p)ds_write_format(b,p,o.fmt);if(out)cars_store32(b,out,18);ret(c,b,0,4);
+}
+template<unsigned which>void ds_get_value(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);auto p=arg(c,b,1);
+    if(!valid_buffer(p,4))return ret(c,b,ds_invalid,2);
+    if constexpr(which==0)cars_store32(b,p,o.volume);
+    if constexpr(which==1)cars_store32(b,p,o.pan);
+    if constexpr(which==2)cars_store32(b,p,o.frequency);
+    if constexpr(which==3)cars_store32(b,p,(o.playing?1:0)|(o.playing&&o.loop?4:0)|(ds_state().failed.load()?2:0));
+    ret(c,b,0,2);
+}
+void ds_buf_already(X86Context& c,std::uint8_t* b){ret(c,b,0x88780082u,3);}
+void ds_lock(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);u32 off=arg(c,b,1),n=arg(c,b,2),p1=arg(c,b,3),n1=arg(c,b,4),p2=arg(c,b,5),n2=arg(c,b,6),flags=arg(c,b,7);
+    if(o.primary||o.locked||o.pcm.empty())return ret(c,b,ds_badcall,8);
+    if(!valid_buffer(p1,4)||!valid_buffer(n1,4)||(p2&&!valid_buffer(p2,4))||(n2&&!valid_buffer(n2,4)))return ret(c,b,ds_invalid,8);
+    if(flags&1)off=ds_write_cursor(o);if(flags&2){off=0;n=o.pcm.size();}
+    if(off>=o.pcm.size()||!n||n>o.pcm.size()||(flags&~3u))return ret(c,b,ds_invalid,8);
+    u32 first=std::min(n,u32(o.pcm.size()-off)),second=n-first;
+    if(second&&(!p2||!n2))return ret(c,b,ds_invalid,8);
+    if(!o.shadow)o.shadow=di_alloc(o.pcm.size());
+    if(!o.shadow)return ret(c,b,ds_oom,8);
+    std::memcpy(b+o.shadow+off,o.pcm.data()+off,first);
+    if(second)std::memcpy(b+o.shadow,o.pcm.data(),second);
+    cars_store32(b,p1,o.shadow+off);cars_store32(b,n1,first);
+    if(p2)cars_store32(b,p2,second?o.shadow:0);if(n2)cars_store32(b,n2,second);
+    o.locked=true;o.lock_offset=off;o.lock_first=first;o.lock_second=second;ret(c,b,0,8);
+}
+void ds_unlock(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);u32 p=arg(c,b,1),n=arg(c,b,2),p2=arg(c,b,3),n2=arg(c,b,4);
+    if(!o.locked||p!=o.shadow+o.lock_offset||n>o.lock_first||n2>o.lock_second||(n2&&p2!=o.shadow))return ret(c,b,ds_invalid,5);
+    std::memcpy(o.pcm.data()+o.lock_offset,b+p,n);if(n2)std::memcpy(o.pcm.data(),b+p2,n2);
+    o.locked=false;ret(c,b,0,5);
+}
+void ds_play(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);u32 flags=arg(c,b,3);
+    if(ds_state().failed.load())return ret(c,b,ds_lost,4);
+    if(flags&~1u)return ret(c,b,ds_unsupported,4);
+    o.playing=true;o.loop=flags&1;ret(c,b,0,4);
+}
+void ds_set_position(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);u32 p=arg(c,b,1);
+    if(o.primary||p>=o.pcm.size())return ret(c,b,ds_invalid,2);
+    o.frame=p/o.fmt.align();ret(c,b,0,2);
+}
+void ds_set_format(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);SoundFormat f;
+    if(!o.primary)return ret(c,b,ds_badcall,2);
+    if(!ds_format(b,arg(c,b,1),f))return ret(c,b,ds_badformat,2);
+    o.fmt=f;o.frequency=f.rate;ret(c,b,0,2);
+}
+template<unsigned which>void ds_set_value(X86Context& c,std::uint8_t* b){
+    std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);int v=static_cast<int>(arg(c,b,1));
+    if(!(o.flags&(which==0?0x80:which==1?0x40:0x20)))return ret(c,b,ds_control,2);
+    if constexpr(which==0){if(v<-10000||v>0)return ret(c,b,ds_invalid,2);o.volume=v;}
+    if constexpr(which==1){if(v<-10000||v>10000)return ret(c,b,ds_invalid,2);o.pan=v;}
+    if constexpr(which==2){if(v==0)v=o.fmt.rate;if(v<100||v>200000)return ret(c,b,ds_invalid,2);o.frequency=v;}
+    o.gains();ret(c,b,0,2);
+}
+void ds_stop(X86Context& c,std::uint8_t* b){std::lock_guard guard(ds_state().mutex);ds_obj(c,b).playing=false;ret(c,b,0,1);}
+void ds_restore(X86Context& c,std::uint8_t* b){ret(c,b,ds_state().failed.load()?ds_lost:0,1);}
+u32 ds_make(SoundObject o){
+    auto& state=ds_state();
+    if(state.objects.size()>=256)return 0;
+    auto& vt=o.buffer?state.buffer_vt:state.factory_vt;
+    if(!vt){
+        auto h=ds_defaults(std::make_index_sequence<24>{});h[0]=ds_query;h[1]=ds_addref;h[2]=ds_release;
+        if(o.buffer){
+            h[3]=ds_buf_caps;h[4]=ds_position;h[5]=ds_get_format;h[6]=ds_get_value<0>;h[7]=ds_get_value<1>;h[8]=ds_get_value<2>;h[9]=ds_get_value<3>;
+            h[10]=ds_buf_already;h[11]=ds_lock;h[12]=ds_play;h[13]=ds_set_position;h[14]=ds_set_format;h[15]=ds_set_value<0>;h[16]=ds_set_value<1>;h[17]=ds_set_value<2>;h[18]=ds_stop;h[19]=ds_unlock;h[20]=ds_restore;
+        }else{h[3]=ds_create_buffer;h[4]=ds_caps;h[5]=ds_duplicate;h[6]=ds_cooperative;h[7]=ds_compact;h[8]=ds_get_speaker;h[9]=ds_set_speaker;h[10]=ds_already;h[11]=ds_certify;}
+        unsigned count=o.buffer?24:12;vt=di_alloc(count*4);if(!vt)return 0;
+        for(unsigned i=0;i<count;++i){auto t=alloc_thunk(rt(),h[i]);cars_store32(rt().base,vt+4*i,t);if(rt().trace)rt().api_labels[t]=std::string(o.buffer?"IDirectSoundBuffer8":"IDirectSound8")+" slot "+std::to_string(i);}
+    }
+    auto g=di_alloc(4);if(!g)return 0;cars_store32(rt().base,g,vt);state.objects.emplace(g,std::move(o));return g;
+}
+void DirectSoundCreate8(X86Context& c,std::uint8_t* b){
+    u32 guid=arg(c,b,0),out=arg(c,b,1);
+    if(!valid_buffer(out,4))return ret(c,b,ds_invalid,3);
+    cars_store32(b,out,0);if(arg(c,b,2))return ret(c,b,0x80040110u,3);
+    constexpr InputGuid default_playback={0,0,0xf0,0xde,0x6d,0x9c,0xed,0x47,0xaa,0xf1,0x4d,0xda,0x8f,0x2b,0x5c,3};
+    if(guid&&!di_guid(b,guid,default_playback))return ret(c,b,ds_nodriver,3);
+    if(!rt().sound_state){
+        auto state=std::make_shared<SoundState>();
+        if(!state->open())return ret(c,b,ds_nodriver,3);
+        rt().sound_state=std::move(state);
+    }
+    auto& state=ds_state();
+    if(state.failed.load())return ret(c,b,ds_nodriver,3);
+    std::lock_guard guard(state.mutex);
+    auto g=ds_make(SoundObject{});if(!g)return ret(c,b,ds_oom,3);
+    cars_store32(b,out,g);std::cerr<<"[DSOUND] DirectSoundCreate8 real Android PCM mixer initialized\n";ret(c,b,0,3);
+}

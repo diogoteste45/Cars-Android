@@ -24,9 +24,9 @@ target_include_directories(cars_cars_probe PRIVATE "${CARS_GENERATED_DIR}"
   "${root}/runtime/guest" "${root}/runtime/graphics"
   "${root}/tools/recompiler/include" "${root}/android/native")
 target_include_directories(cars_cars_probe SYSTEM PRIVATE "${CARS_DXVK_SOURCE}/include/native/windows" "${CARS_DXVK_SOURCE}/include/native/directx")
-target_compile_definitions(cars_cars_probe PRIVATE CARS_REAL_D3D9=1)
+target_compile_definitions(cars_cars_probe PRIVATE CARS_REAL_D3D9=1 CARS_ANDROID_AUDIO=1)
 target_compile_options(cars_cars_probe PRIVATE -O2 -g0)
-target_link_libraries(cars_cars_probe PRIVATE log android dl)
+target_link_libraries(cars_cars_probe PRIVATE log android dl aaudio)
 set_target_properties(cars_cars_probe PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 include("${root}/cmake/SoftFloat.cmake")

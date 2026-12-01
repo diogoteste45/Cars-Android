@@ -47,3 +47,6 @@ On-device v0.22 log: successful CreateDevice on Adreno 610, 640x480 A8R8G8B8 + D
 
 ## v0.24: audio absence contract
 The v0.23 phone log confirms two Vulkan Presents after a black Clear, successful Reset and subsequent D3D9 buffer calls. The first unresolved API is dsound.dll ordinal 11 (DirectSoundCreate8). Both named and ordinal imports now return the documented DSERR_NODRIVER with a cleared output pointer, rather than aborting the runtime or simulating a working audio device. The game may accept muted mode or may reject the HRESULT; actual Android audio playback is not implemented. Reset logs distinguish guest-requested dimensions from the DXVK-resolved dimensions (previous log showed 2288x608). No forced size change until the cause is established.
+
+## v0.25 Android audio
+v0.24 on device stopped after DSERR_NODRIVER with Unsupported sound configuration. Android now opens a real shared stereo PCM16 AAudio stream and exposes DirectSound8/Buffer COM methods for mono/stereo PCM8/16 buffers, lock/unlock, playback, loop, position, frequency, gain and pan. Callback reads only host-owned PCM. Unsupported 3D, FX, hardware allocation, notifications and primary direct-write mode remain incomplete. No audio playback or Cars menu confirmed on device yet. Linux synthetic no-driver test remains unchanged.

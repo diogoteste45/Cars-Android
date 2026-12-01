@@ -140,6 +140,8 @@ struct Runtime {
         bool acquired=false;
     };
     std::map<u32,InputObject> input_objects;
+    // Android audio state owns its stream and host-only PCM buffers.
+    std::shared_ptr<void> sound_state;
     u32 input_factory_vtbl=0,input_device_vtbl=0;
     std::array<std::uint8_t,256> directinput_keys{};
     std::function<u32(X86Context&,u32,std::span<const u32>)> guest_callback;

@@ -18,6 +18,10 @@
 #include <unistd.h>
 #include <cerrno>
 #include <sys/sysinfo.h>
+#if defined(__ANDROID__) && defined(CARS_ANDROID_AUDIO)
+#include <aaudio/AAudio.h>
+#include <cmath>
+#endif
 
 namespace cars::hle {
 namespace {
@@ -1909,6 +1913,9 @@ u32 di_make(unsigned kind){
     const auto g=di_alloc(4);if(!g)return 0;
     cars_store32(rt().base,g,vt);rt().input_objects.emplace(g,Runtime::InputObject{kind});return g;
 }
+#if defined(__ANDROID__) && defined(CARS_ANDROID_AUDIO)
+#include "hle_dsound_android.inc"
+#else
 // DirectSound is optional until an Android audio backend is installed.
 // Return the documented failure, not S_OK with a fabricated COM pointer.
 void DirectSoundCreate8(X86Context& c,std::uint8_t* b){
@@ -1920,6 +1927,7 @@ void DirectSoundCreate8(X86Context& c,std::uint8_t* b){
     if(rt().trace)std::cerr<<"[DSOUND] DirectSoundCreate8: audio backend unavailable; DSERR_NODRIVER (0x88780078)\n";
     ret(c,b,0x88780078u,3);
 }
+#endif
 void DirectInput8Create(X86Context& c,std::uint8_t* b){
     const auto out=arg(c,b,3);
     if(!valid_buffer(out,4))return ret(c,b,di_invalid,5);
