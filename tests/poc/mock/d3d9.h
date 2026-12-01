@@ -8,6 +8,7 @@ typedef void* HWND; typedef DWORD D3DCOLOR;
 #define D3D_OK 0
 #define FAILED(h) ((h) < 0)
 #define SUCCEEDED(h) ((h) >= 0)
+#define D3DERR_NOTAVAILABLE ((HRESULT)0x8876086AL)
 #define D3DERR_INVALIDCALL ((HRESULT)0x8876086CL)
 #define D3DCLEAR_TARGET 1
 #define D3DLOCK_READONLY 0x10
@@ -15,6 +16,8 @@ struct RECT { LONG left, top, right, bottom; };
 typedef RECT D3DRECT_;
 struct D3DRECT { LONG x1, y1, x2, y2; };
 enum D3DFORMAT { D3DFMT_UNKNOWN = 0, D3DFMT_X8R8G8B8 = 22, D3DFMT_INDEX16 = 101 };
+struct D3DDISPLAYMODE { UINT Width, Height, RefreshRate; D3DFORMAT Format; };
+enum D3DRESOURCETYPE { D3DRTYPE_SURFACE=1, D3DRTYPE_TEXTURE=3 };
 enum D3DMULTISAMPLE_TYPE { D3DMULTISAMPLE_NONE = 0 };
 enum D3DSWAPEFFECT { D3DSWAPEFFECT_DISCARD = 1 };
 enum D3DDEVTYPE { D3DDEVTYPE_HAL = 1 };
@@ -48,7 +51,16 @@ struct IDirect3DIndexBuffer9 : IUnknown {
     virtual HRESULT Unlock() = 0;
 };
 struct IDirect3D9 : IUnknown {
-    P(3) virtual UINT GetAdapterCount() { return 0; } P(5) P(6) P(7) P(8) P(9) P(10) P(11) P(12) P(13) P(14) P(15)
+    P(3) virtual UINT GetAdapterCount() { return 0; } P(5)
+    virtual UINT GetAdapterModeCount(UINT,D3DFORMAT) { return 0; }
+    virtual HRESULT EnumAdapterModes(UINT,D3DFORMAT,UINT,D3DDISPLAYMODE*) { return D3DERR_INVALIDCALL; }
+    virtual HRESULT GetAdapterDisplayMode(UINT,D3DDISPLAYMODE*) { return D3DERR_INVALIDCALL; }
+    virtual HRESULT CheckDeviceType(UINT,D3DDEVTYPE,D3DFORMAT,D3DFORMAT,BOOL) { return D3DERR_NOTAVAILABLE; }
+    virtual HRESULT CheckDeviceFormat(UINT,D3DDEVTYPE,D3DFORMAT,DWORD,D3DRESOURCETYPE,D3DFORMAT) { return D3DERR_NOTAVAILABLE; }
+    virtual HRESULT CheckDeviceMultiSampleType(UINT,D3DDEVTYPE,D3DFORMAT,BOOL,D3DMULTISAMPLE_TYPE,DWORD*) { return D3DERR_NOTAVAILABLE; }
+    virtual HRESULT CheckDepthStencilMatch(UINT,D3DDEVTYPE,D3DFORMAT,D3DFORMAT,D3DFORMAT) { return D3DERR_NOTAVAILABLE; }
+    virtual HRESULT CheckDeviceFormatConversion(UINT,D3DDEVTYPE,D3DFORMAT,D3DFORMAT) { return D3DERR_NOTAVAILABLE; }
+    P(14) P(15)
     virtual HRESULT CreateDevice(UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*, IDirect3DDevice9**) = 0;
 };
 struct IDirect3DDevice9 : IUnknown {

@@ -111,7 +111,20 @@ struct MockD3D9 : IDirect3D9 {
     HRESULT QueryInterface(const void*, void**) override { return -1; }
     ULONG AddRef() override { return ++ref; }
     ULONG Release() override { ULONG r = --ref; if (!r) delete this; return r; }
-    S(3) UINT GetAdapterCount() override { return 1; } S(5) S(6) S(7) S(8) S(9) S(10) S(11) S(12) S(13) S(14) S(15)
+    S(3) UINT GetAdapterCount() override { return 1; } S(5) S(14) S(15)
+    UINT GetAdapterModeCount(UINT a,D3DFORMAT f) override {return !a&&f==D3DFMT_X8R8G8B8?1:0;}
+    HRESULT EnumAdapterModes(UINT a,D3DFORMAT f,UINT i,D3DDISPLAYMODE* m) override {
+        return i||!GetAdapterModeCount(a,f)?D3DERR_INVALIDCALL:GetAdapterDisplayMode(a,m);
+    }
+    HRESULT GetAdapterDisplayMode(UINT a,D3DDISPLAYMODE* m) override {
+        if(a)return D3DERR_INVALIDCALL;*m={800,600,60,D3DFMT_X8R8G8B8};return S_OK;
+    }
+    HRESULT CheckDeviceType(UINT a,D3DDEVTYPE t,D3DFORMAT d,D3DFORMAT f,BOOL w) override {
+        return !a&&t==D3DDEVTYPE_HAL&&d==D3DFMT_X8R8G8B8&&f==d&&w?S_OK:D3DERR_NOTAVAILABLE;
+    }
+    HRESULT CheckDeviceMultiSampleType(UINT a,D3DDEVTYPE,D3DFORMAT,BOOL,D3DMULTISAMPLE_TYPE sample,DWORD* q) override {
+        if(a||sample!=D3DMULTISAMPLE_NONE)return D3DERR_NOTAVAILABLE;if(q)*q=1;return S_OK;
+    }
     HRESULT CreateDevice(UINT a, D3DDEVTYPE t, HWND f, DWORD fl, D3DPRESENT_PARAMETERS* p, IDirect3DDevice9** o) override {
         adapter = a; type = t; focus = f; flags = fl; pp = *p; dev = new MockDevice; *o = dev;
         p->BackBufferWidth = 640; p->BackBufferHeight = 480; pp_after = *p; return 0;
@@ -155,6 +168,16 @@ int main() {
     const u32 d3d = call_stdcall(c, b, T_D3D, {32}, RET);
     CHECK(d3d >= rt.heap - 0x100000 && mock && mock->ref == 1);
     const u32 vt = cars_load32(b, d3d);
+    const u32 mode=0x002ff200;
+    auto query=[&](unsigned slot,std::initializer_list<u32> args){return call_stdcall(c,b,cars_load32(b,vt+slot*4),args,RET);};
+    CHECK(query(8,{d3d,0,mode})==0&&cars_load32(b,mode)==800&&cars_load32(b,mode+4)==600&&cars_load32(b,mode+8)==60&&cars_load32(b,mode+12)==22);
+    CHECK(query(8,{d3d,0,0})==static_cast<u32>(D3DERR_INVALIDCALL));
+    CHECK(query(6,{d3d,0,22})==1&&query(7,{d3d,0,22,0,mode})==0);
+    CHECK(query(9,{d3d,0,1,22,22,1})==0);
+    CHECK(query(10,{d3d,0,1,22,0,3,22})==static_cast<u32>(D3DERR_NOTAVAILABLE));
+    CHECK(query(11,{d3d,0,1,22,1,0,mode})==0&&cars_load32(b,mode)==1);
+    CHECK(query(12,{d3d,0,1,22,22,75})==static_cast<u32>(D3DERR_NOTAVAILABLE));
+    CHECK(query(13,{d3d,0,1,22,22})==static_cast<u32>(D3DERR_NOTAVAILABLE));
     // D3DPRESENT_PARAMETERS de 32 bits no convidado (56 bytes), igual ao montado pelo PE de teste
     const u32 pp = 0x002FF000, outp = 0x002FF100;
     const u32 f[14] = {640, 480, 22, 1, 0, 0, 1, hwnd, 1, 0, 0, 0, 0, 0}; for (int i = 0; i < 14; ++i) cars_store32(b, pp + 4 * i, f[i]);

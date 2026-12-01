@@ -109,6 +109,61 @@ void d3d9_adapter_count(X86Context& c,std::uint8_t* b){
     auto* d3d=static_cast<IDirect3D9*>(object(arg(c,b,0),ComObject::D3D9).real);
     ret(c,b,d3d->GetAdapterCount(),1);
 }
+// Adapter queries forward the actual backend capability results. Never invent
+// successful support for a format, depth buffer, or multisample mode.
+IDirect3D9* factory(X86Context& c,std::uint8_t* b,const char* name){
+    enter(c,name);
+    return static_cast<IDirect3D9*>(object(arg(c,b,0),ComObject::D3D9).real);
+}
+D3DFORMAT fmt(X86Context& c,std::uint8_t* b,unsigned i){return static_cast<D3DFORMAT>(arg(c,b,i));}
+D3DDEVTYPE dtype(X86Context& c,std::uint8_t* b){return static_cast<D3DDEVTYPE>(arg(c,b,2));}
+bool output_ok(u32 a,std::size_t n){return a&&std::uint64_t(a)+n<=0x100000000ull&&(!rt().mapped||rt().mapped(a,n));}
+void adapter_modes(X86Context& c,std::uint8_t* b){
+    auto* f=factory(c,b,"IDirect3D9::GetAdapterModeCount");
+    ret(c,b,f->GetAdapterModeCount(arg(c,b,1),fmt(c,b,2)),3);
+}
+void adapter_display(X86Context& c,std::uint8_t* b,bool enumerate){
+    auto* f=factory(c,b,enumerate?"IDirect3D9::EnumAdapterModes":"IDirect3D9::GetAdapterDisplayMode");
+    const unsigned argc=enumerate?5:3;
+    const auto out=arg(c,b,argc-1);
+    if(!output_ok(out,16))return ret(c,b,static_cast<u32>(D3DERR_INVALIDCALL),argc);
+    D3DDISPLAYMODE m{};
+    const auto hr=enumerate?f->EnumAdapterModes(arg(c,b,1),fmt(c,b,2),arg(c,b,3),&m):f->GetAdapterDisplayMode(arg(c,b,1),&m);
+    if(SUCCEEDED(hr)){
+        const u32 words[]={m.Width,m.Height,m.RefreshRate,static_cast<u32>(m.Format)};
+        write_guest(b,out,words,sizeof(words));
+        if(rt().trace)std::fprintf(stderr,"[D3D9] mode %ux%u refresh=%u format=%u\n",words[0],words[1],words[2],words[3]);
+    }
+    ret(c,b,static_cast<u32>(hr),argc);
+}
+void adapter_enum(X86Context& c,std::uint8_t* b){adapter_display(c,b,true);}
+void adapter_current(X86Context& c,std::uint8_t* b){adapter_display(c,b,false);}
+void check_type(X86Context& c,std::uint8_t* b){
+    auto* f=factory(c,b,"IDirect3D9::CheckDeviceType");
+    ret(c,b,static_cast<u32>(f->CheckDeviceType(arg(c,b,1),dtype(c,b),fmt(c,b,3),fmt(c,b,4),arg(c,b,5)!=0)),6);
+}
+void check_format(X86Context& c,std::uint8_t* b){
+    auto* f=factory(c,b,"IDirect3D9::CheckDeviceFormat");
+    ret(c,b,static_cast<u32>(f->CheckDeviceFormat(arg(c,b,1),dtype(c,b),fmt(c,b,3),arg(c,b,4),static_cast<D3DRESOURCETYPE>(arg(c,b,5)),fmt(c,b,6))),7);
+}
+void check_samples(X86Context& c,std::uint8_t* b){
+    auto* f=factory(c,b,"IDirect3D9::CheckDeviceMultiSampleType");
+    const auto out=arg(c,b,6);
+    if(out&&!output_ok(out,4))return ret(c,b,static_cast<u32>(D3DERR_INVALIDCALL),7);
+    DWORD levels=0;
+    const auto hr=f->CheckDeviceMultiSampleType(arg(c,b,1),dtype(c,b),fmt(c,b,3),arg(c,b,4)!=0,static_cast<D3DMULTISAMPLE_TYPE>(arg(c,b,5)),out?&levels:nullptr);
+    if(out&&SUCCEEDED(hr))cars_store32(b,out,levels);
+    ret(c,b,static_cast<u32>(hr),7);
+}
+void check_depth(X86Context& c,std::uint8_t* b){
+    auto* f=factory(c,b,"IDirect3D9::CheckDepthStencilMatch");
+    ret(c,b,static_cast<u32>(f->CheckDepthStencilMatch(arg(c,b,1),dtype(c,b),fmt(c,b,3),fmt(c,b,4),fmt(c,b,5))),6);
+}
+void check_conversion(X86Context& c,std::uint8_t* b){
+    auto* f=factory(c,b,"IDirect3D9::CheckDeviceFormatConversion");
+    ret(c,b,static_cast<u32>(f->CheckDeviceFormatConversion(arg(c,b,1),dtype(c,b),fmt(c,b,3),fmt(c,b,4))),5);
+}
+
 // ---- IDirect3D9::CreateDevice(this, Adapter, DeviceType, hFocusWindow, BehaviorFlags, pPP, ppDevice)  [7 dwords]
 void d3d9_create_device(X86Context& c, std::uint8_t* b) {
     enter(c, "IDirect3D9::CreateDevice");
@@ -452,6 +507,14 @@ void check_layout() {
     const struct { unsigned got, want; const char* name; } k[] = {
         {vslot(&IDirect3D9::AddRef), 1, "IDirect3D9::AddRef"}, {vslot(&IDirect3D9::Release), 2, "IDirect3D9::Release"},
         {vslot(&IDirect3D9::GetAdapterCount), 4, "IDirect3D9::GetAdapterCount"},
+        {vslot(&IDirect3D9::GetAdapterModeCount),6,"GetAdapterModeCount"},
+        {vslot(&IDirect3D9::EnumAdapterModes),7,"EnumAdapterModes"},
+        {vslot(&IDirect3D9::GetAdapterDisplayMode),8,"GetAdapterDisplayMode"},
+        {vslot(&IDirect3D9::CheckDeviceType),9,"CheckDeviceType"},
+        {vslot(&IDirect3D9::CheckDeviceFormat),10,"CheckDeviceFormat"},
+        {vslot(&IDirect3D9::CheckDeviceMultiSampleType),11,"CheckDeviceMultiSampleType"},
+        {vslot(&IDirect3D9::CheckDepthStencilMatch),12,"CheckDepthStencilMatch"},
+        {vslot(&IDirect3D9::CheckDeviceFormatConversion),13,"CheckDeviceFormatConversion"},
         {vslot(&IDirect3D9::CreateDevice), 16, "IDirect3D9::CreateDevice"},
         {vslot(&IDirect3DDevice9::Release), 2, "IDirect3DDevice9::Release"}, {vslot(&IDirect3DDevice9::Present), 17, "Present"},
         {vslot(&IDirect3DDevice9::GetBackBuffer), 18, "GetBackBuffer"}, {vslot(&IDirect3DDevice9::BeginScene), 41, "BeginScene"},
@@ -487,6 +550,8 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     g_rt = &r;
     auto d3d = traps<0>(std::make_integer_sequence<unsigned, 17>{});
     d3d[1] = &com_addref; d3d[2] = &com_release; d3d[16] = &d3d9_create_device; d3d[4]=&d3d9_adapter_count;
+    d3d[6]=&adapter_modes;d3d[7]=&adapter_enum;d3d[8]=&adapter_current;
+    d3d[9]=&check_type;d3d[10]=&check_format;d3d[11]=&check_samples;d3d[12]=&check_depth;d3d[13]=&check_conversion;
     auto dev = traps<1>(std::make_integer_sequence<unsigned, 119>{});
     dev[1] = &com_addref; dev[2] = &com_release; dev[17] = &dev_present;
     dev[41] = &dev_begin_scene; dev[42] = &dev_end_scene; dev[43] = &dev_clear;

@@ -138,9 +138,46 @@ struct Factory final : IDirect3D9 {
     ULONG AddRef() override { return ++refs; }
     ULONG Release() override { const auto n = --refs; if (!n) delete this; return n; }
     UINT GetAdapterCount() override { return 1; } // one actual software adapter
+    // Logical display modes of the software surface, not Android GPU modes.
+    static constexpr D3DDISPLAYMODE modes[]={{640,480,60,D3DFMT_X8R8G8B8},{800,600,60,D3DFMT_X8R8G8B8},{1024,768,60,D3DFMT_X8R8G8B8},{1280,720,60,D3DFMT_X8R8G8B8}};
+    UINT GetAdapterModeCount(UINT adapter,D3DFORMAT format) override {
+        return !adapter&&format==D3DFMT_X8R8G8B8?sizeof(modes)/sizeof(modes[0]):0;
+    }
+    HRESULT EnumAdapterModes(UINT adapter,D3DFORMAT format,UINT index,D3DDISPLAYMODE* out) override {
+        if(!out||index>=GetAdapterModeCount(adapter,format))return D3DERR_INVALIDCALL;
+        *out=modes[index];return S_OK;
+    }
+    HRESULT GetAdapterDisplayMode(UINT adapter,D3DDISPLAYMODE* out) override {
+        if(adapter||!out)return D3DERR_INVALIDCALL;
+        *out=modes[0];return S_OK;
+    }
+    HRESULT CheckDeviceType(UINT adapter,D3DDEVTYPE type,D3DFORMAT display,D3DFORMAT back,BOOL windowed) override {
+        if(adapter)return D3DERR_INVALIDCALL;
+        return type==D3DDEVTYPE_HAL&&windowed&&display==D3DFMT_X8R8G8B8&&(back==display||back==D3DFMT_UNKNOWN)?S_OK:D3DERR_NOTAVAILABLE;
+    }
+    HRESULT CheckDeviceFormat(UINT adapter,D3DDEVTYPE type,D3DFORMAT display,DWORD usage,D3DRESOURCETYPE resource,D3DFORMAT check) override {
+        if(adapter)return D3DERR_INVALIDCALL;
+        // Only plain XRGB surfaces are actually implemented.
+        return type==D3DDEVTYPE_HAL&&display==D3DFMT_X8R8G8B8&&resource==D3DRTYPE_SURFACE&&check==display&&usage==0?S_OK:D3DERR_NOTAVAILABLE;
+    }
+    HRESULT CheckDeviceMultiSampleType(UINT adapter,D3DDEVTYPE type,D3DFORMAT format,BOOL windowed,D3DMULTISAMPLE_TYPE sample,DWORD* levels) override {
+        if(adapter)return D3DERR_INVALIDCALL;
+        if(type!=D3DDEVTYPE_HAL||format!=D3DFMT_X8R8G8B8||!windowed||sample!=D3DMULTISAMPLE_NONE)return D3DERR_NOTAVAILABLE;
+        if(levels)*levels=1;return S_OK;
+    }
+    HRESULT CheckDepthStencilMatch(UINT adapter,D3DDEVTYPE,D3DFORMAT,D3DFORMAT,D3DFORMAT) override {
+        return adapter?D3DERR_INVALIDCALL:D3DERR_NOTAVAILABLE;
+    }
+    HRESULT CheckDeviceFormatConversion(UINT adapter,D3DDEVTYPE type,D3DFORMAT src,D3DFORMAT dst) override {
+        if(adapter)return D3DERR_INVALIDCALL;
+        // StretchRect/format conversion is not implemented.
+        (void)type;(void)src;(void)dst;return D3DERR_NOTAVAILABLE;
+    }
     HRESULT CreateDevice(UINT adapter, D3DDEVTYPE type, HWND, DWORD,
                          D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out) override {
-        if (adapter || type != D3DDEVTYPE_HAL || !pp->Windowed ||
+        if(!pp||!out)return D3DERR_INVALIDCALL;
+        if(pp->Windowed&&pp->BackBufferFormat==D3DFMT_UNKNOWN)pp->BackBufferFormat=D3DFMT_X8R8G8B8;
+        if (adapter || type != D3DDEVTYPE_HAL || !pp->Windowed || pp->EnableAutoDepthStencil ||
             pp->BackBufferFormat != D3DFMT_X8R8G8B8 || pp->MultiSampleType != D3DMULTISAMPLE_NONE ||
             !pp->BackBufferWidth || !pp->BackBufferHeight ||
             pp->BackBufferWidth > 2048 || pp->BackBufferHeight > 2048) return invalid;
