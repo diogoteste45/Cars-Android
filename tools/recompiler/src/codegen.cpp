@@ -908,7 +908,11 @@ inline void cars_x87_native(X86Context& c,CarsX87Native op) {
    x86_trap(c,c.eip_atual,"F2XM1 fora do dominio definido");
   struct SavedEnv {std::fenv_t saved{};bool ok=std::feholdexcept(&saved)==0;~SavedEnv(){if(ok)std::fesetenv(&saved);}} env;
   if(!env.ok)x86_trap(c,c.eip_atual,"falha salvando ambiente de ponto flutuante");
-  std::fesetround(FE_TONEAREST);
+  // Scaling is an exact power-of-two operation except at the exponent limits.
+  // Respect guest directed rounding at those limits before ext80 conversion.
+  constexpr int rounds[]={FE_TONEAREST,FE_DOWNWARD,FE_UPWARD,FE_TOWARDZERO};
+  const unsigned rc=(c.x87_control>>10)&3u;
+  std::fesetround(op==CarsX87Native::fscale?rounds[rc]:FE_TONEAREST);
   long double result{};
   switch(op){
    case CarsX87Native::fscale:
@@ -936,8 +940,32 @@ inline void cars_x87_native(X86Context& c,CarsX87Native op) {
   if(!(flags&1u)&&(cars_x87_denormal(a)||(two&&cars_x87_denormal(b))))flags|=2u;
   // Intel transcendental results use extended precision regardless of PC.
   extF80_roundingPrecision=80;softfloat_exceptionFlags=0;
-  const auto out=from_quad(result);
-  const unsigned conversion=cars_soft_flags(softfloat_exceptionFlags);
+  auto out=from_quad(result);
+  unsigned conversion=cars_soft_flags(softfloat_exceptionFlags);
+  // Intel's indefinite value for invalid operations with non-NaN operands.
+  if((flags&1u)&&!cars_x87_nan(a)&&(!two||!cars_x87_nan(b)))
+   out=cars_x87_from_raw(0xc000000000000000ull,0xffffu);
+  if(op==CarsX87Native::fscale&&(flags&8u)&&std::isfinite(x)&&std::isfinite(y)){
+   const bool neg=std::signbit(x);
+   if(rc==3||(rc==1&&!neg)||(rc==2&&neg))
+    out=cars_x87_from_raw(0xffffffffffffffffull,std::uint16_t(0x7ffeu|(neg?0x8000u:0u)));
+  }
+  // For tiny nonzero sin inputs the true magnitude is strictly below the
+  // operand, even when binary128 cannot represent the correction.
+  if(op==CarsX87Native::fsin&&std::isfinite(x)&&x!=0&&std::fabs(x)<0x1p-100L){
+   auto raw=cars_x87_raw(a);const bool neg=(raw.exp&0x8000u)!=0;
+   const bool toward_zero=rc==3||(rc==1&&!neg)||(rc==2&&neg);
+   if(toward_zero){
+    const auto exponent=raw.exp&0x7fffu;
+    if(exponent&&raw.sig==0x8000000000000000ull){
+     raw.exp=std::uint16_t((raw.exp&0x8000u)|(exponent-1));
+     raw.sig=exponent==1?0x7fffffffffffffffull:0xffffffffffffffffull;
+    }else --raw.sig;
+   }
+   out=cars_x87_from_raw(raw.sig,raw.exp);
+   flags|=32u;if((raw.exp&0x7fffu)==0)flags|=16u;
+   conversion=0;
+  }
   bool up=false;
   if(conversion&32u){
    const auto mode=softfloat_roundingMode;softfloat_roundingMode=softfloat_round_minMag;

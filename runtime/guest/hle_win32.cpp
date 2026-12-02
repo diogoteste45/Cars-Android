@@ -44,14 +44,20 @@ std::string cstr(std::uint8_t* b, u32 a, std::size_t max = 256) {
 }
 bool valid_buffer(u32 a,std::size_t n);
 bool registry_string(std::uint8_t* b,u32 p,std::string& s);
+std::string file_name(std::uint8_t* b,u32 a,bool wide);
 void file_fail(X86Context&,std::uint8_t*,u32,unsigned,u32);
-void CreateWindowExA(X86Context& c,std::uint8_t* b){
+void create_window_ex(X86Context& c,std::uint8_t* b,bool wide){
     const auto cls=arg(c,b,1),name=arg(c,b,2),style=arg(c,b,3);
     std::string key,title;
     if(cls&&cls<=0xffff){
         for(const auto& [n,v]:rt().window_classes)if(v.atom==cls){key=n;break;}
-    }else if(!cls||!registry_string(b,cls,key))return file_fail(c,b,87,12,0);
-    if(!registry_string(b,name,title))return file_fail(c,b,87,12,0);
+    }else {
+        if(!cls)return file_fail(c,b,87,12,0);
+        if(wide){if(!valid_buffer(cls,2))return file_fail(c,b,87,12,0);key=file_name(b,cls,true);}
+        else if(!registry_string(b,cls,key))return file_fail(c,b,87,12,0);
+    }
+    if(wide){if(name){if(!valid_buffer(name,2))return file_fail(c,b,87,12,0);title=file_name(b,name,true);}}
+    else if(!registry_string(b,name,title))return file_fail(c,b,87,12,0);
     key=lower(key);
     const auto cl=rt().window_classes.find(key);
     const auto proc=cl==rt().window_classes.end()?0:cl->second.procedure;
@@ -88,6 +94,8 @@ void CreateWindowExA(X86Context& c,std::uint8_t* b){
     if(rt().trace)std::cerr<<"[WINDOW] created "<<key<<" "<<w<<"x"<<h<<" hwnd="<<g<<"\n";
     ret(c,b,g,12);
 }
+void CreateWindowExA(X86Context& c,std::uint8_t* b){create_window_ex(c,b,false);}
+void CreateWindowExW(X86Context& c,std::uint8_t* b){create_window_ex(c,b,true);}
 void Sleep(X86Context& c, std::uint8_t* b) {
     const auto ms=arg(c,b,0);
     if(rt().sleep_thread){ret(c,b,0,1);rt().sleep_thread(c,ms);return;}
@@ -1821,12 +1829,15 @@ void LoadIconA(X86Context& c,std::uint8_t* b){
     if(rt().trace)std::cerr<<"[RESOURCE] LoadIconA id="<<id<<" handle="<<it->second<<"\n";
     ret(c,b,it->second,2);
 }
-void RegisterClassExA(X86Context& c,std::uint8_t* b){
+void register_class_ex(X86Context& c,std::uint8_t* b,bool wide){
     const auto p=arg(c,b,0);
     if(!valid_buffer(p,48)||cars_load32(b,p)!=48)return file_fail(c,b,87,1);
     const auto proc=cars_load32(b,p+8),instance=cars_load32(b,p+20),name=cars_load32(b,p+40);
     std::string key;
-    if(!proc||!valid_buffer(proc,1)||!name||!registry_string(b,name,key)||key.empty())return file_fail(c,b,87,1);
+    if(!proc||!valid_buffer(proc,1)||!name)return file_fail(c,b,87,1);
+    if(wide){if(!valid_buffer(name,2))return file_fail(c,b,87,1);key=file_name(b,name,true);}
+    else if(!registry_string(b,name,key))return file_fail(c,b,87,1);
+    if(key.empty())return file_fail(c,b,87,1);
     key=lower(key);
     if(rt().window_classes.contains(key)||key=="static")return file_fail(c,b,1410,1);
     if(rt().next_class_atom>0xffff)return file_fail(c,b,8,1);
@@ -1835,6 +1846,8 @@ void RegisterClassExA(X86Context& c,std::uint8_t* b){
     if(rt().trace)std::cerr<<"[WINDOW] registered "<<key<<" proc=0x"<<std::hex<<proc<<std::dec<<"\n";
     ret(c,b,atom,1);
 }
+void RegisterClassExA(X86Context& c,std::uint8_t* b){register_class_ex(c,b,false);}
+void RegisterClassExW(X86Context& c,std::uint8_t* b){register_class_ex(c,b,true);}
 void DefWindowProcA(X86Context& c,std::uint8_t* b){
     const auto hwnd=arg(c,b,0),msg=arg(c,b,1);
     if(!rt().hwnds.contains(hwnd))return file_fail(c,b,1400,4);
@@ -2429,6 +2442,67 @@ void IsProcessorFeaturePresent(X86Context& c,std::uint8_t* b){
     // host ARM instructions or unvalidated guest SIMD capabilities.
     const auto feature=arg(c,b,0);
     ret(c,b,(feature==3||feature==8)?1u:0u,1);
+}
+// Enumerate the actual locale profile implemented by the guest runtime.
+void EnumSystemLocalesA(X86Context& c,std::uint8_t* b){
+    const auto callback=arg(c,b,0),flags=arg(c,b,1);
+    if(!callback||(flags!=1&&flags!=2)||!rt().guest_callback||!valid_buffer(callback,1))
+        return file_fail(c,b,87,2);
+    if(c.esp<16||!valid_buffer(c.esp-16,16))return file_fail(c,b,87,2);
+    auto nested=c;nested.esp-=16;
+    std::memcpy(b+nested.esp,"00000409",9);
+    const std::array<u32,1> args{nested.esp};
+    rt().guest_callback(nested,callback,args);
+    return ret(c,b,1,2);
+}
+void GetVolumeInformationA(X86Context& c,std::uint8_t* b){
+    const auto root=arg(c,b,0),label=arg(c,b,1),labelcap=arg(c,b,2),serial=arg(c,b,3),
+        maxname=arg(c,b,4),features=arg(c,b,5),fsname=arg(c,b,6),fscap=arg(c,b,7);
+    std::string name;
+    if(!registry_string(b,root,name))return file_fail(c,b,87,8);
+    std::replace(name.begin(),name.end(),'/','\\');
+    if(root&&lower(name)!="c:\\")return file_fail(c,b,15,8);
+    constexpr char volume[]="Cars",fs[]="CARSFS";
+    if((label&&(labelcap<sizeof(volume)||!valid_buffer(label,sizeof(volume))))||
+       (fsname&&(fscap<sizeof(fs)||!valid_buffer(fsname,sizeof(fs))))||
+       (serial&&!valid_buffer(serial,4))||(maxname&&!valid_buffer(maxname,4))||
+       (features&&!valid_buffer(features,4)))return file_fail(c,b,87,8);
+    struct statvfs info{};
+    if(statvfs(rt().game_root.c_str(),&info)!=0)return file_fail(c,b,file_error(errno),8);
+    if(label)std::memcpy(b+label,volume,sizeof(volume));
+    if(fsname)std::memcpy(b+fsname,fs,sizeof(fs));
+    // Stable identity of the isolated virtual filesystem, not the host disk.
+    if(serial)cars_store32(b,serial,0x43415253);
+    if(maxname)cars_store32(b,maxname,static_cast<u32>(std::min<unsigned long>(info.f_namemax,255)));
+    if(features)cars_store32(b,features,2u); // case-preserved names
+    ret(c,b,1,8);
+}
+void AdjustWindowRectEx(X86Context& c,std::uint8_t* b){
+    const auto rect=arg(c,b,0),style=arg(c,b,1),menu=arg(c,b,2),ex=arg(c,b,3);
+    if(!valid_buffer(rect,16))return file_fail(c,b,87,4);
+    // The Android surface is borderless; no host decorations or menus exist.
+    // Reject requested non-client decorations instead of inventing geometry.
+    if(menu||(style&0x00c40000u)||(ex&0x00000300u))return file_fail(c,b,120,4);
+    ret(c,b,1,4);
+}
+void ChangeDisplaySettingsA(X86Context& c,std::uint8_t* b){
+    const auto p=arg(c,b,0),flags=arg(c,b,1);
+    if(flags&~6u)return ret(c,b,0xfffffffeu,2);
+    if(!p){
+        if(!(flags&2u)){rt().desktop.width=640;rt().desktop.height=480;rt().desktop.work_area={0,0,640,480};}
+        return ret(c,b,0,2);
+    }
+    if(!valid_buffer(p,156)||cars_load_n(b,p+36,2)<156)return ret(c,b,0xfffffffbu,2);
+    const auto fields=cars_load32(b,p+40);
+    if(fields&~0x005c0000u)return ret(c,b,0xfffffffbu,2);
+    const auto width=(fields&0x80000u)?cars_load32(b,p+108):rt().desktop.width;
+    const auto height=(fields&0x100000u)?cars_load32(b,p+112):rt().desktop.height;
+    const auto bits=(fields&0x40000u)?cars_load32(b,p+104):32;
+    const auto freq=(fields&0x400000u)?cars_load32(b,p+120):60;
+    if(width<320||height<200||width>4096||height>4096||(bits!=16&&bits!=32)||freq>240)
+        return ret(c,b,0xfffffffeu,2);
+    if(!(flags&2u)){rt().desktop.width=width;rt().desktop.height=height;rt().desktop.work_area={0,0,width,height};}
+    ret(c,b,0,2);
 }
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace

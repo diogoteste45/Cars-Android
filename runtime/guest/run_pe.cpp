@@ -14,10 +14,10 @@
 #include <iostream>
 #include <string_view>
 #include <filesystem>
+#include <unistd.h>
 #ifndef __ANDROID__
 #include <cerrno>
 #include <signal.h>
-#include <unistd.h>
 #endif
 
 namespace {

@@ -93,6 +93,10 @@ int main() {
             expected=3;
         } else if(key.ends_with("!getdiskfreespaceexa")) {
             expected=1;
+        } else if(key.ends_with("!enumsystemlocalesa")||key.ends_with("!registerclassexw")||key.ends_with("!createwindowexw")||key.ends_with("!adjustwindowrectex")||key.ends_with("!changedisplaysettingsa")) {
+            expected=0;
+        } else if(key.ends_with("!getvolumeinformationa")) {
+            expected=1;
         } else if(key.ends_with("!virtualalloc")||key.ends_with("!virtualfree")||key.ends_with("!virtualprotect")||key.ends_with("!virtualquery")||key.ends_with("!deletefilea")||key.ends_with("!isprocessorfeaturepresent")) {
             expected=0; // invalid parameters or unsupported guest feature
         } else if(key.ends_with("!createdirectorya")||key.ends_with("!removedirectorya")) {

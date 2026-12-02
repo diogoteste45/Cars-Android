@@ -144,7 +144,7 @@ def replay(directory,runner,families):
                 ok=a is not None and len(a)==len(e) and a[0]==e[0] and (a[1]^e[1])&m==0 and (a[2]^e[2])&v["status_mask"]==0 and a[3:]==e[3:]
             if not ok:
                 errors[v["name"]]+=1
-                if len(examples)<8:examples.append({"name":v["name"],"input":v["i"],"native":e,"actual":a})
+                if len(examples)<256:examples.append({"name":v["name"],"input":v["i"],"native":e,"actual":a})
         print(f"{family}: {len(vectors)-sum(errors.values())}/{len(vectors)} match; guest #DE vectors {faults}; divergences {dict(errors)}",flush=True)
         for ex in examples:print(json.dumps(ex),flush=True)
         failed|=bool(errors)
