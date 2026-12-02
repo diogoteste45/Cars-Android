@@ -25,7 +25,7 @@ def as_words(data):
     return list(struct.unpack("<4I",data))
 def d64(x):
     return int.from_bytes(struct.pack("<d",x),"little")
-def generate_inputs(family):
+def generate_inputs(family, instruction_forms=None):
     rng=random.Random(0x61087)
     edges=[0,1,0xffffffff,0x80000000,0x7fffffff,0x8000,0x7fff,0xff,0x80,0x7f]
     bitwise=set("movss movaps movups movd movq movsd movdqa movdqu movlps movhps xorps andps orps andnps pxor paddd unpcklps shufps movapd movupd movlpd movhpd andpd orpd xorpd andnpd pcmpeqd pmovmskb psubd psubq pmaxsw cvtdq2pd paddb psubb pcmpeqb pcmpeqw unpcklpd unpckhpd psrlq psllq pshufd pextrw pinsrw".split())
@@ -33,7 +33,7 @@ def generate_inputs(family):
     scalar_edge=[0,0x80000000,0x00000001,0x007fffff,0x00800000,0x7f800000,0xff800000,0x7fc00001,0x7f800001,0x4f000000,0xcf000000,0x7f7fffff]
     double_edge=[0,0x8000000000000000,1,0xfffffffffffff,0x10000000000000,0x7ff0000000000000,0xfff0000000000000,0x7ff8000000000001,0x7ff0000000000001,0x41e0000000000000,0xc1e0000000000000,0x7fefffffffffffff]
     ext_edges=[(0,0),(0,0x8000),(1,0),(1,0x8000),(0x8000000000000000,0x3fff),(0x8000000000000000,0xbfff),(0x8000000000000000,0x7fff),(0x8000000000000000,0xffff),(0xc000000000000001,0x7fff),(0x8000000000000001,0x7fff),(0xffffffffffffffff,0x7ffe),(0x8000000000000000,1)]
-    for i,(name,code,width) in enumerate(forms(family)):
+    for i,(name,code,width) in enumerate(forms(family) if instruction_forms is None else instruction_forms):
         for j in range(160 if family=="alu" else 96 if family=="x87" else 64):
             flags=rng.getrandbits(12)&MASK
             if family=="alu":
@@ -90,6 +90,8 @@ def generate_inputs(family):
                 data=d64(rng.randint(-32,32)/16)
                 if name=="fild" or name.startswith("fi"):data=rng.getrandbits(64)
                 if name=="fldcw":data=cw
+                if name in {"fldenv","frstor"}:data=0x037f | ((top << 11) << 32)
+                if name=="fbld":data=0x1234567890123456
                 # TOP, exception flags and defined x87 conditions. C1 is checked on
                 # ordinary rounded arithmetic; transcendental C2 is checked for range.
                 sm=0x383f
