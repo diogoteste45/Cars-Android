@@ -1,6 +1,6 @@
 # Cars AOT migration — milestone 1
 
-Decision: Cars first, AOT only for the real game, keep existing DFDRecomp, dual DXVK. Diagnostic Unicorn remains a separate build, never a fallback in AOT.
+Decision: Cars first, AOT only for the real game, keep existing DFDRecomp, dual DXVK. All supported builds are AOT only; no Unicorn diagnostics or fallback.
 
 ## Implemented
 - CMake AOT mode includes generated units and does not build/link Unicorn.
@@ -28,3 +28,6 @@ Pinned original 1.9.2b source c8dc91f (zlib, mirror misyltoad/dxvk-native), repr
 
 ## Legacy build regression
 CI run 46751793074 compiled and audited the AOT fixture successfully, but legacy DXVK compilation stopped at the incompatible NDK Vulkan Android header (VkFormatFeatureFlags2). Use the exact Khronos Vulkan-Headers v1.2.182 Android header matching the bundled core, preserve Apache-2.0 license, and give the legacy ELF a distinct SONAME verified by llvm-readelf. Mock D3D9 CreateWindowExA test now installs the GuestSpace mapping callback before validating guest strings. Both corrections require new CI results; x87 remains pending.
+
+## AOT-only enforcement
+The Android launcher and host runner compile generated units only. Public CI builds only a synthetic fixture, and package audits reject Unicorn symbols and dependencies. The old mixed-mode benchmark is retired; native hardware golden tests remain mandatory. Commercial input and generated outputs stay local. Gameplay remains unverified.

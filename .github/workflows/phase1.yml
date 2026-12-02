@@ -26,13 +26,6 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Testar
         run: ctest --test-dir build -C Release --output-on-failure
-      - name: Comparar instruções do CRT com Unicorn
-        if: runner.os == 'Linux'
-        run: |
-          python3 -m venv "$RUNNER_TEMP/cars-venv"
-          "$RUNNER_TEMP/cars-venv/bin/pip" install unicorn==2.1.4
-          "$RUNNER_TEMP/cars-venv/bin/python" tests/codegen_memory_flags.py "$(find build -type f -name codegen_run -print -quit)"
-      # New ALU/SSE/x87 differential gates run in native-golden.yml; legacy Unicorn CRT tests stay.
       - name: Conferir contratos dos imports Win32
         if: runner.os == 'Linux'
         run: |
@@ -83,7 +76,7 @@ jobs:
 
   cars-bringup:
     if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[cars-probe]'))) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/Cars-Android'
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[cars-probe]'))) && github.ref == 'refs/heads/cars-marco-1-crt' && github.repository == 'diogoteste45/Cars-Android' && github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -152,7 +145,7 @@ jobs:
       - name: Preparar DXVK e ambiente sem monitor
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsdl2-dev mesa-vulkan-drivers xvfb xauth libunicorn-dev
+          sudo apt-get install -y libsdl2-dev mesa-vulkan-drivers xvfb xauth
           mkdir -p "$RUNNER_TEMP/dxvk-cars"
           curl -fsSL --retry 3 https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-native-3.1.1-steamrt-sniper.tar.gz -o "$RUNNER_TEMP/dxvk-cars/archive.tar.gz"
           echo "506fa1ea5bb6ce9a89e11436f7ab5191bc0196e8a577e0cf0b16a45bbc9991b7  $RUNNER_TEMP/dxvk-cars/archive.tar.gz" | sha256sum -c
@@ -168,7 +161,7 @@ jobs:
           test -n "$lib" && test -n "$icd"
           modo=()
           if [[ "$LENIENT_IMPORTS" == true ]]; then modo+=(--lenient-imports); fi
-          xvfb-run -a env VK_DRIVER_FILES="$icd" CXX=clang++ CARS_CPU_UNICORN=1 CARS_MEASURE_THUNKS=1 CARS_WINMAIN_VA=0x59D7D0 CARS_WINMAIN_CALLSITE=0x691068 \
+          xvfb-run -a env VK_DRIVER_FILES="$icd" CXX=clang++ CARS_MEASURE_THUNKS=1 CARS_WINMAIN_VA=0x59D7D0 CARS_WINMAIN_CALLSITE=0x691068 \
             python3 tools/follow_startup.py --rounds 1 --config "$RUNNER_TEMP/cars-ci.toml" --out "$RUNNER_TEMP/cars-startup.zip" -- \
             bash tools/bringup.sh "$RUNNER_TEMP/cars-input/Cars.exe" \
               --carsrecomp "$PWD/build/carsrecomp" --timeout 240 --jobs 2 --run --probe-startup \

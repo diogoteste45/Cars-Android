@@ -1,4 +1,4 @@
-name: APK Cars local (Unicorn ARM64)
+name: APK Cars AOT ARM64 (DXVK Native)
 on:
   workflow_dispatch:
   push:
@@ -11,7 +11,8 @@ on:
       - android/third_party/**
       - runtime/graphics/**
       - tests/poc/mock/**
-      - cmake/Unicorn.cmake
+      - cmake/SoftFloat.cmake
+      - tools/recompiler/**
       - .github/workflows/cars-local-apk.yml
 permissions:
   contents: read
@@ -40,8 +41,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build pkg-config glslang-tools
           python3 -m pip install --user "meson==1.9.1"
-          git clone --depth 1 --branch 2.1.4 https://github.com/unicorn-engine/unicorn.git "$RUNNER_TEMP/unicorn"
-          test "$(git -C "$RUNNER_TEMP/unicorn" rev-parse HEAD)" = 8028ec436f2d9376525352dd38ed9ed6b9f6be10
       - name: Generate synthetic fixture
         run: |
           cmake -S . -B build -DCARS_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
@@ -139,13 +138,6 @@ jobs:
           curl -fsSL --retry 3 https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/panvk-kbase-v0.1.0-rc3-lowmem/libvulkan_panfrost-android-aarch64.so -o apk-work/assets/drivers/panvk/libvulkan_panfrost.so
           echo 'f550a0066d7c3cd1afbb9be0f84d643f6dc2ccf73f8f369216217593f2a0a187  apk-work/assets/drivers/panvk/libvulkan_panfrost.so' | sha256sum -c
           printf '%s\n' 'PanVK Kbase RC3 lowmem (Mesa 5a07217f); source and licensing: https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v0.1.0-rc3-lowmem' > apk-work/assets/drivers/panvk/SOURCE.txt
-      - name: Compile DXVK game launcher without game files
-        run: |
-          legacy=()
-          if [ "${{ steps.legacy.outcome }}" = success ]; then
-            legacy=(--legacy-dxvk "$PWD/apk-work/payload/lib/arm64-v8a/libdxvk_d3d9_legacy.so" --legacy-license "$PWD/apk-work/assets/LICENSE-DXVK-LEGACY.txt")
-          fi
-          python3 android/cars-probe/build.py --exe "$RUNNER_TEMP/fixture.exe" --recompiler "$PWD/build/carsrecomp" --ndk "$ANDROID_HOME/ndk/28.2.13676358" --build-tools "$ANDROID_HOME/build-tools/35.0.0" --android-jar "$ANDROID_HOME/platforms/android-35/android.jar" --unicorn-source "$RUNNER_TEMP/unicorn" --out "$RUNNER_TEMP/cars-apk" --dxvk-source "$PWD/apk-work/dxvk" --graphics-payload "$PWD/apk-work/payload" --graphics-assets "$PWD/apk-work/assets" --jobs 2 "${legacy[@]}"
       - name: Compile and audit synthetic static ARM64 APK (no Unicorn)
         run: |
           legacy=()
@@ -161,9 +153,3 @@ jobs:
       - name: Require legacy backend for the dual-renderer milestone
         if: always()
         run: test "${{ steps.legacy.outcome }}" = success
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Cars-DXVK-Native-Unicorn-ARM64
-          path: ${{ runner.temp }}/cars-apk/CarsRecomp-Cars-Diagnostico-ARM64.apk
-          if-no-files-found: error

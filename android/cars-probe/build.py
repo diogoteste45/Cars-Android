@@ -20,8 +20,7 @@ def main():
     p.add_argument('--android-jar', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--ecj', type=Path, help='Compilador ECJ opcional, usado se javac não estiver instalado')
-    p.add_argument('--unicorn-source', type=Path)
-    p.add_argument('--aot', action='store_true', help='Compile generated code without Unicorn')
+    p.add_argument('--aot', action='store_true', default=True, help='Compatibility flag; AOT is always enabled')
     p.add_argument('--private-game', action='store_true', help='Local AOT only; never upload output')
     p.add_argument('--config', type=Path)
     p.add_argument('--legacy-dxvk', type=Path, help='Optional locally built Android ABI-compatible DXVK 1.9.2b .so')
@@ -47,8 +46,6 @@ def main():
             p.error('Proprietary game builds are local only, never in hosted CI')
     elif exe.name != 'fixture.exe':
         p.error('CI accepts only the synthetic fixture.exe')
-    if not a.aot and not a.unicorn_source:
-        p.error('Diagnostic build requires --unicorn-source')
     if bool(a.legacy_dxvk) != bool(a.legacy_license):
         p.error('Supply both --legacy-dxvk and --legacy-license')
     out.mkdir(parents=True, exist_ok=True)
@@ -63,8 +60,7 @@ def main():
         '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-30', '-DANDROID_STL=c++_static',
         '-DCARS_GENERATED_DIR=' + str(gen), '-DCMAKE_BUILD_TYPE=Release',
         '-DCARS_DXVK_SOURCE=' + str(a.dxvk_source.resolve()),
-        '-DCARS_AOT_ONLY=' + ('ON' if a.aot else 'OFF'),
-        '-DCARS_UNICORN_SOURCE=' + (str(a.unicorn_source.resolve()) if a.unicorn_source else ''))
+        '-DCARS_AOT_ONLY=ON', '-DCARS_ENABLE_UNICORN=OFF', '-DCARS_UNICORN_ONLY=OFF', '-DCARS_UNICORN_SOURCE=')
     run('cmake', '--build', out / 'native', '--parallel', a.jobs)
     classes, payload = out / 'classes', out / 'payload'
     if classes.exists():
@@ -111,11 +107,16 @@ def main():
             p.error('Legacy backend lacks Android WSI ABI: ' + ', '.join(sorted(required-exported)))
         shutil.copyfile(a.legacy_dxvk, lib.parent / 'libdxvk_d3d9_legacy.so')
         shutil.copyfile(a.legacy_license, payload / 'assets/LICENSE-DXVK-LEGACY.txt')
-    if a.aot:
-        nm = ndk / 'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm'
-        symbols = subprocess.check_output([str(nm), str(lib)], text=True)
-        if '__imp__sub_' not in symbols or ' uc_emu_start' in symbols:
-            p.error('AOT audit failed: missing generated symbols or Unicorn linked')
+    nm = ndk / 'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm'
+    readelf = nm.with_name('llvm-readelf')
+    symbols = subprocess.check_output([str(nm), str(lib)], text=True)
+    if '__imp__sub_' not in symbols:
+        p.error('AOT audit failed: missing generated symbols')
+    for so in lib.parent.glob('*.so'):
+        deps = subprocess.check_output([str(readelf), '-d', str(so)], text=True)
+        syms = subprocess.check_output([str(nm), str(so)], text=True, stderr=subprocess.DEVNULL)
+        if 'unicorn' in so.name.lower() or 'unicorn' in deps.lower() or any(line.split() and line.split()[-1].split('@')[0] in {'uc_emu_start', 'uc_open', 'uc_mem_map', 'uc_hook_add'} for line in syms.splitlines()):
+            p.error('AOT audit failed: CPU emulator detected in ' + so.name)
     run(ndk / 'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip', '--strip-unneeded', lib)
     license_file = out / "native/SoftFloat-LICENSE.txt"
     if license_file.is_file():
@@ -124,10 +125,6 @@ def main():
         shutil.copyfile(license_file, notice)
     notices = payload / "assets/licenses"
     notices.mkdir(parents=True, exist_ok=True)
-    if not a.aot:
-        for f in a.unicorn_source.glob("COPYING*"):
-            if f.is_file(): shutil.copyfile(f, notices / ("Unicorn-" + f.name))
-        (notices / "Unicorn-SOURCE.txt").write_text("Unicorn 2.1.4 (GPL-2.0) source: https://github.com/unicorn-engine/unicorn/tree/8028ec436f2d9376525352dd38ed9ed6b9f6be10\nIntegration source in this repository.\n", encoding="utf-8")
     with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED) as archive:
         for f in payload.rglob('*'):
             if f.is_file():
@@ -138,7 +135,7 @@ def main():
         run('keytool', '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android',
             '-alias', 'androiddebugkey', '-dname', 'CN=CarsRecomp Development',
             '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000')
-    apk = out / ('CarsRecomp-AOT-ARM64.apk' if a.aot else 'CarsRecomp-Cars-Diagnostico-ARM64.apk')
+    apk = out / 'CarsRecomp-AOT-ARM64.apk'
     run(bt / 'apksigner', 'sign', '--ks', key, '--ks-pass', 'pass:android',
         '--key-pass', 'pass:android', '--out', apk, aligned)
     run(bt / 'apksigner', 'verify', '--verbose', apk)
