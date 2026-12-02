@@ -195,7 +195,12 @@ class UnicornCpu {
     <<" last_error=0x"<<a.last_error<<" esp_before=0x"<<a.esp_before<<" esp_after=0x"<<a.esp_after<<std::dec<<'\n';
   }
  }
+ Clock::time_point measurement_deadline=Clock::time_point::max();
  void check_stop(){
+  if(measure_exec&&Clock::now()>=measurement_deadline){
+   std::cerr<<"[MEASURE-STOP] wall-clock measurement window completed presents="<<rt.presents<<"\n";
+   throw GuestExit{124};
+  }
   if(rt.window){const auto reason=rt.window->stop_reason();if(reason){std::cerr<<"[STOP] Android request="<<reason<<"\n";throw GuestExit{reason};}}
  }
  std::uint64_t normal_calls=0;
@@ -300,6 +305,11 @@ public:
    }
    if(std::getenv("CARS_MEASURE_EXEC")){
     measure_exec=true;measured_start=std::chrono::steady_clock::now();
+    if(const char* value=std::getenv("CARS_MEASURE_SECONDS")){
+     char* endptr=nullptr;const auto seconds=std::strtol(value,&endptr,10);
+     if(endptr==value||*endptr||seconds<1||seconds>3600)throw std::runtime_error("Invalid CARS_MEASURE_SECONDS");
+     measurement_deadline=measured_start+std::chrono::seconds(seconds);
+    }
     region_instructions.resize(rt.code_regions.size());region_entries.resize(rt.code_regions.size());
     check(uc_hook_add(uc,&measure_code_hook,UC_HOOK_CODE,reinterpret_cast<void*>(&measure_instruction),this,1,0),"section measurement hook");
     check(uc_hook_add(uc,&measure_write_hook,UC_HOOK_MEM_WRITE,reinterpret_cast<void*>(&measure_write),this,1,0),"section write classification hook");
