@@ -714,6 +714,23 @@ int main() {
         assert(invoke("closehandle",{handle})==1);
         runtime.threads_by_tid.clear();
     }
+    // VM reservation/commit/query/decommit/release and invalid ranges.
+    {
+        runtime.vm_apply=[](u32 address,u32 size,u32){return address>=Runtime::vm_begin&&std::uint64_t(address)+size<=Runtime::vm_end;};
+        const auto p=invoke("virtualalloc",{0,8192,0x2000,4});assert(p==Runtime::vm_begin);
+        assert(!runtime.vm_mapped(p,1));
+        assert(invoke("virtualalloc",{p,4096,0x1000,4})==p);
+        assert(runtime.vm_mapped(p,4096)&&!runtime.vm_mapped(p,4097));
+        assert(invoke("virtualquery",{p,0x11100,28})==28);
+        assert(cars_load32(b,0x11110)==0x1000&&cars_load32(b,0x11114)==4);
+        assert(invoke("virtualprotect",{p,4096,2,0x11120})==1&&cars_load32(b,0x11120)==4);
+        assert(invoke("virtualfree",{p,4096,0x4000})==1&&!runtime.vm_mapped(p,1));
+        assert(invoke("virtualfree",{p,0,0x8000})==1&&runtime.vm_allocations.empty());
+        assert(invoke("virtualalloc",{0x400000,4096,0x3000,4})==0);
+        assert(invoke("isprocessorfeaturepresent",{3})==1&&invoke("isprocessorfeaturepresent",{8})==1);
+        assert(invoke("isprocessorfeaturepresent",{10})==0);
+        runtime.vm_apply={};
+    }
     // Optional movie backend: explicit failure and stdcall ABI, no fake handles.
     {
         auto bink=[&](const char* name,std::initializer_list<u32> args){

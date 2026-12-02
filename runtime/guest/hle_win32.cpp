@@ -2290,6 +2290,132 @@ void BinkCloseUnavailable(X86Context& c,std::uint8_t* b){
     if(arg(c,b,0))throw std::runtime_error("BinkClose: no valid Bink handle exists");
     ret(c,b,0,1);
 }
+// The private VM arena uses host-page granularity (16 KiB on some Android
+// devices). Unsupported protection modifiers and external fixed ranges fail.
+bool vm_protection(u32 p){return p==1||p==2||p==4||p==0x10||p==0x20||p==0x40;}
+auto vm_find(u32 start,u32 size){
+    auto it=rt().vm_allocations.upper_bound(start);
+    if(it==rt().vm_allocations.begin())return rt().vm_allocations.end();
+    --it;
+    return std::uint64_t(start)+size<=std::uint64_t(it->first)+it->second.size?it:rt().vm_allocations.end();
+}
+void VirtualAlloc(X86Context& c,std::uint8_t* b){
+    const u32 requested=arg(c,b,0),bytes=arg(c,b,1),type=arg(c,b,2),protect=arg(c,b,3),page=rt().vm_page_size;
+    if(!bytes||!vm_protection(protect)||!rt().vm_apply||(type!=0x1000&&type!=0x2000&&type!=0x3000))
+        return file_fail(c,b,87,4);
+    const bool reserve=(type&0x2000)||!requested;
+    u32 start=requested?(requested&~(reserve?65535u:page-1)):Runtime::vm_begin;
+    auto length=(std::uint64_t(bytes)+(requested?requested-start:0)+page-1)&~std::uint64_t(page-1);
+    if(length>Runtime::vm_end-Runtime::vm_begin)return file_fail(c,b,8,4);
+    const u32 size=static_cast<u32>(length);
+    auto& map=rt().vm_allocations;
+    if(reserve&&!requested){
+        for(const auto& [lo,region]:map){
+            if(std::uint64_t(start)+size<=lo)break;
+            start=static_cast<u32>((std::uint64_t(lo)+region.size+65535)&~65535ull);
+        }
+    }
+    if(start<Runtime::vm_begin||std::uint64_t(start)+size>Runtime::vm_end)return file_fail(c,b,487,4);
+    auto it=map.end();
+    if(reserve){
+        auto next=map.lower_bound(start);
+        if((next!=map.end()&&std::uint64_t(start)+size>next->first)||
+           (next!=map.begin()&&std::uint64_t(std::prev(next)->first)+std::prev(next)->second.size>start))
+            return file_fail(c,b,487,4);
+        it=map.emplace(start,Runtime::VmAllocation{size,protect,{}}).first;
+    }else{
+        it=vm_find(start,size);if(it==map.end())return file_fail(c,b,487,4);
+    }
+    if(type&0x1000){
+        // Recommit preserves existing pages and their protection.
+        for(u32 p=start;p<start+size;p+=page){
+            if(it->second.pages.contains(p))continue;
+            if(!rt().vm_apply(p,page,protect)){
+                if(reserve){rt().vm_apply(start,size,0);map.erase(it);}
+                return file_fail(c,b,8,4);
+            }
+            it->second.pages.emplace(p,protect);
+        }
+    }
+    ret(c,b,start,4);
+}
+void VirtualFree(X86Context& c,std::uint8_t* b){
+    const u32 address=arg(c,b,0),bytes=arg(c,b,1),type=arg(c,b,2),page=rt().vm_page_size;
+    auto& map=rt().vm_allocations;
+    if(!rt().vm_apply||!address)return file_fail(c,b,87,3);
+    if(type==0x8000){
+        auto it=map.find(address);
+        if(bytes||it==map.end())return file_fail(c,b,487,3);
+        if(!rt().vm_apply(address,it->second.size,0))return file_fail(c,b,8,3);
+        map.erase(it);return ret(c,b,1,3);
+    }
+    if(type!=0x4000)return file_fail(c,b,87,3);
+    const auto start=address&~(page-1);
+    auto length=(std::uint64_t(bytes)+address-start+page-1)&~std::uint64_t(page-1);
+    auto it=vm_find(start,1);
+    if(it==map.end())return file_fail(c,b,487,3);
+    if(!bytes){if(address!=it->first)return file_fail(c,b,87,3);length=it->second.size;}
+    if(length>0xffffffffu||vm_find(start,static_cast<u32>(length))!=it)return file_fail(c,b,487,3);
+    const auto size=static_cast<u32>(length);
+    if(!rt().vm_apply(start,size,0))return file_fail(c,b,8,3);
+    for(u32 p=start;p<start+size;p+=page)it->second.pages.erase(p);
+    ret(c,b,1,3);
+}
+void VirtualProtect(X86Context& c,std::uint8_t* b){
+    const u32 address=arg(c,b,0),bytes=arg(c,b,1),protect=arg(c,b,2),old=arg(c,b,3),page=rt().vm_page_size;
+    const auto start=address&~(page-1);
+    const auto length=(std::uint64_t(bytes)+address-start+page-1)&~std::uint64_t(page-1);
+    if(!bytes||!valid_buffer(old,4)||!vm_protection(protect)||!rt().vm_apply||length>0xffffffffu)return file_fail(c,b,87,4);
+    const auto size=static_cast<u32>(length);auto it=vm_find(start,size);
+    if(it==rt().vm_allocations.end())return file_fail(c,b,487,4);
+    for(u32 p=start;p<start+size;p+=page)if(!it->second.pages.contains(p))return file_fail(c,b,487,4);
+    const auto previous=it->second.pages.at(start);
+    // Write the output while the caller's buffer is still writable.
+    cars_store32(b,old,previous);
+    if(!rt().vm_apply(start,size,protect))return file_fail(c,b,87,4);
+    for(u32 p=start;p<start+size;p+=page)it->second.pages.at(p)=protect;
+    ret(c,b,1,4);
+}
+void VirtualQuery(X86Context& c,std::uint8_t* b){
+    const u32 address=arg(c,b,0),out=arg(c,b,1),len=arg(c,b,2),page=rt().vm_page_size;
+    if(len<28||!valid_buffer(out,28)||address>=guest_max_address)return file_fail(c,b,87,3);
+    const u32 start=address&~(page-1);u32 end=0,allocation=0,initial=0,state=0x10000,protect=0,type=0;
+    auto it=vm_find(start,1);
+    if(it!=rt().vm_allocations.end()){
+        allocation=it->first;initial=it->second.initial_protection;type=0x20000;
+        auto protection=[&](u32 p){auto pg=it->second.pages.find(p);return pg==it->second.pages.end()?0u:pg->second;};
+        protect=protection(start);state=protect?0x1000:0x2000;end=start+page;
+        while(end<allocation+it->second.size&&protection(end)==protect)end+=page;
+    }else if(start>=Runtime::vm_begin&&start<Runtime::vm_end){
+        auto next=rt().vm_allocations.lower_bound(start);
+        end=next==rt().vm_allocations.end()?Runtime::vm_end:next->first;
+    }else if(start>=rt().image_base&&std::uint64_t(start)<std::uint64_t(rt().image_base)+rt().image_size){
+        allocation=rt().image_base;initial=protect=0x40;state=0x1000;type=0x1000000;
+        end=static_cast<u32>((std::uint64_t(allocation)+rt().image_size+page-1)&~std::uint64_t(page-1));
+    }else if(valid_buffer(start,page)){
+        allocation=start;initial=protect=4;state=0x1000;type=0x20000;end=start+page;
+    }else return file_fail(c,b,487,3);
+    const u32 fields[]={start,allocation,initial,end-start,state,protect,type};
+    for(unsigned i=0;i<7;++i)cars_store32(b,out+i*4,fields[i]);
+    ret(c,b,28,3);
+}
+void DeleteFileA(X86Context& c,std::uint8_t* b){
+    const auto address=arg(c,b,0);std::string name;
+    if(!address||!registry_string(b,address,name)||name.empty())return file_fail(c,b,87,1);
+    const auto path=resolve_guest_path(file_name(b,address,false));
+    if(path.empty())return file_fail(c,b,2,1);
+    struct stat st{};
+    if(lstat(path.c_str(),&st)!=0)return file_fail(c,b,file_error(errno),1);
+    if(!S_ISREG(st.st_mode))return file_fail(c,b,5,1);
+    if(unlink(path.c_str())!=0)return file_fail(c,b,file_error(errno),1);
+    ret(c,b,1,1);
+}
+void IsProcessorFeaturePresent(X86Context& c,std::uint8_t* b){
+    // Match the conservative guest CPUID profile (TSC, CMOV); do not advertise
+    // host ARM instructions or unvalidated guest SIMD capabilities.
+    const auto feature=arg(c,b,0);
+    ret(c,b,(feature==3||feature==8)?1u:0u,1);
+}
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {

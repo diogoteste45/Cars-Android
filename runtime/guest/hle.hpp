@@ -76,6 +76,26 @@ struct ComObject {
 struct Runtime {
     std::uint8_t* base = nullptr;
     std::function<bool(u32,std::size_t)> mapped;
+    // Isolated guest virtual allocations. Never expose executable host pages.
+    static constexpr u32 vm_begin=0x30000000u,vm_end=0x60000000u;
+    u32 vm_page_size=4096;
+    struct VmAllocation {u32 size,initial_protection;std::map<u32,u32> pages;};
+    std::map<u32,VmAllocation> vm_allocations;
+    std::function<bool(u32,u32,u32)> vm_apply; // address, bytes, guest PAGE_* (0 = decommit)
+    bool vm_mapped(u32 address,std::size_t n) const {
+        if(!n)return true;
+        const auto end=std::uint64_t(address)+n;
+        if(end>vm_end)return false;
+        auto it=vm_allocations.upper_bound(address);
+        if(it==vm_allocations.begin())return false;
+        --it;
+        if(end>std::uint64_t(it->first)+it->second.size)return false;
+        for(std::uint64_t p=address&~std::uint64_t(vm_page_size-1);p<end;p+=vm_page_size){
+            const auto pg=it->second.pages.find(static_cast<u32>(p));
+            if(pg==it->second.pages.end()||pg->second==1)return false;
+        }
+        return true;
+    }
     X86Dispatch* table = nullptr;
     WindowBackend* window = nullptr;
     std::function<void*(unsigned)> create_d3d9;       // devolve IDirect3D9* nativo (uma referência nova)

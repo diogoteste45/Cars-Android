@@ -189,7 +189,23 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         hle::Runtime rt; rt.base = gs.base; rt.lenient_imports = lenient_imports;
         rt.measure_thunks=std::getenv("CARS_MEASURE_THUNKS")!=nullptr;
         ThunkReport thunk_report{rt};
-        rt.mapped=[&gs](u32 a,std::size_t n){return gs.mapped(a,n);};
+        const long host_page=sysconf(_SC_PAGESIZE);
+        if(host_page!=4096&&host_page!=16384&&host_page!=65536)
+            throw std::runtime_error("Unsupported host memory page size");
+        rt.vm_page_size=static_cast<u32>(host_page);
+        if(pe.image_base<Runtime::vm_end && u64(pe.image_base)+pe.image_size>Runtime::vm_begin)
+            throw std::runtime_error("PE overlaps guest virtual memory arena");
+        rt.vm_apply=[&gs](u32 address,u32 size,u32 protect){
+            if(address<Runtime::vm_begin||u64(address)+size>Runtime::vm_end)return false;
+            // AOT code is compiled elsewhere; x86 guest pages must never be host-executable.
+            int access=PROT_NONE;
+            if(protect==2||protect==0x20)access=PROT_READ;
+            else if(protect==4||protect==0x40)access=PROT_READ|PROT_WRITE;
+            if(mprotect(gs.base+address,size,access)!=0)return false;
+            if(!protect)madvise(gs.base+address,size,MADV_DONTNEED);
+            return true;
+        };
+        rt.mapped=[&gs,&rt](u32 a,std::size_t n){return gs.mapped(a,n)||rt.vm_mapped(a,n);};
         rt.image_base = pe.image_base;
         rt.image_size = pe.image_size;
         rt.game_root = std::filesystem::canonical(std::filesystem::absolute(pe_path).parent_path());
