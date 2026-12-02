@@ -53,6 +53,11 @@ if(CARS_BUILD_POC_RUN)
     set(CARS_ENABLE_UNICORN ON)
     include("../cmake/Unicorn.cmake")
     cars_enable_unicorn(cars_poc_run)
-    target_compile_definitions(cars_poc_run PRIVATE CARS_HOST_MIXED=1 CARS_DEBUG_AOT_WRITES=1)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(CARS_FFMPEG REQUIRED IMPORTED_TARGET
+      libavformat libavcodec libavutil libswscale libswresample)
+    target_link_libraries(cars_poc_run PRIVATE PkgConfig::CARS_FFMPEG)
+    target_compile_definitions(cars_poc_run PRIVATE CARS_HOST_MIXED=1 CARS_DEBUG_AOT_WRITES=1
+      CARS_REAL_D3D9=1 CARS_HOST_SDL_AUDIO=1 CARS_BINK_FFMPEG=1)
   endif()
 endif()
