@@ -86,11 +86,30 @@ int main(){try {
        <<"block\t"<<0x401003<<"\t0\t1\t1\t.text\n"
        <<"block\t"<<0x401020<<"\t0\t1\t0\t.text\n"
        <<"block\t"<<0x402000<<"\t0\t1\t0\t.text\n";}
-    const auto verified=cars::read_verified_text_blocks(p,coverage_file);
+    const auto verified=cars::read_verified_blocks(p,coverage_file);
     check(verified.size()==1&&verified.contains(0x401020),"strict AOT excludes changed overlaps and uses PE section metadata");
     const auto strict=cars::discover_verified_blocks(p,verified);
     check(strict.block_mode&&strict.functions.size()==1&&strict.instruction_count==1,
           "strict AOT only decodes listed block bytes");
+    const auto audit_file=std::filesystem::path("fixture-writes.tsv");
+    {std::ofstream f(audit_file);f<<"sequence\twriter_eip\tstart\tend_exclusive\tsize\tvalue_low64\tsection\tlater_verified_block_overlap\tlater_blocked_block_overlap\n"
+      <<"1\t0x401000\t0x401020\t0x401021\t1\t0\t.text\t0\t0\n";}
+    {std::ofstream f(coverage_file);f<<"kind\tsource\ttarget\tsize_or_kind\tchanged\tsection\n"
+      <<"block\t"<<0x401000<<"\t0\t5\t0\t.text\n"
+      <<"block\t"<<0x401020<<"\t0\t1\t0\t.text\n"
+      <<"block\t"<<0x401000<<"\t0\t11\t0\t.text\n";}
+    auto writable=p;
+    writable.sections.front().characteristics|=0x80000000u;
+    const auto audited=cars::read_verified_blocks(writable,coverage_file,audit_file);
+    check(audited.size()==1&&audited.at(0x401000)==11,
+          "audited AOT admits RWX only outside recorded writes");
+    auto suffix_bytes=fixture::make();
+    suffix_bytes[0x400]=0xeb; suffix_bytes[0x401]=0x1f;
+    suffix_bytes[0x420]=0x90; suffix_bytes[0x421]=0xc3;
+    const auto suffixes=cars::discover_verified_blocks(cars::Pe::parse(suffix_bytes),
+                                                      {{0x401000,2},{0x401020,2}});
+    check(suffixes.functions.at(0x401021).instructions==std::set<cars::u32>{0x401021},
+          "direct target inside verified block receives a suffix");
     c.max_instructions=1;check(!cars::discover(p,c).complete,"limite de visitas");
     const auto config=std::filesystem::path("fixture-config.toml");{std::ofstream f(config);f<<"[discovery]\nfunctions_va=[0x401020]\nfunction_pointer_ranges_va=[[0x402010,0x402014]]\nscan_rdata=false\nmax_instructions=100\n";}auto t=cars::read_config(config);check(t.functions_va==std::vector<cars::u32>{0x401020}&&!t.scan_rdata&&t.function_pointer_ranges_va.size()==1&&t.function_pointer_ranges_va[0][0]==0x402010,"TOML");
     cars::write_report(p,a,"fixture-report.json");

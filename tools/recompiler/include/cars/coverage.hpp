@@ -37,20 +37,57 @@ inline std::vector<u32> read_coverage(const Pe& pe,const std::filesystem::path& 
  return {blocks.begin(),blocks.end()};
 }
 
-// Strict private AOT: retain only verified, file-backed .text blocks.
-// Other sections and changed blocks are never decoded or added as seeds.
-inline std::map<u32,u32> read_verified_text_blocks(const Pe& pe,const std::filesystem::path& file){
+// The audit summary contains write ranges, never guest instructions.
+inline std::vector<std::pair<u32,u64>> read_executable_writes(const std::filesystem::path& file){
+ std::ifstream in(file);
+ std::string line;
+ const std::string raw_header="kind\tsequence\twriter_eip\tstart\tend_exclusive\tsize\tvalue_low64\tsection";
+ const std::string summary_header="sequence\twriter_eip\tstart\tend_exclusive\tsize\tvalue_low64\tsection\tlater_verified_block_overlap\tlater_blocked_block_overlap";
+ if(!std::getline(in,line)||(line!=raw_header&&line!=summary_header))
+  throw std::runtime_error("Invalid executable write audit header");
+ const bool raw=line==raw_header;
+ std::vector<std::pair<u32,u64>> writes;
+ while(std::getline(in,line)){
+  if(line.empty())continue;
+  std::istringstream row(line);
+  if(raw){
+   std::string kind;
+   row>>kind;
+   if(kind=="block")continue;
+   if(kind!="write"&&kind!="blocked")throw std::runtime_error("Invalid executable write audit record");
+  }
+  u64 sequence=0,writer=0,start=0,end=0,size=0;
+  row>>sequence;
+  if(raw)row>>writer>>start>>end;
+  else row>>std::hex>>writer>>start>>end>>std::dec;
+  if(!(row>>size)||start>0xffffffffull||end>0x100000000ull||end<=start||end-start!=size)
+   throw std::runtime_error("Invalid executable write audit range");
+  writes.emplace_back(static_cast<u32>(start),end);
+ }
+ if(in.bad())throw std::runtime_error("Could not read complete executable write audit");
+ return writes;
+}
+
+// changed=0 records the collector byte comparison. An independent write
+// audit permits verified file-backed blocks outside read-only .text.
+inline std::map<u32,u32> read_verified_blocks(
+ const Pe& pe,const std::filesystem::path& file,const std::filesystem::path& audit={},
+ std::set<u32>* observed_entries=nullptr){
+ const bool audited=!audit.empty();
  std::ifstream in(file);std::string line;
  if(!std::getline(in,line)||line!="kind\tsource\ttarget\tsize_or_kind\tchanged\tsection")
   throw std::runtime_error("Invalid coverage TSV header");
- std::map<u32,u32> result;
- std::vector<std::pair<u32,u64>> changed_ranges;
+ std::vector<std::pair<u32,u32>> candidates;
+ auto changed_ranges=audited?read_executable_writes(audit):std::vector<std::pair<u32,u64>>{};
  while(std::getline(in,line)){
   if(line.empty()||line[0]=='#')continue;
   std::istringstream row(line);std::string kind,section;u64 source=0,target=0,size=0,changed=0;
   if(!(row>>kind>>source>>target>>size>>changed)||source>0xffffffffull||target>0xffffffffull)
    throw std::runtime_error("Invalid coverage row");
-  if(kind=="edge")continue;
+  if(kind=="edge"){
+   if(observed_entries&&size>=1&&size<=3&&!changed)observed_entries->insert(static_cast<u32>(target));
+   continue;
+  }
   if(kind!="block"||!size||size>65536)throw std::runtime_error("Invalid coverage block");
   // Classification is based on PE metadata, not a supplied section name.
   auto rv=pe.rva(static_cast<u32>(source));if(!rv)throw std::runtime_error("Block outside PE");
@@ -60,28 +97,29 @@ inline std::map<u32,u32> read_verified_text_blocks(const Pe& pe,const std::files
    changed_ranges.emplace_back(static_cast<u32>(source),source+size);
    continue;
   }
-  if(!found||found->name!=".text"||!found->executable()||(found->characteristics&0x80000000u))continue;
+  if(!found||!found->executable()||found->name=="fixed")continue;
+  if(!audited&&(found->name!=".text"||(found->characteristics&0x80000000u)))continue;
   if(u64(*rv)+size>u64(found->rva)+found->raw_size||pe.code_view(static_cast<u32>(source)).size()<size)
-   throw std::runtime_error("Verified block crosses file-backed .text boundary");
-  auto [it,added]=result.emplace(static_cast<u32>(source),static_cast<u32>(size));
-  if(!added&&it->second!=size)throw std::runtime_error("Conflicting verified block lengths");
+   throw std::runtime_error("Verified block crosses file-backed section boundary");
+  candidates.emplace_back(static_cast<u32>(source),static_cast<u32>(size));
  }
  // One changed observation invalidates every overlapping candidate, even
  // when another row describes its original file bytes.
  std::sort(changed_ranges.begin(),changed_ranges.end());
+ std::sort(candidates.begin(),candidates.end());
+ std::map<u32,u32> result;
  auto changed=changed_ranges.begin();
  u64 changed_end=0;
- for(auto block=result.begin();block!=result.end();){
-  const auto block_end=u64(block->first)+block->second;
-  while(changed!=changed_ranges.end()&&changed->first<=block->first){
+ for(const auto& [start,size]:candidates){
+  const auto block_end=u64(start)+size;
+  while(changed!=changed_ranges.end()&&changed->first<=start){
    changed_end=std::max(changed_end,changed->second);
    ++changed;
   }
-  if(changed_end>block->first||(changed!=changed_ranges.end()&&changed->first<block_end))
-   block=result.erase(block);
-  else ++block;
+  if(changed_end>start||(changed!=changed_ranges.end()&&changed->first<block_end))continue;
+  result[start]=size; // ascending lengths retain the longest valid observation
  }
- if(result.empty())throw std::runtime_error("No verified read-only .text blocks");
+ if(result.empty())throw std::runtime_error("No verified static blocks");
  return result;
 }
 }

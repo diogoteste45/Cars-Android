@@ -247,6 +247,13 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         rt.image_base = pe.image_base;
         rt.image_size = pe.image_size;
         rt.game_root = std::filesystem::canonical(std::filesystem::absolute(pe_path).parent_path());
+#ifndef __ANDROID__
+        if (const char* game_dir = std::getenv("CARS_GAME_DIR"); game_dir && *game_dir) {
+            rt.game_root = std::filesystem::canonical(game_dir);
+            if (!std::filesystem::is_directory(rt.game_root / "data"))
+                throw std::runtime_error("CARS_GAME_DIR precisa apontar para a pasta com data/");
+        }
+#endif
         rt.image_name = "C:\\" + std::filesystem::path(pe_path).filename().string();
         for (const auto& s : pe.sections) {
             auto v = pe.view(s.rva);
@@ -305,6 +312,15 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
 #ifndef CARS_UNICORN_ONLY
         if(!emulate)cars_registrar_funcoes(*table);
 #endif                         // funções geradas, por endereço x86
+#if defined(CARS_HOST_MIXED) && defined(CARS_HAS_UNICORN) && !defined(__ANDROID__)
+        if (!emulate && std::getenv("CARS_CPU_MIXED")) {
+            for (const auto& section : rt.code_regions)
+                if (section.name == "fixed") table->diagnostic_regions.emplace_back(section.first,section.end);
+            if (table->diagnostic_regions.empty())
+                throw std::runtime_error("CARS_CPU_MIXED precisa de uma região fixed no PE");
+        }
+        const bool mixed = !table->diagnostic_regions.empty();
+#endif
         rt.table = table.get();
         rt.unicorn_execution=emulate;
 
@@ -419,6 +435,13 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
 #endif
 #ifdef CARS_HAS_UNICORN
             if(emulate){std::cerr<<"[UNICORN] Original PE32 CPU backend\n";hle::UnicornCpu cpu(rt,gs,teb,sentinel);cpu.run(ctx,pe.image_base+pe.entry_rva);}
+#if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
+            else if(mixed){
+                std::cerr<<"[AOT] Modo misto de diagnóstico no PC\n";
+                hle::UnicornCpu cpu(rt,gs,teb,sentinel,true);
+                cpu.run(ctx,pe.image_base+pe.entry_rva);
+            }
+#endif
             else
 #endif
             {

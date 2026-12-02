@@ -343,6 +343,14 @@ int main(int argc,char** argv) {
  if(argc==2 && std::string_view(argv[1])=="--salto-memoria") return testar_salto();
  if(argc==2) return testar_flags_memoria();
 std::array<std::uint8_t,256> mem{};mem[32]=0x78;mem[33]=0x56;mem[34]=0x34;mem[35]=0x12;X86Context c;c.esp=32;c.cf=1;__imp__sub_00401000(c,mem.data());if(c.eax!=0x12345679 || c.ecx!=0x12345678 || c.esp!=36 || c.eip_atual!=0x12345678 || c.cf!=0 || c.zf!=0 || c.sf!=0 || c.of!=0 || c.pf!=0){std::cerr<<"Estado x86 incorreto\n";return 1;}X86Context t;t.esp=32;t.ebp=0xaabbccddu;t.eax=0x13579bdfu;t.zf=1;__imp__sub_00401040(t,mem.data());if(t.esp!=44 || t.eip_atual!=0x12345678 || t.ebp!=0xaabbccddu || t.edx!=0x13579bdfu || t.zf!=1 || mem[24]!=0xdf || mem[27]!=0x13) return 4;X86Context call;call.esp=32;__imp__sub_00401080(call,mem.data());if(call.eax!=42 || call.esp!=36 || call.eip_atual!=0x12345678 || mem[28]!=0x85 || mem[29]!=0x10 || mem[30]!=0x40 || mem[31]!=0) return 5;
+{
+ X86Context segments; segments.esp=64;
+ cars_store32(mem.data(),60,0xa5a5a5a5u);
+ cars_store32(mem.data(),64,0x12345678u);
+ __imp__sub_004013E0(segments,mem.data());
+ if(segments.esp!=68 || segments.eip_atual!=0x12345678u ||
+    cars_load32(mem.data(),60)!=0x00100010u)return 113;
+}
 X86Context memory;memory.esp=32;memory.eax=0xdeadbeefu;memory.ebx=64;memory.ecx=2;__imp__sub_00401100(memory,mem.data());if(memory.edx!=0xdeadbeefu || mem[68]!=0xef || mem[71]!=0xde || memory.esp!=36)return 8;
 X86Context yes;yes.esp=32;yes.zf=1;__imp__sub_00401140(yes,mem.data());if(yes.eax!=2 || yes.esp!=36)return 13;
 X86Context no;no.esp=32;no.zf=0;__imp__sub_00401140(no,mem.data());if(no.eax!=1 || no.esp!=36)return 14;

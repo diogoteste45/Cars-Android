@@ -266,25 +266,50 @@ Analysis discover(const Pe& pe,const Config& c) {
 
 // Decode exactly the recorded immutable block extent, without speculative
 // pointer scanning, branch-following, or discovery in other sections.
-Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks){
+Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks, const std::set<u32>& observed_entries){
  Analysis a;a.block_mode=true;a.verified_only=true;
  ZydisDecoder decoder;
  if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))
   throw std::runtime_error("Zydis initialization failed");
+ std::map<u32,u32> instruction_block;
+ auto entries=observed_entries;
  for(const auto& [start,size]:blocks){
   auto bytes=pe.code_view(start).first(size);
-  Function fn;fn.sources.insert("verified_text_block");
+  Function fn;fn.sources.insert("verified_static_block");
   for(u32 off=0;off<size;){
    Decoded d;
    if(!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data()+off,size-off,&d.ins,d.ops))||!d.ins.length||d.ins.length>size-off)
     throw std::runtime_error("Verified block decode failed at "+hex(start+off));
-   fn.instructions.insert(start+off);
+   const u32 ip=start+off;
+   fn.instructions.insert(ip);
+   instruction_block.try_emplace(ip,start);
+   const auto category=d.ins.meta.category;
+   if(category==ZYDIS_CATEGORY_CALL || category==ZYDIS_CATEGORY_COND_BR ||
+      category==ZYDIS_CATEGORY_UNCOND_BR){
+    if(const auto target=direct_target(d,ip))entries.insert(*target);
+    if(category==ZYDIS_CATEGORY_CALL || category==ZYDIS_CATEGORY_COND_BR)
+     if(u64(ip)+d.ins.length<=0xffffffffull)entries.insert(ip+d.ins.length);
+   }
    fn.decoded_bytes+=d.ins.length;
    fn.zero_bytes+=std::count(bytes.begin()+off,bytes.begin()+off+d.ins.length,0);
    const char* name=ZydisMnemonicGetString(d.ins.mnemonic);++a.mnemonics[name?name:"unknown"];
    ++a.instruction_count;off+=d.ins.length;
   }
   a.functions.emplace(start,std::move(fn));
+ }
+ // Unicorn translation blocks overlap when a branch enters an instruction
+ // previously reached by fallthrough. Reuse only decoded, audited suffixes.
+ for(auto entry:entries){
+  const auto owner=instruction_block.find(entry);
+  if(owner==instruction_block.end()||a.functions.contains(entry))continue;
+  const auto& original=a.functions.at(owner->second);
+  Function suffix;
+  suffix.sources.insert("verified_static_suffix");
+  suffix.instructions.insert(original.instructions.lower_bound(entry),original.instructions.end());
+  suffix.decoded_bytes=u64(owner->second)+original.decoded_bytes-entry;
+  const auto bytes=pe.code_view(entry).first(suffix.decoded_bytes);
+  suffix.zero_bytes=std::count(bytes.begin(),bytes.end(),0);
+  a.functions.emplace(entry,std::move(suffix));
  }
  if(!a.functions.contains(pe.image_base+pe.entry_rva))
   a.warnings.push_back("PE entry is outside verified static blocks; native startup must stop explicitly");

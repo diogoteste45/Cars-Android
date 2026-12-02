@@ -296,6 +296,18 @@ bool emit_alu_extra(std::ostream& out,const ZydisDecodedInstruction& ins,const Z
 }
 
 }
+static std::optional<unsigned> flat_segment_selector(ZydisRegister reg) {
+ switch(reg) {
+  case ZYDIS_REGISTER_CS: return 8;
+  case ZYDIS_REGISTER_SS:
+  case ZYDIS_REGISTER_DS:
+  case ZYDIS_REGISTER_ES: return 16;
+  case ZYDIS_REGISTER_FS: return 24;
+  case ZYDIS_REGISTER_GS: return 0;
+  default: return {};
+ }
+}
+
 GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesystem::path& dir) {
  if(!a.complete) throw std::runtime_error("Análise incompleta: aumente o limite antes de gerar código");
  std::filesystem::create_directories(dir);
@@ -330,7 +342,11 @@ using CarsX87Value=long double;
 #endif
 struct X86Context;
 using X86Handler = void (*)(X86Context&, std::uint8_t*);
-struct X86Dispatch { std::vector<std::pair<std::uint32_t,std::uint64_t>> executable; std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
+struct X86Dispatch {
+#if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
+ std::vector<std::pair<std::uint32_t,std::uint64_t>> diagnostic_regions;
+#endif
+ std::vector<std::pair<std::uint32_t,std::uint64_t>> executable; std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
 struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){};
                     void (*observe_edge)(const X86Context&,std::uint32_t,unsigned){};
                     void (*observe_missing)(const X86Context&, const std::uint8_t*, std::uint32_t){};
@@ -351,6 +367,13 @@ inline std::uint32_t cars_fs_base(X86Context& ctx) {
 }
 inline bool cars_in_exec(const X86Dispatch* d,std::uint32_t address){if(!d)return false;for(const auto& [lo,hi]:d->executable)if(address>=lo&&address<hi)return true;return false;}
 inline void x86_icall(X86Context& c,std::uint8_t* base,std::uint32_t address) {auto f=cars_lookup(c,address);if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}c.indirect_target=address;if(c.observe_icall)c.observe_icall(c,address);f(c,base);}
+#if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
+inline bool cars_diagnostic_address(const X86Dispatch* dispatch,std::uint32_t target) {
+ return dispatch && std::any_of(dispatch->diagnostic_regions.begin(),dispatch->diagnostic_regions.end(),
+  [target](auto range){return target>=range.first&&target<range.second;});
+}
+inline void cars_yield_diagnostic(X86Context& c,std::uint8_t*) {c.eip_atual=c.indirect_target;}
+#endif
 // Block mode uses the same sparse dispatch table for direct and indirect
 // transfers. No host return stack is used for guest CALL/RET.
 inline X86Handler cars_block_handler(X86Context& c,std::uint8_t* base,std::uint32_t address,unsigned kind){
@@ -358,11 +381,18 @@ inline X86Handler cars_block_handler(X86Context& c,std::uint8_t* base,std::uint3
  if(kind&&c.observe_edge)c.observe_edge(c,address,kind);
  auto f=cars_lookup(c,address);
  if(!f){
+#if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
+  if(cars_diagnostic_address(c.dispatch,address))return &cars_yield_diagnostic;
+#endif
   if(c.observe_missing)c.observe_missing(c,base,address);
   const auto message=std::string("bloco AOT sem implementação; destino=")+std::to_string(address);
   x86_trap(c,c.eip_atual,message.c_str());
  }
+#if defined(__clang__)
+ // Clang transfers directly. The portable scheduler observes the eventual
+ // handler call itself, so tracing here would record it twice on GCC.
  if(kind&&c.observe_icall)c.observe_icall(c,address);
+#endif
  return f;
 }
 inline void cars_dynamic_jump(X86Context& c,std::uint8_t* base,std::uint32_t address){
@@ -499,7 +529,20 @@ inline std::uint32_t cars_read_cmov(const volatile std::uint8_t* base, std::uint
  for(unsigned i = 0; i < n; ++i) value |= std::uint32_t(base[std::uint32_t(a+i)]) << (i*8);
  return value;
 }
-inline void cars_store_n(std::uint8_t* base,std::uint32_t a,std::uint32_t v,unsigned n) {for(unsigned i=0;i<n;++i)base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
+#if defined(CARS_DEBUG_AOT_WRITES) && !defined(__ANDROID__)
+inline thread_local std::uint32_t cars_writer_eip{};
+inline bool cars_admitted_overlap(std::uint64_t start,std::uint64_t end);
+inline void cars_check_code_write(std::uint32_t address,unsigned bytes) {
+ const auto end=std::uint64_t(address)+bytes;
+ if(bytes && (cars_admitted_overlap(address,end) ||
+              (end>0x100000000ull && cars_admitted_overlap(0,end-0x100000000ull))))
+  throw std::runtime_error("código admitido modificado; escritor="+std::to_string(cars_writer_eip)+
+                           "; destino="+std::to_string(address));
+}
+#else
+inline void cars_check_code_write(std::uint32_t,unsigned) {}
+#endif
+inline void cars_store_n(std::uint8_t* base,std::uint32_t a,std::uint32_t v,unsigned n) {cars_check_code_write(a,n);for(unsigned i=0;i<n;++i)base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
 template<class T, class Update>
 inline std::uint32_t cars_atomic_update_t(X86Context& c, std::uint8_t* base, std::uint32_t address, Update update) {
  auto* data=base+address;
@@ -510,6 +553,7 @@ inline std::uint32_t cars_atomic_update_t(X86Context& c, std::uint8_t* base, std
 #endif
  if(reinterpret_cast<std::uintptr_t>(data)%alignment)
   x86_trap(c,c.eip_atual,"operando atômico desalinhado");
+ cars_check_code_write(address,sizeof(T));
  auto* pointer=reinterpret_cast<T*>(data);
 #if defined(__cpp_lib_atomic_ref)
  std::atomic_ref<T> word(*pointer);
@@ -753,6 +797,7 @@ inline CarsX87Value cars_x87_load(X86Context& c,const std::uint8_t* b,std::uint3
 #endif
 }
 inline void cars_x87_store(X86Context& c,std::uint8_t* b,std::uint32_t addr,unsigned bytes) {
+ cars_check_code_write(addr,bytes);
  CarsX87Host host(c);
 #if defined(CARS_SOFTFLOAT)
  const auto value=cars_x87_get(c,0);std::uint64_t raw=0;unsigned flags=0;bool up=false;
@@ -871,6 +916,7 @@ inline void cars_x87_fild(X86Context& c,const std::uint8_t* b,std::uint32_t a,un
 #endif
 }
 inline void cars_x87_fistp(X86Context& c,std::uint8_t* b,std::uint32_t a,unsigned n) {
+ cars_check_code_write(a,n);
  CarsX87Host host(c);
 #if defined(CARS_SOFTFLOAT)
  const auto v=cars_x87_get(c,0);const auto mode=softfloat_roundingMode;
@@ -1145,6 +1191,7 @@ inline CarsVec cars_vec_load(X86Context& c,const std::uint8_t* b,std::uint32_t a
 }
 inline void cars_vec_store(X86Context& c,std::uint8_t* b,std::uint32_t a,const CarsVec& v,unsigned n,unsigned lane,bool aligned) {
  if(aligned && (a&15u)) x86_trap(c,c.eip_atual,"SSE acesso desalinhado");
+ cars_check_code_write(a,n);
  for(unsigned i=0;i<n;++i)b[std::uint32_t(a+i)]=std::uint8_t(v[lane+i/4]>>((i%4)*8));
 }
 inline void cars_vec_move(CarsVec& d,CarsVec v,unsigned n,unsigned lane,bool preserve) {
@@ -1425,10 +1472,24 @@ inline void cars_string(X86Context& c, std::uint8_t* base, StringOp op, unsigned
   if(compare && ((rep==RepMode::equal && !c.zf) || (rep==RepMode::unequal && c.zf))) break;
  }
 }
-inline void cars_store32(std::uint8_t* base,std::uint32_t a,std::uint32_t v) {for(unsigned i=0;i<4;++i) base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
+inline void cars_store32(std::uint8_t* base,std::uint32_t a,std::uint32_t v) {cars_store_n(base,a,v,4);}
 inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {return std::uint32_t(base[a]) | (std::uint32_t(base[std::uint32_t(a+1)])<<8) | (std::uint32_t(base[std::uint32_t(a+2)])<<16) | (std::uint32_t(base[std::uint32_t(a+3)])<<24);}
 inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,std::uint32_t slot,std::uint32_t initial){auto actual=cars_load32(base,slot);if(c.observe_thunk)c.observe_thunk(c,slot);if(actual!=initial&&c.observe_slot_change)c.observe_slot_change(c,slot,initial,actual);return actual;}
 )CARS";
+ h<<"#if defined(CARS_DEBUG_AOT_WRITES) && !defined(__ANDROID__)\n";
+ std::vector<std::pair<u64,u64>> ranges;
+ if(a.verified_only) for(const auto& [start,fn]:a.functions){
+  const u64 end=u64(start)+fn.decoded_bytes;
+  if(!ranges.empty() && start<=ranges.back().second)
+   ranges.back().second=std::max(ranges.back().second,end);
+  else ranges.emplace_back(start,end);
+ }
+ h<<"inline bool cars_admitted_overlap(std::uint64_t start,std::uint64_t end){\n"
+   <<" static constexpr std::array<std::pair<std::uint64_t,std::uint64_t>,"<<ranges.size()<<"> ranges{{";
+ for(const auto& [start,end]:ranges)h<<"{"<<start<<"ull,"<<end<<"ull},";
+ h<<"}};\n const auto next=std::partition_point(ranges.begin(),ranges.end(),"
+   <<" [start](auto range){return range.second<=start;});\n"
+   <<" return next!=ranges.end()&&next->first<end;\n}\n#endif\n";
  for(const auto& [va,unused]:a.functions) { (void)unused; h<<"extern \"C\" void __imp__sub_"<<symbol(va)<<"(X86Context&, std::uint8_t*);\n"; }
  h<<"inline void cars_registrar_funcoes(X86Dispatch& d) {\n";
  for(const auto& section:pe.sections)if(section.executable())h<<"  d.executable.emplace_back("<<u64(pe.image_base)+section.rva<<"u,"<<u64(pe.image_base)+section.rva+std::max(section.raw_size,section.virtual_size)<<"ull);\n";
@@ -1473,6 +1534,8 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
    auto bytes=pe.code_view(ip); ZydisDecodedInstruction ins{}; ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
    if(bytes.empty() || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&ins,ops)))throw std::runtime_error("Falha ao decodificar instrução durante geração");
    out<<"  ctx.eip_atual = "<<ip<<"u;\n";
+   if(a.verified_only)out<<"#if defined(CARS_DEBUG_AOT_WRITES) && !defined(__ANDROID__)\n"
+                           "  cars_writer_eip = ctx.eip_atual;\n#endif\n";
    if(emit_sse(out,ins,ops) || emit_x87_extra(out,ins,ops) || emit_alu_extra(out,ins,ops)) {}
    else if(ins.mnemonic==ZYDIS_MNEMONIC_INT3) {out<<"  throw CarsGuestFault(ctx.eip_atual,0x80000003u);\n";done=true;}
    else if(ins.mnemonic==ZYDIS_MNEMONIC_NOP) {out<<"  // nop\n";}
@@ -2012,6 +2075,18 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
      out<<"  if(ctx.eip_atual != "<<ret<<"u) { if(ctx.observe_return) "
         <<"ctx.observe_return(ctx,"<<ip<<"u,"<<ret<<"u); return; }\n";
     }
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_PUSH || ins.mnemonic==ZYDIS_MNEMONIC_POP) &&
+             ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER &&
+             flat_segment_selector(ops[0].reg.value) &&
+             (ins.operand_width==32 || ins.operand_width==16)) {
+    const unsigned bytes=ins.operand_width/8;
+    const auto selector=*flat_segment_selector(ops[0].reg.value);
+    if(ins.mnemonic==ZYDIS_MNEMONIC_PUSH)
+     out<<"  ctx.esp -= "<<bytes<<"u; cars_store_n(base,ctx.esp,"<<selector<<"u,"<<bytes<<"u);\n";
+    else
+     out<<"  if(cars_load_n(base,ctx.esp,2u)!="<<selector
+        <<"u) x86_trap(ctx,ctx.eip_atual,\"troca de seletor de segmento fora do GDT convidado\");\n"
+        <<"  ctx.esp += "<<bytes<<"u;\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_PUSH && ins.operand_width==32 && ins.operand_count_visible==1 && (ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE || (ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && reg(ops[0].reg.value)) || (ops[0].size==32 && mem_address(ins,ops[0])))) {
     out<<"  { const std::uint32_t v = ";
     if(ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[0].reg.value);

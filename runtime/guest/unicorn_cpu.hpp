@@ -25,7 +25,45 @@ class UnicornCpu {
  const GuestSpace& gs;
  u32 stop=0, end;
  static constexpr u32 api_first=0x7f000000,api_size=0x100000;
+#if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
+ bool mixed=false;
+ uc_hook mixed_code_hook{},mixed_write_hook{};
+ std::uint64_t mixed_instructions=0,mixed_entries=0,mixed_exits=0;
+ u32 last_fixed_pc=0;
+ std::map<unsigned,std::uint64_t> mixed_crossings;
+ std::chrono::nanoseconds mixed_time{};
+ static void mixed_instruction(uc_engine* engine,std::uint64_t address,std::uint32_t size,void* data) noexcept{
+  auto& self=*static_cast<UnicornCpu*>(data);
+  if(!size||address>0xffffffffull||address+size>0x100000000ull||
+     !cars_diagnostic_address(self.rt.table,static_cast<u32>(address))||
+     !cars_diagnostic_address(self.rt.table,static_cast<u32>(address+size-1))){
+   uc_emu_stop(engine);
+   return;
+  }
+  ++self.mixed_instructions;self.last_fixed_pc=static_cast<u32>(address);
+ }
+#if defined(CARS_DEBUG_AOT_WRITES)
+ static void mixed_write(uc_engine* engine,uc_mem_type,std::uint64_t address,int size,std::int64_t,void* data) noexcept{
+  if(size<=0||!cars_admitted_overlap(address,address+size))return;
+  auto& self=*static_cast<UnicornCpu*>(data);
+  try {
+   u32 writer=0;
+   uc_reg_read(engine,UC_X86_REG_EIP,&writer);
+   self.coverage_error="código admitido modificado; escritor="+std::to_string(writer)+
+                       "; destino="+std::to_string(address);
+  } catch(...) {}
+  self.coverage_failed=true;
+  uc_emu_stop(engine);
+ }
+#endif
+#endif
  std::ofstream coverage, writes;
+ bool skip_fixed_coverage=false;
+ bool fixed_address(std::uint64_t address) const {
+  return std::any_of(rt.code_regions.begin(),rt.code_regions.end(),[address](const auto& region){
+   return region.name=="fixed"&&address>=region.first&&address<region.end;
+  });
+ }
  // Measurement only: count guest instructions and section crossings without
  // reading or exporting dynamic instruction bytes. No guest memory changes.
  uc_hook measure_code_hook{},measure_write_hook{};
@@ -85,7 +123,10 @@ class UnicornCpu {
     if(address>=section.end||end<=section.first)continue;
     u32 eip=0;
     if(uc_reg_read(u,UC_X86_REG_EIP,&eip)!=UC_ERR_OK)throw std::runtime_error("Cannot read writer EIP");
-    self.writes<<"write\t"<<++self.audit_sequence<<'\t'<<eip<<'\t'<<address<<'\t'<<end<<'\t'<<size<<"\t0x"<<std::hex<<static_cast<std::uint64_t>(value)<<std::dec<<'\t'<<section.name<<'\n';
+    self.writes<<"write\t"<<++self.audit_sequence<<'\t'<<eip<<'\t'<<address<<'\t'<<end<<'\t'<<size<<'\t';
+    if(self.skip_fixed_coverage&&section.name=="fixed")self.writes<<'-';
+    else self.writes<<"0x"<<std::hex<<static_cast<std::uint64_t>(value)<<std::dec;
+    self.writes<<'\t'<<section.name<<'\n';
    }
   }catch(...){self.coverage_failed=true;self.coverage_error="Executable write audit failed";uc_emu_stop(u);}
  }
@@ -124,7 +165,7 @@ class UnicornCpu {
   auto& self=*static_cast<UnicornCpu*>(data);
   try{
    if(address>=api_first&&address<api_first+api_size)return;
-   if(address==self.end)return;
+   if(address==self.end||(self.skip_fixed_coverage&&self.fixed_address(address)))return;
    const auto it=std::find_if(self.rt.code_regions.begin(),self.rt.code_regions.end(),[&](const auto& s){return address>=s.first&&address<s.end;});
    const std::string section=it==self.rt.code_regions.end()?"outside-image":it->name;
    const auto offset=it==self.rt.code_regions.end()?0:address-it->first;
@@ -138,6 +179,12 @@ class UnicornCpu {
     self.coverage<<"block\t"<<address<<"\t0\t"<<size<<'\t'<<changed<<'\t'<<section<<'\n';
    if(self.writes.is_open())self.writes<<(changed?"blocked":"block")<<'\t'<<++self.audit_sequence<<"\t0\t"<<address<<'\t'<<address+size<<'\t'<<size<<"\t-\t"<<section<<'\n';
    if(changed){
+    if(self.skip_fixed_coverage){
+     self.coverage.flush();if(self.writes.is_open())self.writes.flush();
+     self.coverage_failed=true;
+     self.coverage_error="Modified code outside fixed at "+std::to_string(address);
+     uc_emu_stop(u);return;
+    }
     std::vector<std::uint8_t> original;
     if(it!=self.rt.code_regions.end()&&offset<it->original.size()){
       const auto n=std::min<std::size_t>(size,it->original.size()-offset);
@@ -155,6 +202,9 @@ class UnicornCpu {
   auto& self=*static_cast<UnicornCpu*>(data);
   try{
    if(self.coverage_failed){uc_emu_stop(u);return;}
+   if(self.skip_fixed_coverage&&self.fixed_address(address)){
+    self.previous_kind=self.previous_transfer=0;return;
+   }
    self.record_edge(static_cast<u32>(address));
    if(address>=api_first&&address<api_first+api_size)return;
    std::array<std::uint8_t,15> bytes{};
@@ -273,7 +323,14 @@ class UnicornCpu {
   for(unsigned i=0;i<8;++i){alignas(16) std::array<u32,4> v{};rd(UC_X86_REG_XMM0+i,v);c.xmm[i]=v;}
  }
 public:
- UnicornCpu(Runtime& runtime,const GuestSpace& memory,u32 teb,u32 sentinel):rt(runtime),gs(memory),end(sentinel){
+ UnicornCpu(Runtime& runtime,const GuestSpace& memory,u32 teb,u32 sentinel
+#if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
+            ,bool use_mixed=false
+#endif
+             ):rt(runtime),gs(memory),end(sentinel){
+#if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
+  mixed=use_mixed;
+#endif
   check(uc_open(UC_ARCH_X86,UC_MODE_32,&uc),"open");
   try{
    // Guest physical memory is shared with HLE. No host address is a guest address.
@@ -289,7 +346,17 @@ public:
    check(uc_mem_map(uc,api_first,api_size,UC_PROT_READ|UC_PROT_EXEC),"HLE map");
    check(uc_hook_add(uc,&hook,UC_HOOK_CODE,reinterpret_cast<void*>(&on_api),this,api_first,api_first+api_size-1),"HLE hook");
    check(uc_hook_add(uc,&fault_hook,UC_HOOK_MEM_INVALID,reinterpret_cast<void*>(&on_fault),this,1,0),"fault hook");
+#if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
+   if(mixed){
+    if(std::getenv("CARS_COVERAGE"))throw std::runtime_error("Coverage collection requires the original CPU backend");
+    check(uc_hook_add(uc,&mixed_code_hook,UC_HOOK_CODE,reinterpret_cast<void*>(&mixed_instruction),this,1,0),"mixed boundary hook");
+#if defined(CARS_DEBUG_AOT_WRITES)
+    check(uc_hook_add(uc,&mixed_write_hook,UC_HOOK_MEM_WRITE,reinterpret_cast<void*>(&mixed_write),this,1,0),"mixed write hook");
+#endif
+   }
+#endif
    if(const char* file=std::getenv("CARS_COVERAGE")){
+    skip_fixed_coverage=std::getenv("CARS_COVERAGE_SKIP_FIXED")!=nullptr;
     coverage.open(file,std::ios::out|std::ios::trunc);
     if(!coverage)throw std::runtime_error("Cannot open coverage TSV");
     coverage<<"kind\tsource\ttarget\tsize_or_kind\tchanged\tsection\n";
@@ -337,7 +404,8 @@ public:
    };
    rt.spawn_thread=[this](X86Context& parent,u32 entry,u32 param,u32 teb,u32 top,u32 block,std::shared_ptr<Runtime::SyncObject> obj){
     Scheduled t;t.context.dispatch=rt.table;t.context.fs_base=teb;t.context.esp=top-8;t.context.eip_atual=entry;
-    t.context.observe_icall=parent.observe_icall;t.context.observe_missing=parent.observe_missing;
+    t.context.block_end=parent.block_end;t.context.observe_edge=parent.observe_edge;
+   t.context.observe_icall=parent.observe_icall;t.context.observe_missing=parent.observe_missing;
     t.context.observe_slot_change=parent.observe_slot_change;t.context.observe_return=parent.observe_return;
     t.context.observe_thunk=parent.observe_thunk;
     cars_store32(gs.base,top-8,end);cars_store32(gs.base,top-4,param);
@@ -359,9 +427,56 @@ public:
    };
   }catch(...){uc_close(uc);uc=nullptr;throw;}
  }
- ~UnicornCpu(){measurement_report();rt.guest_callback={};rt.spawn_thread={};rt.defer_wait={};rt.sleep_thread={};if(uc)uc_close(uc);}
+ ~UnicornCpu(){
+#if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
+  if(mixed){
+   std::uint64_t displayed_crossings=0,max_crossings=0;
+   for(const auto& [frame,count]:mixed_crossings)if(frame<rt.presents){
+    displayed_crossings+=count;max_crossings=std::max(max_crossings,count);
+   }
+   std::cerr<<"[MIXED] entries="<<mixed_entries<<" exits="<<mixed_exits
+            <<" fixed_instructions="<<mixed_instructions<<" fixed_ns="<<mixed_time.count()
+            <<" presents="<<rt.presents<<" displayed_crossings="<<displayed_crossings
+            <<" max_per_present="<<max_crossings<<'\n';
+  }
+#endif
+  measurement_report();rt.guest_callback={};rt.spawn_thread={};rt.defer_wait={};rt.sleep_thread={};if(uc)uc_close(uc);}
 private:
  void step(X86Context& c,std::size_t budget){
+#if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
+   if(mixed){
+    check_stop();
+    if(!cars_diagnostic_address(c.dispatch,c.eip_atual)){
+     const auto source=c.eip_atual;
+     auto handler=cars_lookup(c,source);
+     if(!handler)throw std::runtime_error("Bloco AOT ausente após transferência; destino="+std::to_string(source));
+     if(source>=api_first&&source<api_first+api_size&&c.observe_icall)c.observe_icall(c,source);
+     handler(c,gs.base);
+     if(cars_diagnostic_address(c.dispatch,c.eip_atual)){
+      ++mixed_entries;++mixed_crossings[rt.presents];
+     }
+     return;
+    }
+    last_fixed_pc=c.eip_atual;
+    const auto start=Clock::now();
+    load(c);
+    const auto result=uc_emu_start(uc,c.eip_atual,end,0,budget);
+    save(c);
+    mixed_time+=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start);
+    if(coverage_failed)throw std::runtime_error(coverage_error);
+    if(result!=UC_ERR_OK)throw std::runtime_error(std::string("Falha do interpretador fixed: ")+uc_strerror(result));
+    if(!cars_diagnostic_address(c.dispatch,c.eip_atual)){
+     ++mixed_exits;++mixed_crossings[rt.presents];
+     if(c.eip_atual!=end&&!cars_lookup(c,c.eip_atual)){
+      const auto target=c.eip_atual;c.eip_atual=last_fixed_pc;
+      if(c.observe_missing)c.observe_missing(c,gs.base,target);
+      throw std::runtime_error("Saída de fixed sem bloco AOT; origem="+std::to_string(last_fixed_pc)+
+                               "; destino="+std::to_string(target));
+     }
+    }
+    return;
+   }
+#endif
    load(c);
    // These vetted HLE handlers only access data heaps, TEB/TLS, stack and EAX.
    // Keep all other x86 registers (including FPU/SSE) resident in Unicorn.
@@ -372,7 +487,7 @@ private:
    previous_kind=previous_transfer=0;
    const auto result=uc_emu_start(uc,c.eip_atual,end,0,budget);
    if(coverage_failed){save(c);throw std::runtime_error(coverage_error);}
-   if(coverage.is_open()&&result==UC_ERR_OK){u32 pc=0;rd(UC_X86_REG_EIP,pc);record_edge(pc);coverage.flush();}
+   if(coverage.is_open()&&result==UC_ERR_OK){u32 pc=0;rd(UC_X86_REG_EIP,pc);if(!skip_fixed_coverage||!fixed_address(pc))record_edge(pc);coverage.flush();}
    if(!disable_fast_hle&&!rt.equivalence.is_open()&&result==UC_ERR_OK&&stop&&stop<rt.thunk&&!((stop-api_first)&15)){
     auto h=cars_lookup(c,stop);
     if(h){

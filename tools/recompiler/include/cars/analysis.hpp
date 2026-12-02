@@ -22,6 +22,6 @@ struct Analysis {
     bool complete=true, block_mode=false, verified_only=false;
 };
 Analysis discover(const Pe& pe,const Config& config);
-Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks);
+Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks, const std::set<u32>& observed_entries={});
 void write_report(const Pe& pe,const Analysis& a,const std::filesystem::path& path);
 }
