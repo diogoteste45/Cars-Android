@@ -47,7 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          mkdir -p "$RUNNER_TEMP/cars-input" "$RUNNER_TEMP/cars-game"
+          mkdir -p "$RUNNER_TEMP/cars-input" "$RUNNER_TEMP/cars-game" "$RUNNER_TEMP/cars-data"
           gh release download Testecars --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/cars-input" \
             --pattern Cars.7z --pattern Data.7z.001 --pattern Data.7z.002 --pattern Data.7z.003
           cd "$RUNNER_TEMP/cars-input"
@@ -58,7 +58,7 @@ jobs:
           7z t Cars.7z > "$RUNNER_TEMP/cars-archive-check.log"
           7z t Data.7z.001 >> "$RUNNER_TEMP/cars-archive-check.log"
           7z x -y Cars.7z -o"$RUNNER_TEMP/cars-game" > "$RUNNER_TEMP/cars-extract.log"
-          7z x -y Data.7z.001 -o"$RUNNER_TEMP/cars-game" >> "$RUNNER_TEMP/cars-extract.log"
+          7z x -y Data.7z.001 -o"$RUNNER_TEMP/cars-data" >> "$RUNNER_TEMP/cars-extract.log"
           echo "All four archive parts validated and extracted."
       - name: Measure unmodified guest startup with full data
         run: |
@@ -67,9 +67,21 @@ jobs:
           exe=$(find "$root" -type f -iname 'Cars.exe' -print -quit)
           test -n "$exe"
           game=$(dirname "$exe")
-          if [[ "$game" != "$root" && ! -e "$game/Data" && -d "$root/Data" ]]; then
-            ln -s "$root/Data" "$game/Data"
+          # The data archive may contain loose files rather than a Data directory.
+          # Locate the actual resource and preserve all paths relative to its parent.
+          mapfile -d '' matches < <(find "$RUNNER_TEMP/cars-data" -type f -iname 'igct.bnx' -print0)
+          if [[ "${#matches[@]}" != 1 ]]; then
+            echo "::error::Expected exactly one igct.bnx in the extracted data archive; found ${#matches[@]}"
+            find "$RUNNER_TEMP/cars-data" -maxdepth 2 -type d -printf '%P\n' | sed -n '1,40p'
+            exit 2
           fi
+          source_data=$(dirname "${matches[0]}")
+          destination=$(find "$game" -mindepth 1 -maxdepth 1 -type d -iname data -print -quit)
+          destination="${destination:-$game/Data}"
+          mkdir -p "$destination"
+          cp -a "$source_data/." "$destination/"
+          test -s "$(find "$destination" -maxdepth 1 -type f -iname igct.bnx -print -quit)"
+          echo "[LAYOUT] data/igct.bnx confirmed; extracted resource bytes=$(du -sb "$destination" | cut -f1)"
           echo "Executable located; resource inventory:"
           find "$root" -type f -iname '*.pak' | wc -l
           find "$root" -type f -iname '*.bik' | wc -l
@@ -99,4 +111,4 @@ jobs:
       - name: Remove all temporary game archives, extracted resources and raw logs
         if: always()
         run: |
-          rm -rf "$RUNNER_TEMP/cars-input" "$RUNNER_TEMP/cars-game" "$RUNNER_TEMP/cars-archive-check.log" "$RUNNER_TEMP/cars-extract.log" "$RUNNER_TEMP/cars-run-enabled.log" "$RUNNER_TEMP/cars-run-disabled.log"
+          rm -rf "$RUNNER_TEMP/cars-input" "$RUNNER_TEMP/cars-game" "$RUNNER_TEMP/cars-data" "$RUNNER_TEMP/cars-archive-check.log" "$RUNNER_TEMP/cars-extract.log" "$RUNNER_TEMP/cars-run-enabled.log" "$RUNNER_TEMP/cars-run-disabled.log"
