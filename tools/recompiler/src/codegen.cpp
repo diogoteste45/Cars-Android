@@ -883,8 +883,76 @@ inline void cars_x87_native(X86Context& c,CarsX87Native op) {
  CarsX87Host host(c);
 #if defined(CARS_SOFTFLOAT)
  const auto a=cars_x87_get(c,0);
- if(op==CarsX87Native::frndint)cars_x87_set(c,0,cars_x87_soft_value(c,[&](){return extF80_roundToInt(a,softfloat_roundingMode,true);},cars_x87_denormal(a)?2u:0u));
- else x86_trap(c,c.eip_atual,"transcendental ou FSCALE ext80 ARM64 ainda nao implementado");
+ if(op==CarsX87Native::frndint){
+  cars_x87_set(c,0,cars_x87_soft_value(c,[&](){return extF80_roundToInt(a,softfloat_roundingMode,true);},cars_x87_denormal(a)?2u:0u));return;
+ }
+ // AArch64 binary128 libm path. This preserves ext80 inputs; hardware
+ // transcendental last-bit accuracy remains subject to differential tests.
+ if constexpr (sizeof(long double)==16 && std::numeric_limits<long double>::digits==113) {
+  const bool two=op==CarsX87Native::fscale||op==CarsX87Native::fpatan||op==CarsX87Native::fyl2x;
+  const auto b=two?cars_x87_get(c,1):a;
+  auto to_quad=[](CarsX87Value v){
+   auto bits=extF80_to_f128(v);long double q{};
+   std::memcpy(&q,&bits,sizeof(bits));return q;
+  };
+  auto from_quad=[](long double q){
+   float128_t bits{};std::memcpy(&bits,&q,sizeof(bits));return f128_to_extF80(bits);
+  };
+  const auto x=to_quad(a),y=to_quad(b);
+  const unsigned input_flags=cars_soft_flags(softfloat_exceptionFlags);
+  const bool trig=op==CarsX87Native::fsin||op==CarsX87Native::fcos||op==CarsX87Native::fptan;
+  if(trig&&std::isfinite(x)&&std::fabs(x)>=0x1p63L){
+   c.x87_status=std::uint16_t((c.x87_status&~0x200u)|0x400u);return;
+  }
+  if(op==CarsX87Native::f2xm1&&std::isfinite(x)&&std::fabs(x)>1.0L)
+   x86_trap(c,c.eip_atual,"F2XM1 fora do dominio definido");
+  struct SavedEnv {std::fenv_t saved{};bool ok=std::feholdexcept(&saved)==0;~SavedEnv(){if(ok)std::fesetenv(&saved);}} env;
+  if(!env.ok)x86_trap(c,c.eip_atual,"falha salvando ambiente de ponto flutuante");
+  std::fesetround(FE_TONEAREST);
+  long double result{};
+  switch(op){
+   case CarsX87Native::fscale:
+    if(std::isnan(x)||std::isnan(y))result=x+y;
+    else if(std::isinf(y)){
+     if((y>0&&x==0)||(y<0&&std::isinf(x)))result=std::numeric_limits<long double>::quiet_NaN();
+     else result=y>0?std::copysign(std::numeric_limits<long double>::infinity(),x):std::copysign(0.0L,x);
+    } else result=std::scalbn(x,static_cast<int>(std::clamp(std::trunc(y),-32768.0L,32768.0L)));
+    break;
+   case CarsX87Native::fsin:result=std::sin(x);break;
+   case CarsX87Native::fcos:result=std::cos(x);break;
+   case CarsX87Native::fptan:result=std::tan(x);break;
+   case CarsX87Native::fpatan:result=std::atan2(y,x);break;
+   case CarsX87Native::f2xm1:result=std::expm1(x*0.693147180559945309417232121458176568L);break;
+   case CarsX87Native::fyl2x:result=y*std::log2(x);break;
+   case CarsX87Native::frndint:break;
+  }
+  const int fe=std::fetestexcept(FE_ALL_EXCEPT);
+  unsigned flags=input_flags;
+  if((fe&FE_INVALID)||(std::isnan(result)&&!std::isnan(x)&&(!two||!std::isnan(y))))flags|=1u;
+  if(fe&FE_DIVBYZERO)flags|=4u;
+  if(fe&FE_OVERFLOW)flags|=8u;
+  if(fe&FE_UNDERFLOW)flags|=16u;
+  if(fe&FE_INEXACT)flags|=32u;
+  if(!(flags&1u)&&(cars_x87_denormal(a)||(two&&cars_x87_denormal(b))))flags|=2u;
+  // Intel transcendental results use extended precision regardless of PC.
+  extF80_roundingPrecision=80;softfloat_exceptionFlags=0;
+  const auto out=from_quad(result);
+  const unsigned conversion=cars_soft_flags(softfloat_exceptionFlags);
+  bool up=false;
+  if(conversion&32u){
+   const auto mode=softfloat_roundingMode;softfloat_roundingMode=softfloat_round_minMag;
+   softfloat_exceptionFlags=0;const auto truncated=from_quad(result);softfloat_roundingMode=mode;
+   up=cars_x87_magnitude_greater(out,truncated);
+  }
+  cars_x87_raise(c,flags|conversion);
+  c.x87_status=std::uint16_t(c.x87_status&~0x600u);
+  if(op==CarsX87Native::fptan){cars_x87_set(c,0,out);cars_x87_push(c,i32_to_extF80(1));}
+  else if(op==CarsX87Native::fpatan||op==CarsX87Native::fyl2x){cars_x87_set(c,1,out);cars_x87_pop(c);}
+  else cars_x87_set(c,0,out);
+  if(up)c.x87_status|=0x200u;
+  return;
+ }
+ x86_trap(c,c.eip_atual,"backend binary128 x87 indisponivel");
 #elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
  const auto a=cars_x87_get(c,0);long double out{},extra{};std::uint16_t sw{};
  const bool two=op==CarsX87Native::fscale||op==CarsX87Native::fpatan||op==CarsX87Native::fyl2x;
