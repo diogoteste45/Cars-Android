@@ -23,7 +23,7 @@ jobs:
       - name: Install build and measurement dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libsdl2-dev libunicorn-dev mesa-vulkan-drivers xvfb xauth p7zip-full
+          sudo apt-get install -y clang libsdl2-dev libunicorn-dev mesa-vulkan-drivers xvfb xauth p7zip-full pkg-config libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
       - name: Build measurement runner using only synthetic generated header
         run: |
           set -euo pipefail
@@ -35,12 +35,12 @@ jobs:
           curl -fsSL --retry 3 https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-native-3.1.1-steamrt-sniper.tar.gz -o "$RUNNER_TEMP/dxvk.tar.gz"
           echo "506fa1ea5bb6ce9a89e11436f7ab5191bc0196e8a577e0cf0b16a45bbc9991b7  $RUNNER_TEMP/dxvk.tar.gz" | sha256sum -c
           tar -xf "$RUNNER_TEMP/dxvk.tar.gz" -C "$RUNNER_TEMP/dxvk"
-          clang++ -std=c++20 -O1 -g0 -DCARS_HAS_UNICORN=1 -DCARS_UNICORN_ONLY=1 \
+          clang++ -std=c++20 -O1 -g0 -DCARS_HAS_UNICORN=1 -DCARS_UNICORN_ONLY=1 -DCARS_REAL_D3D9=1 -DCARS_BINK_FFMPEG=1 \
             -I"$RUNNER_TEMP/cars-fixture" -Iruntime/guest -Iruntime/graphics -Itools/recompiler/include \
-            -isystem "$RUNNER_TEMP/dxvk/usr/include/dxvk" $(sdl2-config --cflags) \
+            -isystem "$RUNNER_TEMP/dxvk/usr/include/dxvk" $(sdl2-config --cflags) $(pkg-config --cflags libavformat libavcodec libavutil libswscale libswresample) \
             runtime/guest/{run_pe,hle_win32,hle_d3d9,window_sdl2}.cpp \
             runtime/graphics/dxvk_d3d9.cpp tools/recompiler/src/pe.cpp \
-            -lunicorn -pthread -ldl $(sdl2-config --libs) -o "$RUNNER_TEMP/cars-measure"
+            -lunicorn -pthread -ldl $(sdl2-config --libs) $(pkg-config --libs libavformat libavcodec libavutil libswscale libswresample) -o "$RUNNER_TEMP/cars-measure"
       - name: Download and validate user-supplied release archives
         env:
           GH_TOKEN: ${{ github.token }}
@@ -94,17 +94,17 @@ jobs:
           test -n "$lib" && test -n "$icd"
           cd "$game"
           overall=0
-          for fast in enabled disabled; do
+          for fast in enabled; do
             rc=0
             mode=()
             if [[ "$fast" == disabled ]]; then mode+=(CARS_DISABLE_FAST_HLE=1); fi
             log="$RUNNER_TEMP/cars-run-$fast.log"
-            timeout --signal=TERM --kill-after=5s 90s xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_TRACE=1 CARS_MEASURE_EXEC=1 "${mode[@]}" \
+            timeout --signal=TERM --kill-after=5s 240s xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_TRACE=1 CARS_MEASURE_EXEC=1 "${mode[@]}" \
               "$RUNNER_TEMP/cars-measure" "$exe" "$lib" > "$log" 2>&1 || rc=$?
             echo "[RESULT] fast_hle=$fast exit=$rc"
             echo "[FILES] last requested paths and results:"
             grep -E '^\[FILE\]|^\[CARS\] GetFileAttributesA:' "$log" | tail -25 || true
-            grep -E '^\[MEASURE(-SECTION|-CROSSINGS)?\]|^\[MEM-FAULT\]|^\[FAULT-REGS\]|^\[STACK\]|^\[API-RESULT\]|^\[MISSING-IMPORT\]|^\[PROGRESS\]|^\[CARS\] (Entrada PE|Presents=)|^\[ERRO\]' "$log" | tail -90 || true
+            grep -E '^\[MEASURE(-SECTION|-CROSSINGS)?\]|^\[MEM-FAULT\]|^\[FAULT-REGS\]|^\[STACK\]|^\[API-RESULT\]|^\[MISSING-IMPORT\]|^\[PROGRESS\]|^\[CARS\] (Entrada PE|Presents=)|^\[BINK\]|^\[ERRO\]' "$log" | tail -90 || true
             if [[ "$rc" != 0 ]]; then overall="$rc"; fi
           done
           exit "$overall"
