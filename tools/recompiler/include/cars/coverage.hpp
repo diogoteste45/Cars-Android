@@ -68,18 +68,40 @@ inline std::vector<std::pair<u32,u64>> read_executable_writes(const std::filesys
  return writes;
 }
 
+inline std::vector<std::pair<u32,u64>> read_dynamic_generation_ranges(const std::filesystem::path& file){
+ std::ifstream in(file);
+ std::string line;
+ if(!std::getline(in,line)||line!="start\tend_exclusive\tfnv1a64")
+  throw std::runtime_error("Invalid dynamic generation log");
+ std::vector<std::pair<u32,u64>> ranges;
+ while(std::getline(in,line)){
+  std::istringstream row(line);
+  u64 start=0,end=0,hash=0;
+  if(!(row>>start>>end>>hash)||start>=end||end>0x100000000ull)
+   throw std::runtime_error("Invalid diagnostic region range");
+  ranges.emplace_back(static_cast<u32>(start),end);
+ }
+ if(in.bad())throw std::runtime_error("Could not read dynamic generation log");
+ return ranges;
+}
+
 // changed=0 records the collector byte comparison. An independent write
 // audit permits verified file-backed blocks outside read-only .text.
 inline std::map<u32,u32> read_verified_blocks(
  const Pe& pe,const std::filesystem::path& file,const std::filesystem::path& audit={},
  std::set<u32>* observed_entries=nullptr,
- std::vector<std::pair<u32,u64>>* excluded_ranges=nullptr){
+ std::vector<std::pair<u32,u64>>* excluded_ranges=nullptr,
+ const std::filesystem::path& dynamic_generations={}){
  const bool audited=!audit.empty();
  std::ifstream in(file);std::string line;
  if(!std::getline(in,line)||line!="kind\tsource\ttarget\tsize_or_kind\tchanged\tsection")
   throw std::runtime_error("Invalid coverage TSV header");
  std::vector<std::pair<u32,u32>> candidates;
  auto changed_ranges=audited?read_executable_writes(audit):std::vector<std::pair<u32,u64>>{};
+ if(!dynamic_generations.empty()){
+  const auto dynamic=read_dynamic_generation_ranges(dynamic_generations);
+  changed_ranges.insert(changed_ranges.end(),dynamic.begin(),dynamic.end());
+ }
  while(std::getline(in,line)){
   if(line.empty()||line[0]=='#')continue;
   std::istringstream row(line);std::string kind,section;u64 source=0,target=0,size=0,changed=0;

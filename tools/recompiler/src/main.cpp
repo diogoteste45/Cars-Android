@@ -2,17 +2,23 @@
 #include "cars/codegen.hpp"
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #include "cars/coverage.hpp"
 int main(int argc,char** argv) {
-    if((argc==6 || ((argc==8||argc==9||argc==11)&&std::string(argv[6])=="--seeds-coverage"&&(argc==8||std::string(argv[8])=="--verified-only")&&(argc!=11||std::string(argv[9])=="--writes-audit"))) && std::string(argv[1])=="--emit") {
+    const bool seeded=argc>=8&&std::string_view(argv[6])=="--seeds-coverage";
+    const bool verified=seeded&&argc>=9&&std::string_view(argv[8])=="--verified-only";
+    const bool audited=verified&&argc>=11&&std::string_view(argv[9])=="--writes-audit";
+    const bool dynamic=audited&&argc==13&&std::string_view(argv[11])=="--dynamic-generations";
+    const bool emit_options=argc==6||(argc==8&&seeded)||(argc==9&&verified)||(argc==11&&audited)||dynamic;
+    if(emit_options && std::string_view(argv[1])=="--emit") {
         try {
             auto pe=cars::Pe::load(argv[2]);auto c=cars::read_config(argv[3]);cars::Analysis a;
             if(argc>=9){
                 std::set<cars::u32> observed_entries;
                 std::vector<std::pair<cars::u32,cars::u64>> exclusions;
-                const auto blocks=cars::read_verified_blocks(pe,argv[7],argc==11?argv[10]:"",&observed_entries,
-                                                             argc==11?&exclusions:nullptr);
-                a=cars::discover_verified_blocks(pe,blocks,observed_entries,argc==11?&exclusions:nullptr);
+                const auto blocks=cars::read_verified_blocks(pe,argv[7],audited?argv[10]:"",&observed_entries,
+                                                             audited?&exclusions:nullptr,dynamic?argv[12]:"");
+                a=cars::discover_verified_blocks(pe,blocks,observed_entries,audited?&exclusions:nullptr);
             }
             else {if(argc==8)c.coverage_seeds=cars::read_coverage(pe,argv[7]);a=cars::discover(pe,c);}
             cars::write_report(pe,a,argv[4]);

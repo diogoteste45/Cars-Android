@@ -103,6 +103,12 @@ int main(){try {
     const auto audited=cars::read_verified_blocks(writable,coverage_file,audit_file);
     check(audited.size()==1&&audited.at(0x401000)==11,
           "audited AOT admits RWX only outside recorded writes");
+    const auto generation_log=std::filesystem::path("fixture-dynamic.tsv");
+    {std::ofstream f(generation_log);f<<"start\tend_exclusive\tfnv1a64\n"
+      <<0x401005<<'\t'<<0x401006<<"\t42\n";}
+    const auto filtered=cars::read_verified_blocks(writable,coverage_file,audit_file,nullptr,nullptr,generation_log);
+    check(filtered.size()==1&&filtered.at(0x401000)==5,
+          "a dynamic generation excludes an overlapping candidate, retaining the disjoint extent");
     auto suffix_bytes=fixture::make();
     suffix_bytes[0x400]=0xeb; suffix_bytes[0x401]=0x1f;
     suffix_bytes[0x420]=0x90; suffix_bytes[0x421]=0xc3;

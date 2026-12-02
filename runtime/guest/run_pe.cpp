@@ -7,6 +7,7 @@
 #endif
 #include "import_abi.hpp"
 #include "cars/pe.hpp"
+#include "cars/coverage.hpp"
 #include "dxvk_d3d9.hpp"
 #include <algorithm>
 #include <limits>
@@ -317,15 +318,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             for (const auto& section : rt.code_regions)
                 if (section.name == "fixed") table->diagnostic_regions.emplace_back(section.first,section.end);
             if (const char* path=std::getenv("CARS_DYNAMIC_GENERATIONS")) {
-                std::ifstream ranges(path);
-                std::string line;
-                if(!std::getline(ranges,line)||line!="start\tend_exclusive\tfnv1a64")
-                    throw std::runtime_error("Invalid dynamic generation log");
-                while(std::getline(ranges,line)){
-                    std::istringstream row(line);
-                    std::uint64_t start=0,end=0,hash=0;
-                    if(!(row>>start>>end>>hash)||start>=end||end>0x100000000ull)
-                        throw std::runtime_error("Invalid diagnostic region range");
+                for(const auto& [start,end]:cars::read_dynamic_generation_ranges(path)){
                     const auto source=std::find_if(rt.code_regions.begin(),rt.code_regions.end(),
                         [start,end](const auto& section){return start>=section.first&&end<=section.end;});
                     if(source==rt.code_regions.end())continue;
@@ -333,9 +326,8 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
                     if(cars_admitted_overlap(start,end))
                         throw std::runtime_error("Diagnostic region overlaps admitted AOT code");
 #endif
-                    table->diagnostic_regions.emplace_back(static_cast<u32>(start),end);
+                    table->diagnostic_regions.emplace_back(start,end);
                 }
-                if(ranges.bad())throw std::runtime_error("Could not read dynamic generation log");
             }
             auto& regions=table->diagnostic_regions;
             std::sort(regions.begin(),regions.end());
