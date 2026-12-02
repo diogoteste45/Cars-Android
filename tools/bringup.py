@@ -248,7 +248,6 @@ def analyse(args, work, output):
                               f"-DCARS_DXVK_NATIVE_INCLUDE_DIRS={args.dxvk_includes}", "-DCARS_ENABLE_UNICORN=OFF", "-DCARS_UNICORN_ONLY=OFF"], execute_log, args.timeout)
             result = config or command(["cmake", "--build", build, "--target", "cars_poc_run", "--parallel", str(args.jobs)],
                                        execute_log, args.timeout)
-            if not result:result=command([build/"cars_unicorn_smoke"],execute_log,args.timeout)
             if not result:
                 env = {**os.environ, "CARS_TRACE": "1"}
                 runner = [build / "cars_poc_run", args.exe.resolve(), args.dxvk_library.resolve()]
