@@ -19,6 +19,10 @@
 #include <unistd.h>
 #include <cerrno>
 #include <sys/sysinfo.h>
+#if defined(CARS_HOST_SDL_AUDIO) && !defined(__ANDROID__)
+#include <SDL.h>
+#include <cmath>
+#endif
 #if defined(__ANDROID__) && defined(CARS_ANDROID_AUDIO)
 #include <aaudio/AAudio.h>
 #include <cmath>
@@ -2114,7 +2118,7 @@ u32 di_make(unsigned kind){
     const auto g=di_alloc(4);if(!g)return 0;
     cars_store32(rt().base,g,vt);rt().input_objects.emplace(g,Runtime::InputObject{kind});return g;
 }
-#if defined(__ANDROID__) && defined(CARS_ANDROID_AUDIO)
+#if (defined(__ANDROID__) && defined(CARS_ANDROID_AUDIO)) || (defined(CARS_HOST_SDL_AUDIO) && !defined(__ANDROID__))
 // Audio bridge needs the indexed heap helpers, defined below.
 #include "hle_dsound_android.inc"
 #else

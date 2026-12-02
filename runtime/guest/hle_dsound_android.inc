@@ -1,5 +1,5 @@
 // Included in hle_win32.cpp inside its private namespace.
-// DirectSound PE32 COM bridge to one actual AAudio stereo output stream.
+// DirectSound PE32 COM bridge to an AAudio or SDL stereo output stream.
 // Audio callback never accesses guest memory; Lock/Unlock publishes PCM.
 constexpr u32 ds_invalid=0x80070057u,ds_unsupported=0x80004001u,ds_nointerface=0x80004002u,
  ds_nodriver=0x88780078u,ds_oom=0x8007000eu,ds_badformat=0x88780064u,ds_badcall=0x88780032u,
@@ -26,7 +26,12 @@ struct SoundObject {
 struct SoundState {
     std::mutex mutex;
     std::map<u32,SoundObject> objects;
+#if defined(__ANDROID__)
     AAudioStream* stream=nullptr;
+#else
+    SDL_AudioDeviceID device=0;
+    bool audio_initialized=false;
+#endif
     std::atomic<bool> failed{false};
     u32 factory_vt=0,buffer_vt=0,listener_vt=0,rate=48000;
     // DS3DLISTENER: position, velocity, front, top, distance, rolloff, doppler.
@@ -34,14 +39,19 @@ struct SoundState {
     std::array<float,15> listener_pending=listener_params;
     float master_gain=1;
     ~SoundState(){
+#if defined(__ANDROID__)
         if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);}
+#else
+        if(device)SDL_CloseAudioDevice(device);
+        if(audio_initialized)SDL_QuitSubSystem(SDL_INIT_AUDIO);
+#endif
     }
-    static aaudio_data_callback_result_t mix(AAudioStream*,void* user,void* output,int32_t count){
+    static void mix_pcm(void* user,void* output,int32_t count){
         auto& self=*static_cast<SoundState*>(user);
         auto* out=static_cast<int16_t*>(output);
         std::fill_n(out,size_t(count)*2,0);
         std::unique_lock guard(self.mutex,std::try_to_lock);
-        if(!guard.owns_lock()||self.failed.load())return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        if(!guard.owns_lock()||self.failed.load())return;
         // Gather active voices once per callback instead of visiting every
         // loaded but stopped sample for every output frame.
         std::array<SoundObject*,1024> active{};size_t voices=0;
@@ -49,7 +59,7 @@ struct SoundState {
             (void)id;
             if(o.buffer&&!o.primary&&o.playing&&!o.pcm.empty()&&voices<active.size())active[voices++]=&o;
         }
-        if(!voices)return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        if(!voices)return;
         for(int32_t i=0;i<count;++i){
             float left=0,right=0;
             for(size_t voice=0;voice<voices;++voice){
@@ -72,6 +82,11 @@ struct SoundState {
             out[2*i]=static_cast<int16_t>(std::clamp(left*self.master_gain,-32768.f,32767.f));
             out[2*i+1]=static_cast<int16_t>(std::clamp(right*self.master_gain,-32768.f,32767.f));
         }
+        return;
+    }
+#if defined(__ANDROID__)
+    static aaudio_data_callback_result_t mix(AAudioStream*,void* user,void* output,int32_t count){
+        mix_pcm(user,output,count);
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
     static void error(AAudioStream*,void* user,aaudio_result_t){
@@ -98,6 +113,30 @@ struct SoundState {
         std::cerr<<"[DSOUND] AAudio start result="<<result<<" rate="<<rate<<" stereo PCM16\n";
         return result==AAUDIO_OK;
     }
+#else
+    static void sdl_mix(void* user,Uint8* output,int len){
+        if(len<=0)return;
+        std::memset(output,0,static_cast<size_t>(len));
+        mix_pcm(user,output,len/4);
+    }
+    bool open(){
+        if(SDL_InitSubSystem(SDL_INIT_AUDIO)!=0){
+            std::cerr<<"[DSOUND] SDL audio init failed: "<<SDL_GetError()<<'\n';return false;
+        }
+        audio_initialized=true;
+        SDL_AudioSpec wanted{},obtained{};
+        wanted.freq=48000;wanted.format=AUDIO_S16SYS;wanted.channels=2;
+        wanted.samples=1024;wanted.callback=sdl_mix;wanted.userdata=this;
+        device=SDL_OpenAudioDevice(nullptr,0,&wanted,&obtained,SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+        if(!device){std::cerr<<"[DSOUND] SDL audio open failed: "<<SDL_GetError()<<'\n';return false;}
+        if(obtained.format!=AUDIO_S16SYS||obtained.channels!=2||obtained.freq<=0)return false;
+        rate=static_cast<u32>(obtained.freq);
+        SDL_PauseAudioDevice(device,0);
+        const char* driver=SDL_GetCurrentAudioDriver();
+        std::cerr<<"[DSOUND] SDL audio started driver="<<(driver?driver:"unknown")<<" rate="<<rate<<" stereo PCM16\n";
+        return true;
+    }
+#endif
 };
 SoundState& ds_state(){return *static_cast<SoundState*>(rt().sound_state.get());}
 SoundObject& ds_obj(X86Context& c,std::uint8_t* b){return ds_state().objects.at(arg(c,b,0));}
@@ -362,5 +401,5 @@ void DirectSoundCreate8(X86Context& c,std::uint8_t* b){
     if(state.failed.load())return ret(c,b,ds_nodriver,3);
     std::lock_guard guard(state.mutex);
     auto g=ds_make(SoundObject{});if(!g)return ret(c,b,ds_oom,3);
-    cars_store32(b,out,g);std::cerr<<"[DSOUND] DirectSoundCreate8 real Android PCM mixer initialized\n";ret(c,b,0,3);
+    cars_store32(b,out,g);std::cerr<<"[DSOUND] DirectSoundCreate8 PCM mixer initialized\n";ret(c,b,0,3);
 }
