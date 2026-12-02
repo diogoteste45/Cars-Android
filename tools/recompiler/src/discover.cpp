@@ -30,7 +30,7 @@ std::optional<u32> absolute_slot(const Decoded& d,u32 a) {
 }
 }
 Analysis discover(const Pe& pe,const Config& c) {
-    Analysis result; result.warnings=pe.warnings; std::deque<u32> pending; std::deque<std::pair<u32,std::string>> vtables;
+    Analysis result; result.block_mode=!c.coverage_seeds.empty(); result.warnings=pe.warnings; std::deque<u32> pending; std::deque<std::pair<u32,std::string>> vtables;
     std::map<u32,std::string> iat; for(const auto& i:pe.imports) iat[i.iat_va]=i.dll+"!"+i.name;
     auto seed=[&](u32 va,const std::string& source,bool warn=false) {
         if(!pe.code(va)) { if(warn) result.warnings.push_back("Semente fora de código: "+hex(va)+" ("+source+")"); return; }
@@ -152,7 +152,7 @@ Analysis discover(const Pe& pe,const Config& c) {
                     bool call=cat==ZYDIS_CATEGORY_CALL, conditional=cat==ZYDIS_CATEGORY_COND_BR;
                     if(auto target=direct_target(d,a)) {
                         if(call) {fn.direct_calls.insert(*target); if(pe.code(*target)) seed(*target,"direct_call"); else site(result.external_branches,a,"call_externo",hex(*target));}
-                        else {fn.direct_branches.insert(*target); if(pe.code(*target)) blocks.push_back(*target); else site(result.external_branches,a,"branch_externo",hex(*target));}
+                        else {fn.direct_branches.insert(*target); if(pe.code(*target)){if(result.block_mode)seed(*target,"direct_block");else blocks.push_back(*target);} else site(result.external_branches,a,"branch_externo",hex(*target));}
                     } else if(auto slot=absolute_slot(d,a); slot && iat.contains(*slot)) site(result.import_calls,a,call?"import_call":"import_jump",iat.at(*slot));
                     else {
                         bool resolved=false;
@@ -210,7 +210,7 @@ Analysis discover(const Pe& pe,const Config& c) {
                                         }
                                         if(!targets.empty()){
                                             fn.switch_targets[a]=targets;
-                                            for(auto t:targets){fn.direct_branches.insert(t);blocks.push_back(t);}
+                                            for(auto t:targets){fn.direct_branches.insert(t);if(result.block_mode)seed(t,"switch_block");else blocks.push_back(t);}
                                             site(result.jump_table_candidates,a,"bounded_byte_switch",hex(table)+"; entradas="+std::to_string(targets.size()));
                                             resolved=true;
                                         }
@@ -237,7 +237,7 @@ Analysis discover(const Pe& pe,const Config& c) {
                                             }
                                             if(!targets.empty()){
                                                 fn.switch_targets[a]=targets;
-                                                for(auto t:targets){fn.direct_branches.insert(t);blocks.push_back(t);}
+                                                for(auto t:targets){fn.direct_branches.insert(t);if(result.block_mode)seed(t,"switch_block");else blocks.push_back(t);}
                                                 site(result.jump_table_candidates,a,"bounded_switch",hex(table)+"; entradas="+std::to_string(targets.size()));
                                                 resolved=true;
                                             }
@@ -248,6 +248,10 @@ Analysis discover(const Pe& pe,const Config& c) {
                         }
                         if(!resolved) site(result.unresolved,a,call?"indirect_call":"indirect_branch","Alvo depende do estado x86 ou transferência não relativa");
                         if(!resolved && !call && d.ins.operand_count_visible && d.ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY) {const auto& m=d.ops[0].mem; if(m.base==ZYDIS_REGISTER_NONE && m.index!=ZYDIS_REGISTER_NONE && m.scale==4 && m.disp.has_displacement && d.ins.address_width==32) site(result.jump_table_candidates,a,"jump_table_candidate",hex(static_cast<u32>(m.disp.value)));}
+                    }
+                    if(result.block_mode){
+                        if((call||conditional)&&pe.code(next))seed(next,"fallthrough_block");
+                        break;
                     }
                     if(!call && !conditional) break;
                 } else if(cat==ZYDIS_CATEGORY_RET || cat==ZYDIS_CATEGORY_INTERRUPT || d.ins.mnemonic==ZYDIS_MNEMONIC_HLT || d.ins.mnemonic==ZYDIS_MNEMONIC_UD2 || d.ins.mnemonic==ZYDIS_MNEMONIC_SYSENTER || d.ins.mnemonic==ZYDIS_MNEMONIC_SYSCALL || d.ins.mnemonic==ZYDIS_MNEMONIC_SYSEXIT || d.ins.mnemonic==ZYDIS_MNEMONIC_SYSRET) break;

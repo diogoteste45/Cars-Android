@@ -19,7 +19,7 @@ struct Analysis {
     std::map<std::string,u64> mnemonics, pointer_table_targets;
     std::vector<std::string> warnings;
     u64 instruction_count{};
-    bool complete=true;
+    bool complete=true, block_mode=false;
 };
 Analysis discover(const Pe& pe,const Config& config);
 void write_report(const Pe& pe,const Analysis& a,const std::filesystem::path& path);

@@ -340,7 +340,7 @@ struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Cont
                     std::uint32_t mxcsr{0x1f80};
                     std::array<CarsX87Value,8> x87{};
                     std::uint16_t x87_control{0x037f},x87_status{};
-                    std::uint8_t x87_top{},x87_used{}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{},indirect_target{},eflags_extra{0x202u}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
+                    std::uint8_t x87_top{},x87_used{}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{},indirect_target{},block_end{},eflags_extra{0x202u}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
 [[noreturn]] inline void x86_trap(X86Context& ctx,std::uint32_t eip,const char* text) {ctx.eip_atual=eip;throw std::runtime_error(std::string("Instrução x86 não implementada: ")+text+" em "+std::to_string(eip));}
 inline void cars_register(X86Dispatch& d,std::uint32_t address,X86Handler handler) {auto& p=d.pages[address>>12];if(!p)p=std::make_unique<X86Handler[]>(4096);p[address&4095]=handler;}
 inline X86Handler cars_lookup(X86Context& c,std::uint32_t address) {if(!c.dispatch)return nullptr;auto& p=c.dispatch->pages[address>>12];return p?p[address&4095]:nullptr;}
@@ -350,6 +350,15 @@ inline std::uint32_t cars_fs_base(X86Context& ctx) {
 }
 inline bool cars_in_exec(const X86Dispatch* d,std::uint32_t address){if(!d)return false;for(const auto& [lo,hi]:d->executable)if(address>=lo&&address<hi)return true;return false;}
 inline void x86_icall(X86Context& c,std::uint8_t* base,std::uint32_t address) {auto f=cars_lookup(c,address);if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}c.indirect_target=address;if(c.observe_icall)c.observe_icall(c,address);f(c,base);}
+// Block mode uses the same sparse dispatch table for direct and indirect
+// transfers. No host return stack is used for guest CALL/RET.
+inline X86Handler cars_block_handler(X86Context& c,std::uint8_t* base,std::uint32_t address,bool indirect){
+ c.indirect_target=address;
+ auto f=cars_lookup(c,address);
+ if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,c.eip_atual,"block target not registered");}
+ if(indirect&&c.observe_icall)c.observe_icall(c,address);
+ return f;
+}
 inline void cars_dynamic_jump(X86Context& c,std::uint8_t* base,std::uint32_t address){
  c.indirect_target=address;
  if(!cars_in_exec(c.dispatch,address)){const auto msg=std::string("JMP fora de secao executavel, alvo=")+std::to_string(address);x86_trap(c,c.eip_atual,msg.c_str());}
@@ -1428,7 +1437,9 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
  std::ofstream unit;
  std::size_t index=0, written=0;
  constexpr std::size_t limit=20'000'000;
- constexpr std::string_view prologue="#include \"cars_runtime.hpp\"\n#define T(a,m) x86_trap(ctx,a,#m)\n";
+ constexpr std::string_view prologue="#include \"cars_runtime.hpp\"\n#define T(a,m) x86_trap(ctx,a,#m)\n"
+ "#if defined(__clang__)\n#define CARS_BLOCK_TRANSFER(f,target) [[clang::musttail]] return f(ctx,base)\n"
+ "#else\n#define CARS_BLOCK_TRANSFER(f,target) do { (void)f; ctx.eip_atual=target; return; } while(false)\n#endif\n";
 
  std::ofstream jumps(dir/"saltos_indiretos.tsv");
  if(!jumps)throw std::runtime_error("Falha ao criar relatório de saltos indiretos");
@@ -1440,6 +1451,10 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
   std::ostringstream out;
   bool local_dynamic=false;
   const auto emit_tail=[&](u32 target) {
+   if(a.block_mode){
+    out<<"{ auto f=cars_block_handler(ctx,base,"<<target<<"u,false); CARS_BLOCK_TRANSFER(f,"<<target<<"u); }\n";
+    return;
+   }
    out<<"{ auto f = cars_lookup(ctx,"<<target<<"u); if(f) f(ctx,base); else __imp__sub_"
       <<symbol(target)<<"(ctx,base); return; }\n";
   };
@@ -1888,6 +1903,16 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
     else out<<"cars_logic(ctx,ctx."<<dst<<(mnemonic==ZYDIS_MNEMONIC_XOR?" ^ ":mnemonic==ZYDIS_MNEMONIC_OR?" | ":" & ");
     if(ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE)out<<static_cast<u32>(ops[1].imm.is_signed ? ops[1].imm.value.s : static_cast<ZyanI64>(ops[1].imm.value.u))<<"u";else if(ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER) out<<"ctx."<<reg(ops[1].reg.value); else out<<"cars_load32(base,"<<*mem_address(ins,ops[1])<<")";
     if(mnemonic==ZYDIS_MNEMONIC_CMP)out<<",true);\n";else out<<");\n";
+   } else if(a.block_mode && (ins.mnemonic==ZYDIS_MNEMONIC_JMP||ins.mnemonic==ZYDIS_MNEMONIC_CALL) &&
+             ins.operand_count_visible==1 && ops[0].type!=ZYDIS_OPERAND_TYPE_IMMEDIATE &&
+             ops[0].size==32 && ((ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER&&reg(ops[0].reg.value))||mem_address(ins,ops[0]))){
+    out<<"  {const std::uint32_t target=";
+    if(ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER)out<<"ctx."<<reg(ops[0].reg.value);
+    else out<<"cars_load32(base,"<<*mem_address(ins,ops[0])<<")";
+    out<<"; ";
+    if(ins.mnemonic==ZYDIS_MNEMONIC_CALL)out<<"ctx.esp-=4u; cars_store32(base,ctx.esp,"<<u64(ip)+ins.length<<"u); ";
+    out<<"auto f=cars_block_handler(ctx,base,target,true); CARS_BLOCK_TRANSFER(f,target); }\n";
+    done=true;
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_JMP && fn.switch_targets.contains(ip) && mem_address(ins,ops[0])) {
     out<<"  switch(cars_load32(base,"<<*mem_address(ins,ops[0])<<")) {\n";
     const auto& table=fn.switch_targets.at(ip);
@@ -1958,6 +1983,9 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
     ZyanU64 target=0; const u64 ret=u64(ip)+ins.length;
     if(!ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],ip,&target)) || target>0xffffffffu || ret>0xffffffffu || !a.functions.contains(static_cast<u32>(target))) {
      out<<"  x86_trap(ctx,"<<ip<<"u,\"call direto sem função gerada\");\n"; ++result.unsupported;done=true;
+    } else if(a.block_mode){
+     out<<"  ctx.esp -= 4u; cars_store32(base,ctx.esp,"<<ret<<"u); ";
+     emit_tail(static_cast<u32>(target));done=true;
     } else {
      out<<"  ctx.esp -= 4u; cars_store32(base,ctx.esp,"<<ret<<"u); { auto f = cars_lookup(ctx,"<<target<<"u); if(f) f(ctx,base); else __imp__sub_"<<symbol(static_cast<u32>(target))<<"(ctx,base); }\n";
      // A CPU convidada pode substituir o endereço empilhado pelo CALL.
@@ -2007,7 +2035,10 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_SAHF) {
     out<<"  cars_set_status_flags(ctx,ctx.eax >> 8);\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_RET && (ins.length==1 || (ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].size==16))) {
-    out<<"  ctx.eip_atual = cars_load32(base,ctx.esp); ctx.esp += "<<(ins.length==1?4u:4u+static_cast<u32>(ops[0].imm.value.u))<<"u; return;\n";done=true;
+    if(a.block_mode){
+     out<<"  {const auto target=cars_load32(base,ctx.esp); ctx.esp += "<<(ins.length==1?4u:4u+static_cast<u32>(ops[0].imm.value.u))<<"u; if(target==ctx.block_end){ctx.eip_atual=target;return;} auto f=cars_block_handler(ctx,base,target,true); CARS_BLOCK_TRANSFER(f,target); }\n";
+    }else out<<"  ctx.eip_atual = cars_load32(base,ctx.esp); ctx.esp += "<<(ins.length==1?4u:4u+static_cast<u32>(ops[0].imm.value.u))<<"u; return;\n";
+    done=true;
    } else {const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic);out<<"T("<<ip<<","<<(mnemonic?mnemonic:"desconhecido")<<");\n";++result.unsupported;done=true;}
    if(!done) { const u64 next=u64(ip)+ins.length;
     if(next<=0xffffffffu && fn.instructions.contains(static_cast<u32>(next))) out<<"  goto L"<<symbol(static_cast<u32>(next))<<";\n";

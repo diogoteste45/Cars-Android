@@ -12,6 +12,7 @@
 #include <fstream>
 #include <cstdlib>
 #include <set>
+#include <tuple>
 
 namespace cars::hle {
 class UnicornCpu {

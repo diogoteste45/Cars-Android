@@ -298,7 +298,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
                 const auto bytes=4*(args.size()+1);
                 if(!cars_in_exec(rt.table,entry)||outer.esp<bytes||!gs.mapped(outer.esp-static_cast<u32>(bytes),bytes))
                     throw std::runtime_error("Invalid AOT callback address or stack");
-                X86Context nested=outer;nested.esp-=static_cast<u32>(bytes);nested.eip_atual=entry;
+                X86Context nested=outer;nested.esp-=static_cast<u32>(bytes);nested.eip_atual=entry;nested.block_end=callback_end;
                 cars_store32(rt.base,nested.esp,callback_end);
                 for(size_t i=0;i<args.size();++i)cars_store32(rt.base,nested.esp+4+4*i,args[i]);
                 while(nested.eip_atual!=callback_end){
@@ -371,6 +371,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             ctx.observe_return = &trace_return;
         }
         constexpr u32 sentinel = 0x7EFF0000;
+        ctx.block_end=sentinel;
         ctx.esp = stack_base - 0x10 - 4; cars_store32(rt.base, ctx.esp, sentinel);
         rt.winmain_address = address_from_env("CARS_WINMAIN_VA");
         rt.winmain_callsite = address_from_env("CARS_WINMAIN_CALLSITE");
