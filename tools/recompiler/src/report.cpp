@@ -63,7 +63,7 @@ void section_evidence(std::ostream& out, const Pe& pe, const Analysis& a) {
             if((ins.meta.category==ZYDIS_CATEGORY_CALL||ins.mnemonic==ZYDIS_MNEMONIC_JMP)&&ins.operand_count_visible&&ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY&&ops[0].mem.base==ZYDIS_REGISTER_NONE&&ops[0].mem.index==ZYDIS_REGISTER_NONE){
                 ZyanU64 slot=0;if(ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],va,&slot))&&slot<=0xffffffffu){auto rv=pe.rva(static_cast<u32>(slot));if(rv){auto target=pe.read32(*rv);if(target){auto dest=section_at(*target);if(dest<evidence.size()&&pe.sections[dest].executable()){
                         ++evidence[dest].thunk_slots;
-                        if(ins.mnemonic==ZYDIS_MNEMONIC_JMP){
+                        if(!a.verified_only&&ins.mnemonic==ZYDIS_MNEMONIC_JMP){
                             auto& stats=thunk_stats[dest];++stats.total;
                             ZydisDecodedInstruction first{},second{};ZydisDecodedOperand fo[ZYDIS_MAX_OPERAND_COUNT]{},so[ZYDIS_MAX_OPERAND_COUNT]{};
                             auto t=pe.code_view(*target);

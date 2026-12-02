@@ -1,5 +1,6 @@
 #pragma once
 #include "cars/pe.hpp"
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <set>
@@ -43,6 +44,7 @@ inline std::map<u32,u32> read_verified_text_blocks(const Pe& pe,const std::files
  if(!std::getline(in,line)||line!="kind\tsource\ttarget\tsize_or_kind\tchanged\tsection")
   throw std::runtime_error("Invalid coverage TSV header");
  std::map<u32,u32> result;
+ std::vector<std::pair<u32,u64>> changed_ranges;
  while(std::getline(in,line)){
   if(line.empty()||line[0]=='#')continue;
   std::istringstream row(line);std::string kind,section;u64 source=0,target=0,size=0,changed=0;
@@ -54,11 +56,30 @@ inline std::map<u32,u32> read_verified_text_blocks(const Pe& pe,const std::files
   auto rv=pe.rva(static_cast<u32>(source));if(!rv)throw std::runtime_error("Block outside PE");
   const Section* found=nullptr;
   for(const auto& s:pe.sections)if(*rv>=s.rva&&u64(*rv)<u64(s.rva)+s.raw_size){found=&s;break;}
-  if(changed||!found||found->name!=".text"||!found->executable()||(found->characteristics&0x80000000u))continue;
+  if(changed){
+   changed_ranges.emplace_back(static_cast<u32>(source),source+size);
+   continue;
+  }
+  if(!found||found->name!=".text"||!found->executable()||(found->characteristics&0x80000000u))continue;
   if(u64(*rv)+size>u64(found->rva)+found->raw_size||pe.code_view(static_cast<u32>(source)).size()<size)
    throw std::runtime_error("Verified block crosses file-backed .text boundary");
   auto [it,added]=result.emplace(static_cast<u32>(source),static_cast<u32>(size));
   if(!added&&it->second!=size)throw std::runtime_error("Conflicting verified block lengths");
+ }
+ // One changed observation invalidates every overlapping candidate, even
+ // when another row describes its original file bytes.
+ std::sort(changed_ranges.begin(),changed_ranges.end());
+ auto changed=changed_ranges.begin();
+ u64 changed_end=0;
+ for(auto block=result.begin();block!=result.end();){
+  const auto block_end=u64(block->first)+block->second;
+  while(changed!=changed_ranges.end()&&changed->first<=block->first){
+   changed_end=std::max(changed_end,changed->second);
+   ++changed;
+  }
+  if(changed_end>block->first||(changed!=changed_ranges.end()&&changed->first<block_end))
+   block=result.erase(block);
+  else ++block;
  }
  if(result.empty())throw std::runtime_error("No verified read-only .text blocks");
  return result;

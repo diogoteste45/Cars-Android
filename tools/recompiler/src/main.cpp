@@ -10,6 +10,8 @@ int main(int argc,char** argv) {
             if(argc==9)a=cars::discover_verified_blocks(pe,cars::read_verified_text_blocks(pe,argv[7]));
             else {if(argc==8)c.coverage_seeds=cars::read_coverage(pe,argv[7]);a=cars::discover(pe,c);}
             cars::write_report(pe,a,argv[4]);
+            if(argc==9 && (!pe.entry_rva || !a.functions.contains(pe.image_base+pe.entry_rva)))
+                throw std::runtime_error("AOT entry "+cars::hex(pe.image_base+pe.entry_rva)+" is outside verified read-only .text; see the analysis report");
             auto result=cars::generate_cpp(pe,a,argv[5]);
             std::cout<<"[CARS] Funções geradas: "<<result.functions<<" | traps gerados: "<<result.unsupported<<'\n';
             return 0;

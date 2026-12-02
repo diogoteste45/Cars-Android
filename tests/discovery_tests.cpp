@@ -81,6 +81,16 @@ int main(){try {
     bool changed_rejected=false;
     try{(void)cars::read_coverage(p,coverage_file);}catch(const std::runtime_error&){changed_rejected=true;}
     check(changed_rejected,"changed code must stop coverage ingest");
+    {std::ofstream f(coverage_file);f<<"kind\tsource\ttarget\tsize_or_kind\tchanged\tsection\n";
+      f<<"block\t"<<0x401000<<"\t0\t5\t0\t.text\n"
+       <<"block\t"<<0x401003<<"\t0\t1\t1\t.text\n"
+       <<"block\t"<<0x401020<<"\t0\t1\t0\t.text\n"
+       <<"block\t"<<0x402000<<"\t0\t1\t0\t.text\n";}
+    const auto verified=cars::read_verified_text_blocks(p,coverage_file);
+    check(verified.size()==1&&verified.contains(0x401020),"strict AOT excludes changed overlaps and uses PE section metadata");
+    const auto strict=cars::discover_verified_blocks(p,verified);
+    check(strict.block_mode&&strict.functions.size()==1&&strict.instruction_count==1,
+          "strict AOT only decodes listed block bytes");
     c.max_instructions=1;check(!cars::discover(p,c).complete,"limite de visitas");
     const auto config=std::filesystem::path("fixture-config.toml");{std::ofstream f(config);f<<"[discovery]\nfunctions_va=[0x401020]\nfunction_pointer_ranges_va=[[0x402010,0x402014]]\nscan_rdata=false\nmax_instructions=100\n";}auto t=cars::read_config(config);check(t.functions_va==std::vector<cars::u32>{0x401020}&&!t.scan_rdata&&t.function_pointer_ranges_va.size()==1&&t.function_pointer_ranges_va[0][0]==0x402010,"TOML");
     cars::write_report(p,a,"fixture-report.json");

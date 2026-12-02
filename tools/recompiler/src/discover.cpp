@@ -267,7 +267,7 @@ Analysis discover(const Pe& pe,const Config& c) {
 // Decode exactly the recorded immutable block extent, without speculative
 // pointer scanning, branch-following, or discovery in other sections.
 Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks){
- Analysis a;a.block_mode=true;
+ Analysis a;a.block_mode=true;a.verified_only=true;
  ZydisDecoder decoder;
  if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))
   throw std::runtime_error("Zydis initialization failed");

@@ -19,7 +19,7 @@ struct Analysis {
     std::map<std::string,u64> mnemonics, pointer_table_targets;
     std::vector<std::string> warnings;
     u64 instruction_count{};
-    bool complete=true, block_mode=false;
+    bool complete=true, block_mode=false, verified_only=false;
 };
 Analysis discover(const Pe& pe,const Config& config);
 Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks);

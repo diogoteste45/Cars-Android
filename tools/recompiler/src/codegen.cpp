@@ -357,7 +357,11 @@ inline X86Handler cars_block_handler(X86Context& c,std::uint8_t* base,std::uint3
  c.indirect_target=address;
  if(kind&&c.observe_edge)c.observe_edge(c,address,kind);
  auto f=cars_lookup(c,address);
- if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,c.eip_atual,"block target not registered");}
+ if(!f){
+  if(c.observe_missing)c.observe_missing(c,base,address);
+  const auto message=std::string("bloco AOT sem implementação; destino=")+std::to_string(address);
+  x86_trap(c,c.eip_atual,message.c_str());
+ }
  if(kind&&c.observe_icall)c.observe_icall(c,address);
  return f;
 }
@@ -1979,15 +1983,18 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
     if(valid && fn.instructions.contains(static_cast<u32>(target)))
      out<<"goto L"<<symbol(static_cast<u32>(target))<<";\n";
     else if(valid && a.functions.contains(static_cast<u32>(target))) emit_tail(static_cast<u32>(target));
+    else if(valid && a.block_mode) {emit_tail(static_cast<u32>(target));++result.unsupported;}
     else {out<<"x86_trap(ctx,"<<ip<<"u,\"salto fora da função analisada\");\n";++result.unsupported;}
     if(!cond)done=true;
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_CALL && ins.operand_width==32 && ins.operand_count_visible==1 && ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].imm.is_relative) {
     ZyanU64 target=0; const u64 ret=u64(ip)+ins.length;
-    if(!ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],ip,&target)) || target>0xffffffffu || ret>0xffffffffu || !a.functions.contains(static_cast<u32>(target))) {
+    if(!ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins,&ops[0],ip,&target)) || target>0xffffffffu || ret>0xffffffffu || (!a.block_mode && !a.functions.contains(static_cast<u32>(target)))) {
      out<<"  x86_trap(ctx,"<<ip<<"u,\"call direto sem função gerada\");\n"; ++result.unsupported;done=true;
     } else if(a.block_mode){
      out<<"  ctx.esp -= 4u; cars_store32(base,ctx.esp,"<<ret<<"u); ";
-     emit_tail(static_cast<u32>(target));done=true;
+     emit_tail(static_cast<u32>(target));
+     if(!a.functions.contains(static_cast<u32>(target)))++result.unsupported;
+     done=true;
     } else {
      out<<"  ctx.esp -= 4u; cars_store32(base,ctx.esp,"<<ret<<"u); { auto f = cars_lookup(ctx,"<<target<<"u); if(f) f(ctx,base); else __imp__sub_"<<symbol(static_cast<u32>(target))<<"(ctx,base); }\n";
      // A CPU convidada pode substituir o endereço empilhado pelo CALL.
@@ -2046,6 +2053,8 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
     if(next<=0xffffffffu && fn.instructions.contains(static_cast<u32>(next))) out<<"  goto L"<<symbol(static_cast<u32>(next))<<";\n";
     else if(next<=0xffffffffu && a.functions.contains(static_cast<u32>(next))) {
      out<<"  "; emit_tail(static_cast<u32>(next));
+    } else if(a.block_mode && next<=0xffffffffu) {
+     out<<"  "; emit_tail(static_cast<u32>(next)); ++result.unsupported;
     } else {out<<"  x86_trap(ctx,"<<ip<<"u,\"continuação não analisada\");\n";++result.unsupported;}
    }
    if(result.unsupported!=traps_before) { const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic); char assembly[384]{};
