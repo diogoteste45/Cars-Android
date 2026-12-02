@@ -3,6 +3,9 @@ on:
   push:
     paths:
       - '.github/workflows/local-host-sdk.yml'
+      - 'runtime/**'
+      - 'tools/recompiler/**'
+      - 'configs/**'
   workflow_dispatch:
 permissions:
   contents: read
