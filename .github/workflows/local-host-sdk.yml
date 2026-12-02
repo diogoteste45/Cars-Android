@@ -26,7 +26,10 @@ jobs:
           echo '506fa1ea5bb6ce9a89e11436f7ab5191bc0196e8a577e0cf0b16a45bbc9991b7  dxvk.tar.gz' | sha256sum -c
           mkdir -p sdk/dxvk
           tar -xf dxvk.tar.gz -C sdk/dxvk
-          apt-get download libsdl2-dev libunicorn-dev libunicorn2
+          sudo apt-get update
+          unicorn_runtime=$(apt-cache depends libunicorn-dev | awk '/Depends: libunicorn/{print $2; exit}')
+          test -n "$unicorn_runtime"
+          apt-get download libsdl2-dev libunicorn-dev "$unicorn_runtime"
           mkdir -p sdk/unicorn
           for package in libunicorn*.deb; do dpkg-deb -x "$package" sdk/unicorn; done
           dpkg-deb -x libsdl2-dev*.deb sdk/sdl
