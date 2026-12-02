@@ -13,6 +13,8 @@
 #include <cstdlib>
 #include <set>
 #include <tuple>
+#include <iomanip>
+#include <sstream>
 
 namespace cars::hle {
 class UnicornCpu {
@@ -23,7 +25,27 @@ class UnicornCpu {
  const GuestSpace& gs;
  u32 stop=0, end;
  static constexpr u32 api_first=0x7f000000,api_size=0x100000;
- std::ofstream coverage;
+ std::ofstream coverage, writes;
+ uc_hook write_hook{};
+ std::uint64_t audit_sequence=0;
+ static void on_exec_write(uc_engine* u,uc_mem_type,std::uint64_t address,int size,std::int64_t value,void* data) noexcept {
+  auto& self=*static_cast<UnicornCpu*>(data);
+  try {
+   if(size<=0||address>0xffffffffull)return;
+   const auto end=address+static_cast<unsigned>(size);
+   for(const auto& section:self.rt.code_regions){
+    if(address>=section.end||end<=section.first)continue;
+    u32 eip=0;
+    if(uc_reg_read(u,UC_X86_REG_EIP,&eip)!=UC_ERR_OK)throw std::runtime_error("Cannot read writer EIP");
+    self.writes<<"write\t"<<++self.audit_sequence<<'\t'<<eip<<'\t'<<address<<'\t'<<end<<'\t'<<size<<"\t0x"<<std::hex<<static_cast<std::uint64_t>(value)<<std::dec<<'\t'<<section.name<<'\n';
+   }
+  }catch(...){self.coverage_failed=true;self.coverage_error="Executable write audit failed";uc_emu_stop(u);}
+ }
+ static std::string hex_bytes(const std::vector<std::uint8_t>& data){
+  std::ostringstream out;out<<std::hex<<std::setfill('0');
+  for(auto b:data)out<<std::setw(2)<<unsigned(b);
+  return out.str();
+ }
  std::set<std::tuple<u32,u32,u32>> seen_edges;
  std::set<std::pair<u32,u32>> seen_blocks;
  u32 previous_transfer=0,previous_kind=0;
@@ -66,7 +88,15 @@ class UnicornCpu {
     if(it==self.rt.code_regions.end()||offset+i>=it->original.size()||actual[i]!=it->original[offset+i])++changed;
    if(changed||self.seen_blocks.emplace(static_cast<u32>(address),size).second)
     self.coverage<<"block\t"<<address<<"\t0\t"<<size<<'\t'<<changed<<'\t'<<section<<'\n';
+   if(self.writes.is_open())self.writes<<(changed?"blocked":"block")<<'\t'<<++self.audit_sequence<<"\t0\t"<<address<<'\t'<<address+size<<'\t'<<size<<"\t-\t"<<section<<'\n';
    if(changed){
+    std::vector<std::uint8_t> original;
+    if(it!=self.rt.code_regions.end()&&offset<it->original.size()){
+      const auto n=std::min<std::size_t>(size,it->original.size()-offset);
+      original.assign(it->original.begin()+offset,it->original.begin()+offset+n);
+    }
+    std::cerr<<"[CODE-AUDIT] address=0x"<<std::hex<<address<<std::dec<<" section="<<section<<" file="<<hex_bytes(original)<<" memory="<<hex_bytes(actual)<<" changed="<<changed<<"/"<<size<<'\n';
+    if(self.writes.is_open())self.writes.flush();
     self.coverage.flush();self.coverage_failed=true;
     self.coverage_error="AOT coverage stopped: changed/unbacked block "+std::to_string(address)+" section="+section+" bytes="+std::to_string(changed)+"/"+std::to_string(size);
     uc_emu_stop(u);
@@ -192,6 +222,13 @@ public:
     coverage.open(file,std::ios::out|std::ios::trunc);
     if(!coverage)throw std::runtime_error("Cannot open coverage TSV");
     coverage<<"kind\tsource\ttarget\tsize_or_kind\tchanged\tsection\n";
+    coverage<<"# block: size_or_kind=byte count; changed=count of differing or unbacked bytes; edge: 1=indirect CALL, 2=indirect JMP, 3=RET; changed=0 (not measured for edges)\n";
+    if(const char* audit=std::getenv("CARS_EXEC_WRITES")){
+     writes.open(audit,std::ios::trunc);
+     if(!writes)throw std::runtime_error("Cannot open executable write audit");
+     writes<<"kind\tsequence\twriter_eip\tstart\tend_exclusive\tsize\tvalue_low64\tsection\n";
+     check(uc_hook_add(uc,&write_hook,UC_HOOK_MEM_WRITE,reinterpret_cast<void*>(&on_exec_write),this,1,0),"executable write audit hook");
+    }
     check(uc_hook_add(uc,&coverage_block_hook,UC_HOOK_BLOCK,reinterpret_cast<void*>(&on_coverage_block),this,1,0),"coverage block hook");
     check(uc_hook_add(uc,&coverage_code_hook,UC_HOOK_CODE,reinterpret_cast<void*>(&on_coverage_code),this,1,0),"coverage instruction hook");
    }

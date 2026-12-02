@@ -14,6 +14,7 @@ inline std::vector<u32> read_coverage(const Pe& pe,const std::filesystem::path& 
   throw std::runtime_error("Invalid coverage TSV header");
  std::set<u32> blocks, targets;
  while(std::getline(in,line)){
+  if(line.empty()||line[0]=='#')continue;
   std::istringstream row(line);std::string kind,section;
   u64 source=0,target=0,size=0,changed=0;
   if(!(row>>kind>>source>>target>>size>>changed)||source>0xffffffffull||target>0xffffffffull)
