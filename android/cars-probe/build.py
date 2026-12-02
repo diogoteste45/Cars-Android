@@ -29,6 +29,7 @@ def main():
     p.add_argument('--graphics-payload', type=Path, required=True)
     p.add_argument('--graphics-assets', type=Path, required=True)
     p.add_argument('--jobs', type=int, default=2)
+    p.add_argument('--native-toolchain', type=Path, help='Optional compatible ARM64-host Android CMake toolchain')
     a = p.parse_args()
     root = Path(__file__).resolve().parents[2]
     out = a.out.resolve()
@@ -55,8 +56,26 @@ def main():
         shutil.rmtree(gen)
     run(a.recompiler.resolve(), '--emit', exe, config, out / 'report.json', gen)
     ndk = a.ndk.resolve()
+    # Discover the actual host tools, including community ARM64-host NDKs.
+    # The selected compiler must execute on this host; do not silently use
+    # an x86_64 toolchain under CPU emulation.
+    prebuilt = ndk / 'toolchains/llvm/prebuilt'
+    import platform
+    machine = platform.machine().lower()
+    tags = {'aarch64': ('linux-aarch64', 'linux-arm64', 'android-aarch64'),
+            'arm64': ('linux-arm64', 'linux-aarch64', 'darwin-arm64', 'android-aarch64'),
+            'x86_64': ('linux-x86_64', 'darwin-x86_64'),
+            'amd64': ('windows-x86_64', 'linux-x86_64')}.get(machine, ())
+    candidates = [prebuilt / tag / 'bin' for tag in tags]
+    bin_dir = next((d for d in candidates if (d / 'llvm-nm').is_file()), None)
+    if bin_dir is None:
+        p.error('No LLVM host tools for ' + machine + ' in ' + str(prebuilt))
+    try:
+        subprocess.run([str(bin_dir / 'clang'), '--version'], check=True, stdout=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        p.error('The selected NDK compiler cannot run on this host: ' + str(exc))
     run('cmake', '-S', root / 'android/cars-probe', '-B', out / 'native',
-        '-DCMAKE_TOOLCHAIN_FILE=' + str(ndk / 'build/cmake/android.toolchain.cmake'),
+        '-DCMAKE_TOOLCHAIN_FILE=' + str(a.native_toolchain.resolve() if a.native_toolchain else ndk / 'build/cmake/android.toolchain.cmake'),
         '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-30', '-DANDROID_STL=c++_static',
         '-DCARS_GENERATED_DIR=' + str(gen), '-DCMAKE_BUILD_TYPE=Release',
         '-DCARS_DXVK_SOURCE=' + str(a.dxvk_source.resolve()),
@@ -99,7 +118,7 @@ def main():
     shutil.copytree(a.graphics_assets, payload / 'assets', dirs_exist_ok=True)
     if a.legacy_dxvk:
         # Fail closed: old SDL2-only DXVK is not ABI compatible with this launcher.
-        nm = ndk / 'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm'
+        nm = bin_dir / 'llvm-nm'
         symbols = subprocess.check_output([str(nm), '-D', '--defined-only', str(a.legacy_dxvk.resolve())], text=True)
         required = {'Direct3DCreate9', 'dxvk_android_set_window', 'cars_dxvk_set_vulkan_proc', 'cars_dxvk_present_count'}
         exported = {line.split()[-1] for line in symbols.splitlines() if line.split()}
@@ -107,7 +126,7 @@ def main():
             p.error('Legacy backend lacks Android WSI ABI: ' + ', '.join(sorted(required-exported)))
         shutil.copyfile(a.legacy_dxvk, lib.parent / 'libdxvk_d3d9_legacy.so')
         shutil.copyfile(a.legacy_license, payload / 'assets/LICENSE-DXVK-LEGACY.txt')
-    nm = ndk / 'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm'
+    nm = bin_dir / 'llvm-nm'
     readelf = nm.with_name('llvm-readelf')
     symbols = subprocess.check_output([str(nm), str(lib)], text=True)
     if '__imp__sub_' not in symbols:
@@ -117,7 +136,7 @@ def main():
         syms = subprocess.check_output([str(nm), str(so)], text=True, stderr=subprocess.DEVNULL)
         if 'unicorn' in so.name.lower() or 'unicorn' in deps.lower() or any(line.split() and line.split()[-1].split('@')[0] in {'uc_emu_start', 'uc_open', 'uc_mem_map', 'uc_hook_add'} for line in syms.splitlines()):
             p.error('AOT audit failed: CPU emulator detected in ' + so.name)
-    run(ndk / 'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip', '--strip-unneeded', lib)
+    run(bin_dir / 'llvm-strip', '--strip-unneeded', lib)
     license_file = out / "native/SoftFloat-LICENSE.txt"
     if license_file.is_file():
         notice = payload / "assets/licenses/SoftFloat-LICENSE.txt"

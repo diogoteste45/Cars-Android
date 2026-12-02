@@ -31,3 +31,6 @@ CI run 46751793074 compiled and audited the AOT fixture successfully, but legacy
 
 ## AOT-only enforcement
 The Android launcher and host runner compile generated units only. Public CI builds only a synthetic fixture, and package audits reject Unicorn symbols and dependencies. The old mixed-mode benchmark is retired; native hardware golden tests remain mandatory. Commercial input and generated outputs stay local. Gameplay remains unverified.
+
+## Private real-game build on an ARM64 host
+Public CI exports a reusable graphics SDK (DXVK headers, Android native libraries and driver assets), without any game code. The local build script can select ARM64-host LLVM tools if present. A compatible host NDK CMake toolchain, SDK build tools, JDK and recompiler are still required. This is an experimental route: the official NDK does not ship Android/Termux host tools; a community toolchain must be verified on the device. The resulting APK requires the matching local executable and game assets. Do not upload it to public CI.
