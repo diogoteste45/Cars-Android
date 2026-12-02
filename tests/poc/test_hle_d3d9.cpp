@@ -298,6 +298,8 @@ int main() {
     imp.at("d3d9.dll!direct3dcreate9")(c,b);
     const u32 emulated_d3d=c.eax;
     CHECK(emulated_d3d&&c.eip_atual==RET&&c.esp==0x002fff08);
+    // Portable AOT dispatch arrives at the same thunk with emulation disabled.
+    rt.unicorn_execution=false;
     const u32 count=cars_load32(b,cars_load32(b,emulated_d3d)+16);
     c.esp=0x002fff00;c.eip_atual=count;
     cars_store32(b,c.esp,RET);cars_store32(b,c.esp+4,emulated_d3d);

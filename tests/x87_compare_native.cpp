@@ -1,5 +1,6 @@
 // Independent x86 hardware oracle: Intel SDM FCOMIP/FUCOMIP.
 #include "cars_runtime.hpp"
+#include "../runtime/guest/x87_hardware_status.hpp"
 #include <array>
 #include <cstdio>
 #include <cstdint>
@@ -18,6 +19,15 @@ static long double raw(unsigned short exp,std::uint64_t mantissa) {
  long double v{};std::memcpy(&v,&mantissa,8);std::memcpy(reinterpret_cast<char*>(&v)+8,&exp,2);return v;
 }
 int main(){
+ for(const auto& [value,expected]:std::array<std::pair<long double,std::uint16_t>,2>{{
+     {2.0L,0x3820},{4.0L,0x3800}}}){
+  std::array<std::uint8_t,10> operand{};
+  std::memcpy(operand.data(),&value,operand.size());
+  if(cars_fsqrt_hardware_status(0x037f,0x3800,true,operand)!=expected){
+   std::fprintf(stderr,"FSQRT full status mismatch for %.0Lf\n",value);
+   return 1;
+  }
+ }
  const std::array<long double,11> v{0.L,-0.L,1.L,-1.L,2.L,raw(0x7fff,0x8000000000000000ull),raw(0xffff,0x8000000000000000ull),raw(0x7fff,0xc000000000000001ull),raw(0x7fff,0x8000000000000001ull),raw(0,1),raw(0x8000,1)};
  unsigned n=0;
  for(unsigned pc:{0u,2u,3u})for(unsigned rc=0;rc<4;++rc)for(unsigned top=0;top<8;++top)for(bool u:{false,true})for(auto a:v)for(auto b:v) {

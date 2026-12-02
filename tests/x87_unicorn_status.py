@@ -26,7 +26,7 @@ def audit(path):
 
     mismatches, masks, errors = Counter(), Counter(), Counter()
     samples = {}
-    total = 0
+    total = defined_differences = 0
     with gzip.open(path, "rt") as source:
         for line in source:
             vector = json.loads(line)
@@ -54,11 +54,13 @@ def audit(path):
             expected = vector["o"][2]
             diff = actual ^ expected
             if diff:
+                defined_differences += bool(diff & (vector["status_mask"] | 0x40))
                 mismatches[(name, opcode.hex())] += 1
                 masks[diff] += 1
                 samples.setdefault(name, (expected, actual, vector["status_mask"]))
     print(f"forms={len(instruction_forms)} vectors={total} exact={total - sum(mismatches.values()) - sum(errors.values())}"
-          f" mismatches={sum(mismatches.values())} emulator_errors={sum(errors.values())}")
+          f" mismatches={sum(mismatches.values())} defined_mismatches={defined_differences}"
+          f" emulator_errors={sum(errors.values())}")
     for name, count in sorted(mismatches.items()):
         print(f"{name[0]} {name[1]} mismatches={count}")
     for name, (expected, actual, mask) in sorted(samples.items()):

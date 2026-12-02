@@ -25,12 +25,14 @@ void ret(X86Context& c, std::uint8_t* b, u32 eax, unsigned nargs) {
 }
 void enter(X86Context& c, const char* name) {
     auto& r = rt();
-    if(r.unicorn_execution){
-        // Unicorn stops at the registered thunk. The saved x86 return address
+    const bool at_thunk=c.eip_atual>=0x7f000000u&&c.eip_atual<r.thunk;
+    if(r.unicorn_execution||at_thunk){
+        // Unicorn and the portable AOT dispatcher stop at the registered thunk.
+        // The saved x86 return address
         // must belong to an executable section of the original image.
         if(c.eip_atual<0x7f000000u||c.eip_atual>=r.thunk||((c.eip_atual-0x7f000000u)&15)||
            !cars_lookup(c,c.eip_atual)||!r.mapped||!r.mapped(c.esp,4))
-            throw std::runtime_error(std::string("HLE ")+name+": invalid Unicorn thunk/stack");
+            throw std::runtime_error(std::string("HLE ")+name+": invalid guest thunk/stack");
         const auto caller=cars_load32(r.base,c.esp);
         bool executable=false;
         for(const auto& region:r.code_regions)if(caller>=region.first&&caller<region.end){executable=true;break;}
