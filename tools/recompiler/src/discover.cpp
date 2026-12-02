@@ -164,6 +164,57 @@ Analysis discover(const Pe& pe,const Config& c) {
                             const auto& m=d.ops[0].mem;
                             // Conservative contiguous pattern: CMP index, imm; JA default; JMP [index*4+table].
                             if(m.base==ZYDIS_REGISTER_NONE&&m.index!=ZYDIS_REGISTER_NONE&&m.scale==4&&m.disp.has_displacement&&d.ins.address_width==32&&(m.segment==ZYDIS_REGISTER_DS||m.segment==ZYDIS_REGISTER_NONE)){
+                                // MSVC often compresses sparse switches using a byte
+                                // lookup: CMP r,N; JA default; MOVZX r,[r+map]; JMP [r*4+table].
+                                // The guard bounds reads from map; its maximum bounds table.
+                                const auto site_it=fn.instructions.find(a);
+                                if(std::distance(fn.instructions.begin(),site_it)>=3){
+                                    auto p=site_it;
+                                    const auto mov_va=*--p, ja_va=*--p, cmp_va=*--p;
+                                    Decoded mov,ja,cmp;
+                                    auto decode=[&](u32 va,Decoded& z){
+                                        const auto v=pe.code_view(va);
+                                        return !v.empty()&&ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,v.data(),v.size(),&z.ins,z.ops));
+                                    };
+                                    if(decode(mov_va,mov)&&decode(ja_va,ja)&&decode(cmp_va,cmp)&&
+                                       cmp_va+cmp.ins.length==ja_va&&ja_va+ja.ins.length==mov_va&&mov_va+mov.ins.length==a&&
+                                       cmp.ins.mnemonic==ZYDIS_MNEMONIC_CMP&&ja.ins.mnemonic==ZYDIS_MNEMONIC_JNBE&&
+                                       mov.ins.mnemonic==ZYDIS_MNEMONIC_MOVZX&&cmp.ins.operand_count_visible==2&&
+                                       cmp.ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER&&cmp.ops[0].size==32&&
+                                       cmp.ops[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE&&cmp.ops[1].imm.value.u<4096&&
+                                       mov.ins.operand_count_visible==2&&mov.ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER&&
+                                       mov.ops[0].size==32&&mov.ops[0].reg.value==m.index&&
+                                       mov.ops[1].type==ZYDIS_OPERAND_TYPE_MEMORY&&mov.ops[1].size==8&&
+                                       mov.ins.address_width==32&&mov.ops[1].mem.base==cmp.ops[0].reg.value&&
+                                       mov.ops[1].mem.index==ZYDIS_REGISTER_NONE&&mov.ops[1].mem.disp.has_displacement&&
+                                       (mov.ops[1].mem.segment==ZYDIS_REGISTER_DS||mov.ops[1].mem.segment==ZYDIS_REGISTER_NONE)&&
+                                       direct_target(ja,ja_va)){
+                                        const auto count=static_cast<u32>(cmp.ops[1].imm.value.u)+1;
+                                        const auto map_va=static_cast<u32>(mov.ops[1].mem.disp.value);
+                                        const auto table=static_cast<u32>(m.disp.value);
+                                        const auto map_rva=pe.rva(map_va),table_rva=pe.rva(table);
+                                        std::vector<u32> targets;
+                                        if(map_rva&&table_rva){
+                                            const auto bytes=pe.view(*map_rva);
+                                            if(bytes.size()>=count){
+                                                const auto max_index=*std::max_element(bytes.begin(),bytes.begin()+count);
+                                                if(pe.view(*table_rva).size()>=4ull*(unsigned(max_index)+1)){
+                                                    for(unsigned i=0;i<=max_index;++i){
+                                                        const auto t=pe.read32(*table_rva+4*i);
+                                                        if(!t||!pe.code(*t)||padding(pe.code_view(*t))){targets.clear();break;}
+                                                        targets.push_back(*t);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if(!targets.empty()){
+                                            fn.switch_targets[a]=targets;
+                                            for(auto t:targets){fn.direct_branches.insert(t);blocks.push_back(t);}
+                                            site(result.jump_table_candidates,a,"bounded_byte_switch",hex(table)+"; entradas="+std::to_string(targets.size()));
+                                            resolved=true;
+                                        }
+                                    }
+                                }
                                 auto it=fn.instructions.find(a);
                                 if(it!=fn.instructions.begin()){
                                     const auto ja_va=*--it;

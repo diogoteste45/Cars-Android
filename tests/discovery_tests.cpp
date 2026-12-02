@@ -36,6 +36,18 @@ int main(){try {
     const auto& sf=sw.functions.at(0x401080);
     check(sf.switch_targets.at(0x401085)==std::vector<cars::u32>{0x4010a0,0x4010b0},"limites de switch CMP/JA");
     check(sf.instructions.contains(0x4010a0)&&sf.instructions.contains(0x4010b0),"blocos internos de switch");
+    // Sparse switch: byte table maps four input cases onto two dword entries.
+    auto compressed=fixture::make();
+    const unsigned char compressed_code[]={0x83,0xf8,0x03,0x77,0x0d,0x0f,0xb6,0x80,0x30,0x20,0x40,0x00,0xff,0x24,0x85,0x20,0x20,0x40,0x00,0xc3};
+    // JA skips both lookup and indexed branch (next IP 0x401085 + 14).
+    auto code=std::vector<unsigned char>(std::begin(compressed_code),std::end(compressed_code));code[4]=14;
+    std::copy(code.begin(),code.end(),compressed.begin()+0x480);
+    const auto put_compressed=[&](std::size_t p,cars::u32 va){for(unsigned j=0;j<4;++j)compressed[p+j]=cars::u8(va>>(8*j));};
+    put_compressed(0x620,0x4010a0);put_compressed(0x624,0x4010b0);
+    compressed[0x630]=0;compressed[0x631]=1;compressed[0x632]=1;compressed[0x633]=0;
+    compressed[0x4a0]=0xc3;compressed[0x4b0]=0xc3;
+    auto cs=cars::discover(cars::Pe::parse(compressed),switch_config);
+    check(cs.functions.at(0x401080).switch_targets.at(0x40108c)==std::vector<cars::u32>{0x4010a0,0x4010b0},"bounded compressed byte switch");
     auto tables=fixture::make();
     // Two aligned executable addresses in a non-.rdata section.
     const auto put=[&](std::size_t pos,cars::u32 va){for(unsigned j=0;j<4;++j) tables[pos+j]=cars::u8(va>>(8*j));};
