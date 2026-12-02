@@ -2403,7 +2403,7 @@ void DeleteFileA(X86Context& c,std::uint8_t* b){
     const auto address=arg(c,b,0);std::string name;
     if(!address||!registry_string(b,address,name)||name.empty())return file_fail(c,b,87,1);
     const auto path=resolve_guest_path(file_name(b,address,false));
-    if(path.empty())return file_fail(c,b,2,1);
+    if(path.empty()||path==rt().game_root)return file_fail(c,b,2,1);
     struct stat st{};
     if(lstat(path.c_str(),&st)!=0)return file_fail(c,b,file_error(errno),1);
     if(!S_ISREG(st.st_mode))return file_fail(c,b,5,1);

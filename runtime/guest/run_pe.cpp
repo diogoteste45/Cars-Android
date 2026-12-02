@@ -199,7 +199,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             if(address<Runtime::vm_begin||u64(address)+size>Runtime::vm_end)return false;
             // AOT code is compiled elsewhere; x86 guest pages must never be host-executable.
             int access=PROT_NONE;
-            if(protect==2||protect==0x20)access=PROT_READ;
+            if(protect==2||protect==0x10||protect==0x20)access=PROT_READ;
             else if(protect==4||protect==0x40)access=PROT_READ|PROT_WRITE;
             if(mprotect(gs.base+address,size,access)!=0)return false;
             if(!protect)madvise(gs.base+address,size,MADV_DONTNEED);
