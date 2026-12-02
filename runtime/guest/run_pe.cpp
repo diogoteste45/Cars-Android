@@ -389,7 +389,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             rt.equivalence.open(file,std::ios::trunc);
             if(!rt.equivalence)throw std::runtime_error("Cannot open equivalence trace");
         }
-        rt.trace = std::getenv("CARS_TRACE") != nullptr || std::getenv("CARS_MISSING_EDGES") != nullptr || std::getenv("CARS_COVERAGE") != nullptr || rt.equivalence.is_open(); rt.verify = std::getenv("CARS_VERIFY") != nullptr;
+        rt.trace = std::getenv("CARS_TRACE") != nullptr || std::getenv("CARS_COVERAGE") != nullptr || rt.equivalence.is_open(); rt.verify = std::getenv("CARS_VERIFY") != nullptr;
         rt.verify_triangle = rt.verify && std::getenv("CARS_VERIFY_TRIANGLE") != nullptr;
         rt.verify_indexed_quad = rt.verify && std::getenv("CARS_VERIFY_INDEXED_QUAD") != nullptr;
         if (const char* m = std::getenv("CARS_EXPECT_MUL")) rt.expect_mul = std::atoi(m);
@@ -438,10 +438,12 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         if (rt.trace) {
             ctx.observe_icall = &trace_api;
             ctx.observe_edge = &trace_edge;
-            ctx.observe_missing = &trace_missing;
+
             ctx.observe_slot_change = &trace_slot_change;
             ctx.observe_return = &trace_return;
         }
+        if (rt.trace || std::getenv("CARS_MISSING_EDGES"))
+            ctx.observe_missing = &trace_missing;
         constexpr u32 sentinel = 0x7EFF0000;
         ctx.block_end=sentinel;
         ctx.esp = stack_base - 0x10 - 4; cars_store32(rt.base, ctx.esp, sentinel);

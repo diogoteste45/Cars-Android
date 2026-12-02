@@ -115,13 +115,19 @@ int main(){try {
     closure_bytes[0x402]=0x90; closure_bytes[0x403]=0xc3;
     const auto closure_pe=cars::Pe::parse(closure_bytes);
     const std::vector<std::pair<cars::u32,cars::u64>> exclusions{{0x401020,0x401021}};
-    const auto closure=cars::discover_verified_blocks(closure_pe,{{0x401000,2}},{},&exclusions);
+    // A runtime-observed return can identify a continuation after an
+    // indirect transfer that static descent cannot infer from the callee.
+    const std::set<cars::u32> observed_returns{0x401030};
+    const auto closure=cars::discover_verified_blocks(closure_pe,{{0x401000,2}},observed_returns,&exclusions);
+    check(closure.functions.at(0x401030).sources.contains("readonly_recursive"),
+          "an observed return seeds a previously uncovered read-only continuation");
     check(closure.functions.at(0x401002).instructions==std::set<cars::u32>{0x401002,0x401003},
           "read-only conditional fallthrough can be discovered without a coverage row");
     check(!closure.functions.contains(0x401020),"write exclusion blocks static descent");
     auto writable_closure=closure_pe;
     writable_closure.sections.front().characteristics|=0x80000000u;
-    const auto closed=cars::discover_verified_blocks(writable_closure,{{0x401000,2}},{},&exclusions);
+    const auto closed=cars::discover_verified_blocks(writable_closure,{{0x401000,2}},observed_returns,&exclusions);
+    check(!closed.functions.contains(0x401030),"an observed return alone cannot admit writable bytes");
     check(!closed.functions.contains(0x401002),"writable executable fallthrough requires evidence");
     c.max_instructions=1;check(!cars::discover(p,c).complete,"limite de visitas");
     const auto config=std::filesystem::path("fixture-config.toml");{std::ofstream f(config);f<<"[discovery]\nfunctions_va=[0x401020]\nfunction_pointer_ranges_va=[[0x402010,0x402014]]\nscan_rdata=false\nmax_instructions=100\n";}auto t=cars::read_config(config);check(t.functions_va==std::vector<cars::u32>{0x401020}&&!t.scan_rdata&&t.function_pointer_ranges_va.size()==1&&t.function_pointer_ranges_va[0][0]==0x402010,"TOML");
