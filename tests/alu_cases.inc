@@ -66,3 +66,7 @@ X("btc", 32, "0fbbc8")
 X("btc", 32, "0fbb03")
 X("btc", 32, "0fbaf8ff")
 X("btc", 32, "0fba3bff")
+
+X("xchg", 8, "86e0")
+X("xchg", 8, "86c8")
+X("xchg", 16, "6691")

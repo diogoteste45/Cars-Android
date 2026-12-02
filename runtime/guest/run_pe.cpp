@@ -290,8 +290,13 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
                 return nested.eax;
             };
         }
-        graphics::DxvkD3d9 backend(library_path);
-        rt.create_d3d9 = [&](unsigned sdk) -> void* { return backend.create_instance(sdk); };
+        // The guest may execute a substantial CRT initialization before
+        // requesting graphics. Do not require a GPU before Direct3DCreate9.
+        std::unique_ptr<graphics::DxvkD3d9> backend;
+        rt.create_d3d9 = [&](unsigned sdk) -> void* {
+            if(!backend)backend=std::make_unique<graphics::DxvkD3d9>(library_path);
+            return backend->create_instance(sdk);
+        };
         rt.trace = std::getenv("CARS_TRACE") != nullptr; rt.verify = std::getenv("CARS_VERIFY") != nullptr;
         rt.verify_triangle = rt.verify && std::getenv("CARS_VERIFY_TRIANGLE") != nullptr;
         rt.verify_indexed_quad = rt.verify && std::getenv("CARS_VERIFY_INDEXED_QUAD") != nullptr;

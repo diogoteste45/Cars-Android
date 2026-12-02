@@ -235,6 +235,14 @@ bool emit_alu_extra(std::ostream& out,const ZydisDecodedInstruction& ins,const Z
    if(auto r=subreg(op.reg.value)){const u32 mask=((1u<<r->width)-1u)<<r->shift;out<<"ctx."<<r->base<<" = (ctx."<<r->base<<" & "<<~mask<<"u) | (("<<value<<" << "<<r->shift<<"u) & "<<mask<<"u); ";return true;}
   }if(auto a=mem_address(ins,op)){out<<"cars_store_n(base,"<<*a<<","<<value<<","<<op.size/8<<"u); ";return true;}return false;
  };
+ if(m=="xchg"&&n==2&&ops[0].size==ops[1].size&&
+    (ops[0].size==8||ops[0].size==16)&&
+    ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER&&ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER&&
+    subreg(ops[0].reg.value)&&subreg(ops[1].reg.value)){
+  // Snapshot both operands before writing; AL/AH alias the same EAX.
+  out<<"  {const auto lhs="<<read(ops[0])<<", rhs="<<read(ops[1])<<"; ";
+  write(ops[0],"rhs");write(ops[1],"lhs");out<<"}\n";return true;
+ }
  if((m=="bt"||m=="bts"||m=="btr"||m=="btc")&&n==2&&(ops[0].size==16||ops[0].size==32)){
   if(ins.attributes&ZYDIS_ATTRIB_HAS_LOCK)return false; // LOCK bit operations need a separately validated atomic path.
   const unsigned w=ops[0].size;auto bit=read(ops[1]);if(bit.empty())return false;
