@@ -109,6 +109,8 @@ int main() {
             expected=3;
         } else if(key.ends_with("!getdiskfreespaceexa")) {
             expected=1;
+        } else if(key.ends_with("!readfileex")||key.ends_with("!writefileex")||key.ends_with("!getoverlappedresult")||key.ends_with("!sleepex")) {
+            expected=0;
         } else if(key.ends_with("!enumsystemlocalesa")||key.ends_with("!registerclassexw")||key.ends_with("!createwindowexw")||key.ends_with("!adjustwindowrectex")||key.ends_with("!changedisplaysettingsa")) {
             expected=0;
         } else if(key.ends_with("!getvolumeinformationa")) {
@@ -455,6 +457,20 @@ int main() {
     assert(duplicate!=file&&invoke("closehandle",{file})==1);
     assert(invoke("getfilesize",{duplicate,0})==4&&invoke("closehandle",{duplicate})==1);
     {std::ifstream f(runtime.game_root/"Demo.DAT",std::ios::binary);std::string val;f>>val;assert(val=="aZcd");}
+    // Real offset I/O and deferred completion on alertable wait.
+    std::memcpy(b+0x11000,"Demo.DAT",9);
+    const auto async=invoke("createfilea",{0x11000,0xc0000000u,3,0,3,0x40000000u,0});assert(async!=0xffffffffu);
+    std::memset(b+0x11080,0,20);cars_store32(b,0x11088,1);
+    bool completed=false;
+    runtime.guest_callback=[&](X86Context&,u32 proc,std::span<const u32> args){
+        assert(proc==0x11200&&args.size()==3&&args[0]==0&&args[1]==2&&args[2]==0x11080);
+        completed=true;return 0;
+    };
+    assert(invoke("readfileex",{async,0x11100,2,0x11080,0x11200})==1);
+    assert(!completed&&std::memcmp(b+0x11100,"Zc",2)==0);
+    assert(invoke("getoverlappedresult",{async,0x11080,0x11110,0})==1&&cars_load32(b,0x11110)==2);
+    assert(invoke("sleepex",{0,1})==0xc0&&completed);
+    runtime.guest_callback={};assert(invoke("closehandle",{async})==1);
     assert(invoke("getlogicaldrives",{})==4);
     std::memcpy(b+0x11000,"C:\\",4);assert(invoke("getdrivetypea",{0x11000})==3);
     assert(invoke("getdiskfreespaceexa",{0x11000,0x11100,0x11108,0x11110})==1);

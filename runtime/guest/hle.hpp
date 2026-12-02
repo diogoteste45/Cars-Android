@@ -130,6 +130,11 @@ struct Runtime {
     struct FindCursor {std::vector<std::filesystem::path> paths;std::size_t next=0;};
     std::map<u32,FindCursor> find_handles;
     std::map<u32,std::shared_ptr<int>> file_handles;
+    std::set<u32> overlapped_handles;
+    struct IoCompletion {u32 handle,overlap,callback,error,bytes;};
+    std::map<u32,std::vector<IoCompletion>> io_completions;
+    struct IoResult {u32 handle,error,bytes;};
+    std::map<u32,IoResult> io_results;
     u32 next_file_handle=0x7a000000;
     struct RegistryValue {u32 type;std::vector<std::uint8_t> data;};
     struct RegistryHandle {std::string path;u32 access;};

@@ -1162,7 +1162,7 @@ int guest_fd(u32 handle){
 }
 void create_file(X86Context& c,std::uint8_t* b,bool wide){
     const auto a=arg(c,b,0),access=arg(c,b,1),creation=arg(c,b,4),attrs=arg(c,b,5);
-    if(!valid_buffer(a,wide?2:1)||creation<1||creation>5||(attrs&0x40000000u))return file_fail(c,b,87,7,0xffffffffu);
+    if(!valid_buffer(a,wide?2:1)||creation<1||creation>5)return file_fail(c,b,87,7,0xffffffffu);
     if(access&~0xc0000000u)return file_fail(c,b,87,7,0xffffffffu);
     const bool write=access&0x40000000u,read=access&0x80000000u;
     if((creation==2||creation==5)&&!write)return file_fail(c,b,5,7,0xffffffffu);
@@ -1181,6 +1181,7 @@ void create_file(X86Context& c,std::uint8_t* b,bool wide){
     struct stat after{};if(fstat(fd,&after)!=0||!S_ISREG(after.st_mode)){close(fd);return file_fail(c,b,5,7,0xffffffffu);}
     const auto handle=rt().next_file_handle++;
     rt().file_handles.emplace(handle,std::shared_ptr<int>(new int(fd),[](int* f){close(*f);delete f;}));
+    if(attrs&0x40000000u)rt().overlapped_handles.insert(handle);
     if(creation==2||creation==4)cars_store32(b,cars_fs_base(c)+0x34,existed?183:0);
     ret(c,b,handle,7);
 }
@@ -1188,7 +1189,7 @@ void CreateFileA(X86Context& c,std::uint8_t* b){create_file(c,b,false);}
 void CreateFileW(X86Context& c,std::uint8_t* b){create_file(c,b,true);}
 void CloseHandle(X86Context& c,std::uint8_t* b){
     const auto h=arg(c,b,0);
-    if(rt().file_handles.erase(h))return ret(c,b,1,1);
+    if(rt().file_handles.erase(h)){rt().overlapped_handles.erase(h);return ret(c,b,1,1);}
     std::lock_guard lock(rt().sync_mutex);
     if(rt().sync_handles.erase(h))return ret(c,b,1,1);
     return file_fail(c,b,6,1);
@@ -1198,7 +1199,7 @@ void file_io(X86Context& c,std::uint8_t* b,bool writing){
     if(!valid_buffer(done,4))return file_fail(c,b,87,5);
     cars_store32(b,done,0);
     if(fd<0)return file_fail(c,b,6,5);
-    if(overlap||!valid_buffer(data,n)||n>0x7fffffffu)return file_fail(c,b,87,5);
+    if(overlap||rt().overlapped_handles.contains(arg(c,b,0))||!valid_buffer(data,n)||n>0x7fffffffu)return file_fail(c,b,87,5);
     ssize_t count;do{count=writing?write(fd,b+data,n):read(fd,b+data,n);}while(count<0&&errno==EINTR);
     if(count<0)return file_fail(c,b,file_error(errno),5);
     cars_store32(b,done,u32(count));ret(c,b,1,5);
@@ -1676,7 +1677,8 @@ void DuplicateHandle(X86Context& c,std::uint8_t* b){
     u32 result=0;
     if(auto f=rt().file_handles.find(source);f!=rt().file_handles.end()){
         result=rt().next_file_handle++;rt().file_handles.emplace(result,f->second);
-        if(flags&1)rt().file_handles.erase(f);
+        if(rt().overlapped_handles.contains(source))rt().overlapped_handles.insert(result);
+        if(flags&1){rt().overlapped_handles.erase(source);rt().file_handles.erase(f);}
     }else{
         std::lock_guard lock(rt().sync_mutex);
         auto it=rt().sync_handles.find(source);
@@ -2609,6 +2611,59 @@ void wsprintf_impl(X86Context& c,std::uint8_t* b,bool wide){
 }
 void wsprintfA(X86Context& c,std::uint8_t* b){wsprintf_impl(c,b,false);}
 void wsprintfW(X86Context& c,std::uint8_t* b){wsprintf_impl(c,b,true);}
+// FileEx completes the bounded host I/O synchronously, but defers the
+// Win32 completion routine to an alertable wait on the initiating thread.
+// No host callback ever receives a guest function pointer.
+void file_ex(X86Context& c,std::uint8_t* b,bool write_op){
+    const auto handle=arg(c,b,0),data=arg(c,b,1),size=arg(c,b,2),ov=arg(c,b,3),cb=arg(c,b,4);
+    const auto fd=guest_fd(handle);
+    if(fd<0)return file_fail(c,b,6,5);
+    if(!rt().overlapped_handles.contains(handle)||!valid_buffer(data,size)||size>0x7fffffffu||
+       !valid_buffer(ov,20)||!valid_buffer(cb,1)||!rt().guest_callback)return file_fail(c,b,87,5);
+    auto& queue=rt().io_completions[sync_tid(c,b)];
+    if(queue.size()>=4096)return file_fail(c,b,8,5);
+    for(const auto& [tid,items]:rt().io_completions)for(const auto& item:items)
+        if(item.overlap==ov)return file_fail(c,b,87,5);
+    const auto offset=std::uint64_t(cars_load32(b,ov+8))|(std::uint64_t(cars_load32(b,ov+12))<<32);
+    if(offset>std::uint64_t(std::numeric_limits<off_t>::max())-size)return file_fail(c,b,87,5);
+    ssize_t count;
+    do{count=write_op?pwrite(fd,b+data,size,static_cast<off_t>(offset)):pread(fd,b+data,size,static_cast<off_t>(offset));}while(count<0&&errno==EINTR);
+    const u32 error=count<0?file_error(errno):(!write_op&&size&&!count?38u:0u);
+    const u32 bytes=count<0?0u:static_cast<u32>(count);
+    cars_store32(b,ov,error?0xc0000001u:0u);cars_store32(b,ov+4,bytes);
+    rt().io_results[ov]={handle,error,bytes};
+    queue.push_back({handle,ov,cb,error,bytes});
+    ret(c,b,1,5);
+}
+void ReadFileEx(X86Context& c,std::uint8_t* b){file_ex(c,b,false);}
+void WriteFileEx(X86Context& c,std::uint8_t* b){file_ex(c,b,true);}
+void GetOverlappedResult(X86Context& c,std::uint8_t* b){
+    const auto handle=arg(c,b,0),ov=arg(c,b,1),done=arg(c,b,2);
+    if(guest_fd(handle)<0)return file_fail(c,b,6,4);
+    if(!valid_buffer(ov,20)||!valid_buffer(done,4))return file_fail(c,b,87,4);
+    const auto it=rt().io_results.find(ov);
+    if(it==rt().io_results.end()||it->second.handle!=handle)return file_fail(c,b,87,4);
+    cars_store32(b,done,it->second.bytes);
+    if(it->second.error)return file_fail(c,b,it->second.error,4);
+    ret(c,b,1,4);
+}
+void SleepEx(X86Context& c,std::uint8_t* b){
+    const auto ms=arg(c,b,0);const bool alert=arg(c,b,1)!=0;
+    const auto tid=sync_tid(c,b);
+    auto it=rt().io_completions.find(tid);
+    if(alert&&it!=rt().io_completions.end()&&!it->second.empty()){
+        auto pending=std::move(it->second);rt().io_completions.erase(it);
+        for(const auto& item:pending){
+            const std::array<u32,3> args{item.error,item.bytes,item.overlap};
+            rt().guest_callback(c,item.callback,args);
+        }
+        return ret(c,b,0xc0,2); // WAIT_IO_COMPLETION
+    }
+    if(ms==0xffffffffu)throw std::runtime_error("SleepEx: infinite alertable wait without a pending completion");
+    ret(c,b,0,2);
+    if(rt().sleep_thread)rt().sleep_thread(c,ms);
+    else if(ms)std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {

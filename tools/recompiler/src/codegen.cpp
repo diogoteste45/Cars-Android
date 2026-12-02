@@ -922,9 +922,21 @@ inline void cars_x87_native(X86Context& c,CarsX87Native op) {
      else result=y>0?std::copysign(std::numeric_limits<long double>::infinity(),x):std::copysign(0.0L,x);
     } else result=std::scalbn(x,static_cast<int>(std::clamp(std::trunc(y),-32768.0L,32768.0L)));
     break;
-   case CarsX87Native::fsin:result=std::sin(x);break;
-   case CarsX87Native::fcos:result=std::cos(x);break;
-   case CarsX87Native::fptan:result=std::tan(x);break;
+   case CarsX87Native::fsin:case CarsX87Native::fcos:case CarsX87Native::fptan:{
+    // Intel SDM vol. 1 §8.3.8: the x87 range-reduction constant is
+    // 0.C90FDAA22168C234C * 2^2, not the full binary128 value of pi.
+    constexpr long double half_pi_x87=0x1.921fb54442d184698p+0L;
+    if(!std::isfinite(x)||std::fabs(x)<=half_pi_x87/2){
+     result=op==CarsX87Native::fsin?std::sin(x):op==CarsX87Native::fcos?std::cos(x):std::tan(x);
+    }else{
+     int quadrant=0;const auto r=std::remquo(x,half_pi_x87,&quadrant);
+     const auto q=static_cast<unsigned>(quadrant)&3u;
+     if(op==CarsX87Native::fsin)result=q==0?std::sin(r):q==1?std::cos(r):q==2?-std::sin(r):-std::cos(r);
+     else if(op==CarsX87Native::fcos)result=q==0?std::cos(r):q==1?-std::sin(r):q==2?-std::cos(r):std::sin(r);
+     else result=(q&1)?-1.0L/std::tan(r):std::tan(r);
+    }
+    break;
+   }
    case CarsX87Native::fpatan:result=std::atan2(y,x);break;
    case CarsX87Native::f2xm1:result=std::expm1(x*0.693147180559945309417232121458176568L);break;
    case CarsX87Native::fyl2x:result=y*std::log2(x);break;
@@ -978,15 +990,14 @@ inline void cars_x87_native(X86Context& c,CarsX87Native op) {
    flags|=32u;conversion=0;up=false;
   }
   if(op==CarsX87Native::fptan&&std::isfinite(x)&&x!=0&&std::fabs(x)<0x1p-100L){
-   auto raw=cars_x87_raw(a);const bool neg=(raw.exp&0x8000u)!=0;
-   const bool away=(rc==1&&neg)||(rc==2&&!neg);
-   if(away){
-    if(raw.sig==0xffffffffffffffffull){raw.sig=0x8000000000000000ull;++raw.exp;}
-    else {++raw.sig;if((raw.exp&0x7fffu)==0&&raw.sig==0x8000000000000000ull)++raw.exp;}
-   }
-   out=cars_x87_from_raw(raw.sig,raw.exp);
-   flags|=32u;if((raw.exp&0x7fffu)==0)flags|=16u;
-   conversion=0;up=away;
+   // The hardware's tiny-argument tangent approximation returns x itself.
+   out=a;flags|=32u;if(cars_x87_denormal(a))flags|=16u;
+   conversion=0;up=false;
+  }
+  if(op==CarsX87Native::fyl2x&&std::isfinite(x)&&std::isfinite(y)&&x>0&&x!=1&&y!=0){
+   // The hardware logarithm is approximate even for exact powers of two.
+   flags|=32u;
+   if(cars_x87_denormal(b)&&(cars_x87_raw(out).exp&0x7fffu)==0)flags|=16u;
   }
   cars_x87_raise(c,flags|conversion);
   c.x87_status=std::uint16_t(c.x87_status&~0x600u);
@@ -1745,9 +1756,15 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
      else out<<"  cars_x87_set(ctx,"<<slot<<"u,cars_x87_get(ctx,0));\n";
     }
     if(ins.mnemonic==ZYDIS_MNEMONIC_FSTP) out<<"  cars_x87_pop(ctx);\n";
-   } else if((ins.mnemonic==ZYDIS_MNEMONIC_FLD1 || ins.mnemonic==ZYDIS_MNEMONIC_FLDZ) &&
+   } else if((ins.mnemonic==ZYDIS_MNEMONIC_FLD1 || ins.mnemonic==ZYDIS_MNEMONIC_FLDZ ||
+              ins.mnemonic==ZYDIS_MNEMONIC_FLDPI || ins.mnemonic==ZYDIS_MNEMONIC_FLDLG2) &&
              ins.operand_count_visible==0) {
-    out<<"  cars_require_x87(ctx); cars_x87_push(ctx,"<<(ins.mnemonic==ZYDIS_MNEMONIC_FLD1?"cars_x87_from_raw(0x8000000000000000ull,0x3fff)":"cars_x87_from_raw(0,0)")<<");\n";
+    std::string value;
+    if(ins.mnemonic==ZYDIS_MNEMONIC_FLD1)value="cars_x87_from_raw(0x8000000000000000ull,0x3fff)";
+    else if(ins.mnemonic==ZYDIS_MNEMONIC_FLDZ)value="cars_x87_from_raw(0,0)";
+    else if(ins.mnemonic==ZYDIS_MNEMONIC_FLDPI)value="cars_x87_from_raw((((ctx.x87_control>>10)&3u)==1||((ctx.x87_control>>10)&3u)==3)?0xc90fdaa22168c234ull:0xc90fdaa22168c235ull,0x4000)";
+    else value="cars_x87_from_raw(((ctx.x87_control>>10)&3u)==2?0x9a209a84fbcff799ull:0x9a209a84fbcff798ull,0x3ffd)";
+    out<<"  cars_require_x87(ctx); cars_x87_push(ctx,"<<value<<");\n";
    } else if((ins.mnemonic==ZYDIS_MNEMONIC_FLDCW || ins.mnemonic==ZYDIS_MNEMONIC_FNSTCW) &&
              ins.operand_count_visible==1 && ops[0].size==16 && mem_address(ins,ops[0])) {
     const auto addr=*mem_address(ins,ops[0]);
