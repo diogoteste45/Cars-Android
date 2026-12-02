@@ -23,6 +23,16 @@
 #include <cmath>
 #endif
 
+#if defined(CARS_BINK_FFMPEG)
+#include <fstream>
+extern "C" {
+#include <libavformat/avformat.h>
+#include <libavcodec/avcodec.h>
+#include <libavutil/channel_layout.h>
+#include <libswscale/swscale.h>
+#include <libswresample/swresample.h>
+}
+#endif
 namespace cars::hle {
 namespace {
 Runtime& rt() { return *g_rt; }
@@ -2271,6 +2281,9 @@ void InterlockedExchange(X86Context& c, std::uint8_t* b) {
     const auto old = cars_atomic_update(c, b, arg(c, b, 0), 4, [value](u32) { return value; });
     ret(c, b, old, 2);
 }
+#if defined(CARS_BINK_FFMPEG)
+#include "hle_bink_ffmpeg.inc"
+#else
 // Bink is optional in this diagnostic build. Implement only the failure
 // contract for opening movies/audio; do not fabricate a BINK structure or
 // claim a decoder exists. Frame operations on nonexistent handles remain traps.
@@ -2290,6 +2303,7 @@ void BinkCloseUnavailable(X86Context& c,std::uint8_t* b){
     if(arg(c,b,0))throw std::runtime_error("BinkClose: no valid Bink handle exists");
     ret(c,b,0,1);
 }
+#endif
 // The private VM arena uses host-page granularity (16 KiB on some Android
 // devices). Unsupported protection modifiers and external fixed ranges fail.
 bool vm_protection(u32 p){return p==1||p==2||p==4||p==0x10||p==0x20||p==0x40;}
@@ -2425,9 +2439,22 @@ void init_win32(ImportTable& t) {
 #undef CARS_IMPORT
     // dsound.dll exports DirectSoundCreate8 at ordinal 11.
     t["dsound.dll!#11"] = &DirectSoundCreate8;
+#if defined(CARS_BINK_FFMPEG)
+    t["binkw32.dll!_binksetsoundsystem@8"]=&BinkSetSoundSystemNative;
+    t["binkw32.dll!_binkopendirectsound@4"]=&BinkOpenDirectSoundNative;
+    t["binkw32.dll!_binkopen@8"]=&BinkOpenNative;
+    t["binkw32.dll!_binkclose@4"]=&BinkCloseNative;
+    t["binkw32.dll!_binkdoframe@4"]=&BinkDoFrameNative;
+    t["binkw32.dll!_binknextframe@4"]=&BinkNextFrameNative;
+    t["binkw32.dll!_binkwait@4"]=&BinkWaitNative;
+    t["binkw32.dll!_binkgoto@12"]=&BinkGotoNative;
+    t["binkw32.dll!_binkcopytobuffer@28"]=&BinkCopyToBufferNative;
+    t["binkw32.dll!_binksetvolume@12"]=&BinkSetVolumeNative;
+#else
     t["binkw32.dll!_binksetsoundsystem@8"]=&BinkSetSoundSystemUnavailable;
     t["binkw32.dll!_binkopendirectsound@4"]=&BinkOpenDirectSoundUnavailable;
     t["binkw32.dll!_binkopen@8"]=&BinkOpenUnavailable;
     t["binkw32.dll!_binkclose@4"]=&BinkCloseUnavailable;
+#endif
 }
 }  // namespace cars::hle

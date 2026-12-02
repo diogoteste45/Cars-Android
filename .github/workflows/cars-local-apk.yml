@@ -138,6 +138,9 @@ jobs:
           curl -fsSL --retry 3 https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/panvk-kbase-v0.1.0-rc3-lowmem/libvulkan_panfrost-android-aarch64.so -o apk-work/assets/drivers/panvk/libvulkan_panfrost.so
           echo 'f550a0066d7c3cd1afbb9be0f84d643f6dc2ccf73f8f369216217593f2a0a187  apk-work/assets/drivers/panvk/libvulkan_panfrost.so' | sha256sum -c
           printf '%s\n' 'PanVK Kbase RC3 lowmem (Mesa 5a07217f); source and licensing: https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v0.1.0-rc3-lowmem' > apk-work/assets/drivers/panvk/SOURCE.txt
+      - name: Build native FFmpeg Bink backend (LGPL)
+        run: |
+          bash android/third_party/build_bink_ffmpeg.sh "$ANDROID_HOME/ndk/$NDK_REV" "$PWD/apk-work/ffmpeg" "$RUNNER_TEMP/ffmpeg-src"
       - name: Package reusable graphics SDK without game code
         run: |
           set -euo pipefail
@@ -145,6 +148,7 @@ jobs:
           cp -a apk-work/dxvk/include/native graphics-sdk/dxvk/include/
           cp -a apk-work/payload/lib graphics-sdk/payload/
           cp -a apk-work/assets/. graphics-sdk/assets/
+          cp -a apk-work/ffmpeg graphics-sdk/
           tar -czf graphics-sdk-arm64.tar.gz graphics-sdk
       - uses: actions/upload-artifact@v4
         with:
@@ -157,7 +161,7 @@ jobs:
           if [ "${{ steps.legacy.outcome }}" = success ]; then
             legacy=(--legacy-dxvk "$PWD/apk-work/payload/lib/arm64-v8a/libdxvk_d3d9_legacy.so" --legacy-license "$PWD/apk-work/assets/LICENSE-DXVK-LEGACY.txt")
           fi
-          python3 android/cars-probe/build.py --aot --exe "$RUNNER_TEMP/fixture.exe" --recompiler "$PWD/build/carsrecomp" --ndk "$ANDROID_HOME/ndk/28.2.13676358" --build-tools "$ANDROID_HOME/build-tools/35.0.0" --android-jar "$ANDROID_HOME/platforms/android-35/android.jar" --out "$RUNNER_TEMP/cars-aot-fixture" --dxvk-source "$PWD/apk-work/dxvk" --graphics-payload "$PWD/apk-work/payload" --graphics-assets "$PWD/apk-work/assets" --jobs 2 "${legacy[@]}"
+          python3 android/cars-probe/build.py --aot --ffmpeg-dir "$PWD/apk-work/ffmpeg" --exe "$RUNNER_TEMP/fixture.exe" --recompiler "$PWD/build/carsrecomp" --ndk "$ANDROID_HOME/ndk/28.2.13676358" --build-tools "$ANDROID_HOME/build-tools/35.0.0" --android-jar "$ANDROID_HOME/platforms/android-35/android.jar" --out "$RUNNER_TEMP/cars-aot-fixture" --dxvk-source "$PWD/apk-work/dxvk" --graphics-payload "$PWD/apk-work/payload" --graphics-assets "$PWD/apk-work/assets" --jobs 2 "${legacy[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: Cars-AOT-SYNTHETIC-FIXTURE-ONLY

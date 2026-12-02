@@ -35,3 +35,15 @@ set_target_properties(cars_cars_probe PROPERTIES CXX_VISIBILITY_PRESET hidden VI
 include("${root}/cmake/SoftFloat.cmake")
 cars_enable_softfloat(cars_cars_probe)
 
+
+set(CARS_FFMPEG_DIR "" CACHE PATH "Native ARM64 LGPL FFmpeg install prefix")
+if(CARS_FFMPEG_DIR)
+  foreach(lib avformat avcodec swscale swresample avutil)
+    if(NOT EXISTS "${CARS_FFMPEG_DIR}/lib/lib${lib}.so")
+      message(FATAL_ERROR "Missing native FFmpeg library: ${lib}")
+    endif()
+    target_link_libraries(cars_cars_probe PRIVATE "${CARS_FFMPEG_DIR}/lib/lib${lib}.so")
+  endforeach()
+  target_include_directories(cars_cars_probe SYSTEM PRIVATE "${CARS_FFMPEG_DIR}/include")
+  target_compile_definitions(cars_cars_probe PRIVATE CARS_BINK_FFMPEG=1)
+endif()

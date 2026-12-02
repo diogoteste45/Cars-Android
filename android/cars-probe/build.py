@@ -29,6 +29,7 @@ def main():
     p.add_argument('--graphics-payload', type=Path, required=True)
     p.add_argument('--graphics-assets', type=Path, required=True)
     p.add_argument('--jobs', type=int, default=2)
+    p.add_argument('--ffmpeg-dir', type=Path, help='Native Android ARM64 FFmpeg prefix (LGPL)')
     p.add_argument('--native-toolchain', type=Path, help='Optional compatible ARM64-host Android CMake toolchain')
     a = p.parse_args()
     root = Path(__file__).resolve().parents[2]
@@ -74,11 +75,15 @@ def main():
         subprocess.run([str(bin_dir / 'clang'), '--version'], check=True, stdout=subprocess.DEVNULL)
     except (OSError, subprocess.CalledProcessError) as exc:
         p.error('The selected NDK compiler cannot run on this host: ' + str(exc))
+    ffmpeg = a.ffmpeg_dir or (a.graphics_payload.resolve().parent / 'ffmpeg')
+    if not (ffmpeg / 'include/libavformat/avformat.h').is_file():
+        p.error('Native Bink backend required: provide --ffmpeg-dir or the new graphics SDK')
     run('cmake', '-S', root / 'android/cars-probe', '-B', out / 'native',
         '-DCMAKE_TOOLCHAIN_FILE=' + str(a.native_toolchain.resolve() if a.native_toolchain else ndk / 'build/cmake/android.toolchain.cmake'),
         '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-30', '-DANDROID_STL=c++_static',
         '-DCARS_GENERATED_DIR=' + str(gen), '-DCMAKE_BUILD_TYPE=Release',
         '-DCARS_DXVK_SOURCE=' + str(a.dxvk_source.resolve()),
+        '-DCARS_FFMPEG_DIR=' + str(ffmpeg.resolve()),
         '-DCARS_AOT_ONLY=ON', '-DCARS_ENABLE_UNICORN=OFF', '-DCARS_UNICORN_ONLY=OFF', '-DCARS_UNICORN_SOURCE=')
     run('cmake', '--build', out / 'native', '--parallel', a.jobs)
     classes, payload = out / 'classes', out / 'payload'
@@ -116,6 +121,11 @@ def main():
             p.error('Biblioteca gráfica ausente: ' + str(source))
         shutil.copyfile(source, lib.parent / source.name)
     shutil.copytree(a.graphics_assets, payload / 'assets', dirs_exist_ok=True)
+    for name in ('avformat', 'avcodec', 'swscale', 'swresample', 'avutil'):
+        source = ffmpeg / 'lib' / ('lib' + name + '.so')
+        shutil.copyfile(source, lib.parent / source.name)
+    for name in ('COPYING.LGPLv2.1', 'FFMPEG-SOURCE.txt'):
+        shutil.copyfile(ffmpeg / name, payload / 'assets' / name)
     if a.legacy_dxvk:
         # Fail closed: old SDL2-only DXVK is not ABI compatible with this launcher.
         nm = bin_dir / 'llvm-nm'
