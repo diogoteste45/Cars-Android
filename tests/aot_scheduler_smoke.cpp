@@ -23,6 +23,13 @@ int main(){try{
  GuestSpace mem;mem.map_rw(0x100000,0x2000);mem.map_rw(0x200000,0x2000);
  Runtime rt;runtime=&rt;rt.base=mem.base;
  X86Dispatch dispatch;rt.table=&dispatch;cars_register(dispatch,main_entry,&main_fn);cars_register(dispatch,worker_entry,&worker);
+#if !defined(__ANDROID__)
+ dispatch.diagnostic_regions={{0x4500,0x4510},{0xfffffff0u,0x100000000ull}};
+ if(cars_diagnostic_address(nullptr,0x4500)||cars_diagnostic_address(&dispatch,0x44ff)||
+    !cars_diagnostic_address(&dispatch,0x4500)||!cars_diagnostic_address(&dispatch,0x450f)||
+    cars_diagnostic_address(&dispatch,0x4510)||!cars_diagnostic_address(&dispatch,0xffffffffu))
+  throw std::runtime_error("diagnostic interval boundaries");
+#endif
  X86Context main;main.dispatch=&dispatch;main.fs_base=0x100000;main.esp=0x200ff0;main.eip_atual=main_entry;
  cars_store32(mem.base,main.fs_base+0x24,8);cars_store32(mem.base,0x101000+0x24,12);cars_store32(mem.base,main.esp,end);
  done=std::make_shared<Runtime::SyncObject>();done->tid=12;done->thread=true;done->event=true;done->manual=true;done->suspend=1;

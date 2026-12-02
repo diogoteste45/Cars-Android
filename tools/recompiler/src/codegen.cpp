@@ -369,8 +369,12 @@ inline bool cars_in_exec(const X86Dispatch* d,std::uint32_t address){if(!d)retur
 inline void x86_icall(X86Context& c,std::uint8_t* base,std::uint32_t address) {auto f=cars_lookup(c,address);if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}c.indirect_target=address;if(c.observe_icall)c.observe_icall(c,address);f(c,base);}
 #if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
 inline bool cars_diagnostic_address(const X86Dispatch* dispatch,std::uint32_t target) {
- return dispatch && std::any_of(dispatch->diagnostic_regions.begin(),dispatch->diagnostic_regions.end(),
-  [target](auto range){return target>=range.first&&target<range.second;});
+ if(!dispatch)return false;
+ // The runner sorts and merges the intervals before guest execution.
+ const auto& regions=dispatch->diagnostic_regions;
+ const auto next=std::upper_bound(regions.begin(),regions.end(),target,
+  [](auto address,const auto& range){return address<range.first;});
+ return next!=regions.begin()&&target<(next-1)->second;
 }
 inline void cars_yield_diagnostic(X86Context& c,std::uint8_t*) {c.eip_atual=c.indirect_target;}
 #endif
