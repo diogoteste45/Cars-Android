@@ -12,7 +12,32 @@ permissions:
   contents: read
   actions: read
 jobs:
+  msvc32:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar quad com MSVC x86 sem CRT
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars32.bat"
+          cl /nologo /TC /c /O1 /Oy- /GS- /Gy- /Oi- /Zl /arch:IA32 /Fo:quad.obj tests\poc\quad_vertex_buffer.c
+          if errorlevel 1 exit /b %errorlevel%
+          link /nologo /subsystem:windows /entry:entrada /nodefaultlib /fixed /base:0x400000 /dynamicbase:no /safeseh:no /machine:x86 /out:quad.exe quad.obj kernel32.lib user32.lib d3d9.lib
+          if errorlevel 1 exit /b %errorlevel%
+          dumpbin /headers quad.exe | findstr /C:"14C machine (x86)"
+          if errorlevel 1 exit /b %errorlevel%
+          cl /nologo /TC /c /O1 /Oy- /GS- /Gy- /Oi- /Zl /arch:IA32 /Fo:quad-indexado.obj tests\poc\quad_indexado.c
+          if errorlevel 1 exit /b %errorlevel%
+          link /nologo /subsystem:windows /entry:entrada /nodefaultlib /fixed /base:0x400000 /dynamicbase:no /safeseh:no /machine:x86 /out:quad-indexado.exe quad-indexado.obj kernel32.lib user32.lib d3d9.lib
+          if errorlevel 1 exit /b %errorlevel%
+          dumpbin /headers quad-indexado.exe | findstr /C:"14C machine (x86)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: motor-quad-fallback
+          path: quad-indexado.exe
+          if-no-files-found: error
   apk:
+    needs: msvc32
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -39,10 +64,17 @@ jobs:
           sudo apt-get install -y ninja-build glslang-tools pkg-config
           python3 -m pip install --user --break-system-packages 'meson==1.9.1'
       - uses: actions/download-artifact@v4
+        id: historical_quad
+        continue-on-error: true
         with:
           name: d3d9-quad-msvc-x86
           run-id: 46102776080
           github-token: ${{ github.token }}
+          path: quad-msvc
+      - uses: actions/download-artifact@v4
+        if: steps.historical_quad.outcome == 'failure'
+        with:
+          name: motor-quad-fallback
           path: quad-msvc
       - name: Gerar C++ do PE32 de teste
         run: |
@@ -160,12 +192,14 @@ jobs:
           keytool -genkeypair -keystore apk-work/debug.jks -storepass android -keypass android \
             -alias androiddebugkey -dname 'CN=Android Debug' -keyalg RSA -keysize 2048 -validity 10000
           "$bt/apksigner" sign --ks apk-work/debug.jks --ks-pass pass:android --key-pass pass:android \
-            --out apk-work/CarsRecomp-Quad-Indexado-ARM64.apk apk-work/aligned.apk
-          "$bt/apksigner" verify --verbose apk-work/CarsRecomp-Quad-Indexado-ARM64.apk
-          "$bt/aapt2" dump badging apk-work/CarsRecomp-Quad-Indexado-ARM64.apk
-          unzip -t apk-work/CarsRecomp-Quad-Indexado-ARM64.apk
+            --out apk-work/Cars-Android-motor.apk apk-work/aligned.apk
+          "$bt/apksigner" verify --verbose apk-work/Cars-Android-motor.apk
+          "$bt/aapt2" dump badging apk-work/Cars-Android-motor.apk
+          unzip -t apk-work/Cars-Android-motor.apk
+      - name: Verificar conteúdo público
+        run: python3 tools/check-public-artifacts.py --tracked . apk-work/Cars-Android-motor.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: CarsRecomp-Quad-Indexado-ARM64
-          path: apk-work/CarsRecomp-Quad-Indexado-ARM64.apk
+          name: Cars-Android-motor
+          path: apk-work/Cars-Android-motor.apk
           if-no-files-found: error

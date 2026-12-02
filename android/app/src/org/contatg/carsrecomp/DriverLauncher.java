@@ -36,6 +36,7 @@ public final class DriverLauncher extends Activity {
     private static final int REQUEST_CPU = 12;
     private static final int SAVE_LOG = 13;
     private static final int REQUEST_R5 = 14;
+    private static final int PICK_GAME = 15;
     private TextView status;
     private Spinner drivers;
     private Button test;
@@ -58,14 +59,19 @@ public final class DriverLauncher extends Activity {
         drivers.setSelection(0);
         layout.addView(drivers);
         test = new Button(this);
-        test.setText("Testar driver");
+        test.setText("Testar GPU");
         test.setOnClickListener(v -> {
             fallbackMessage = null;
             openTest(drivers.getSelectedItemPosition());
         });
         layout.addView(test);
+        Button game = new Button(this);
+        game.setText("Escolher pasta do jogo");
+        game.setOnClickListener(v -> startActivityForResult(
+            new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_GAME));
+        layout.addView(game);
         Button export = new Button(this);
-        export.setText("Salvar diagnóstico");
+        export.setText("Exportar ZIP");
         export.setOnClickListener(v -> {
             Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
@@ -79,7 +85,7 @@ public final class DriverLauncher extends Activity {
         viewLog.setOnClickListener(v -> showLog());
         layout.addView(viewLog);
         status = new TextView(this);
-        status.setText("Escolha o driver e toque em Testar driver.");
+        status.setText("Módulo do jogo não instalado. Escolha o driver e toque em Testar GPU.");
         status.setTextIsSelectable(true);
         layout.addView(status);
         setContentView(layout);
@@ -123,8 +129,53 @@ public final class DriverLauncher extends Activity {
         return "";
     }
 
+    private String inspectGame(Uri tree) throws Exception {
+        String parent = android.provider.DocumentsContract.getTreeDocumentId(tree);
+        Uri children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
+        Uri exe = null;
+        boolean hasData = false;
+        try (android.database.Cursor cursor = getContentResolver().query(children,
+                new String[]{"document_id", "_display_name", "mime_type"}, null, null, null)) {
+            if (cursor == null) throw new IOException("Pasta indisponível");
+            while (cursor.moveToNext()) {
+                boolean directory = "vnd.android.document/directory".equals(cursor.getString(2));
+                String name = cursor.getString(1);
+                if (directory && "data".equalsIgnoreCase(name)) hasData = true;
+                if (!directory && "Cars.exe".equalsIgnoreCase(name)) {
+                    exe = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0));
+                }
+            }
+        }
+        String report = "Cars.exe " + (exe != null ? "encontrado" : "ausente")
+            + " | data/ " + (hasData ? "encontrada" : "ausente");
+        if (exe == null) return report;
+        java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+        try (InputStream in = getContentResolver().openInputStream(exe)) {
+            if (in == null) throw new IOException("Cars.exe indisponível");
+            byte[] buffer = new byte[65536];
+            for (int n; (n = in.read(buffer)) != -1;) digest.update(buffer, 0, n);
+        }
+        StringBuilder sha = new StringBuilder();
+        for (byte value : digest.digest()) sha.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));
+        return report + "\nSHA-256 " + sha;
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PICK_GAME && result == RESULT_OK && data != null && data.getData() != null) {
+            Uri tree = data.getData();
+            new Thread(() -> {
+                String report;
+                try {
+                    report = inspectGame(tree);
+                } catch (Exception e) {
+                    report = "Falha ao ler a pasta: " + e.getMessage();
+                }
+                String message = report + "\nMódulo do jogo não instalado.";
+                runOnUiThread(() -> status.setText(message));
+            }).start();
+            return;
+        }
         if (request == SAVE_LOG && result == RESULT_OK && data != null && data.getData() != null) {
             saveLog(data.getData());
             return;
