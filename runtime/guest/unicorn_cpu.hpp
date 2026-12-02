@@ -2,6 +2,7 @@
 // The only host transitions are the existing Win32/COM HLE entry points.
 #pragma once
 #include "hle.hpp"
+#include "x87_hardware_status.hpp"
 #include <unicorn/unicorn.h>
 #include <unicorn/x86.h>
 #include <algorithm>
@@ -58,6 +59,44 @@ class UnicornCpu {
 #endif
 #endif
  std::ofstream coverage, writes;
+ std::ofstream dynamic_generations;
+ std::set<std::tuple<std::uint64_t,std::uint64_t,std::uint64_t>> seen_generations;
+ std::set<std::pair<std::uint64_t,std::uint64_t>> seen_exclusions;
+ std::pair<std::uint64_t,std::uint64_t> dynamic_block{};
+ void record_dynamic(std::uint64_t address,std::uint32_t size){
+  dynamic_block={address,address+size};
+  previous_kind=previous_transfer=0;
+  if(!dynamic_generations.is_open()||!gs.mapped(static_cast<u32>(address),size))return;
+  std::uint64_t hash=14695981039346656037ull;
+  for(unsigned i=0;i<size;++i)hash=(hash^gs.base[address+i])*1099511628211ull;
+  if(seen_generations.emplace(address,address+size,hash).second){
+   dynamic_generations<<address<<'\t'<<address+size<<'\t'<<hash<<'\n';
+   dynamic_generations.flush();
+  }
+ }
+ bool compensate_fsqrt=false;
+ std::optional<std::uint16_t> fsqrt_status;
+ void apply_fsqrt_status(){
+  if(!fsqrt_status)return;
+  const auto expected=*fsqrt_status;
+  fsqrt_status.reset();
+  check(uc_reg_write(uc,UC_X86_REG_FPSW,&expected),"FSQRT status compensation");
+ }
+ void capture_fsqrt_status(u32 pc,const std::array<std::uint8_t,15>& bytes,unsigned size){
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+  if(!compensate_fsqrt||size!=2||bytes[0]!=0xd9||bytes[1]!=0xfa)return;
+  const auto in_text=std::any_of(rt.code_regions.begin(),rt.code_regions.end(),
+    [pc](const auto& region){ return region.name==".text"&&pc>=region.first&&std::uint64_t(pc)+2<=region.end; });
+  if(!in_text)return;
+  std::uint16_t control=0,status=0,tags=0;
+  rd(UC_X86_REG_FPCW,control);rd(UC_X86_REG_FPSW,status);rd(UC_X86_REG_FPTAG,tags);
+  if((control&0x3f)!=0x3f||(status&0x80))return;
+  const auto top=(status>>11)&7;
+  alignas(8) std::array<std::uint8_t,10> operand{};
+  rd(UC_X86_REG_FP0+top,operand);
+  fsqrt_status=cars_fsqrt_hardware_status(control,status,((tags>>(2*top))&3)!=3,operand);
+#endif
+ }
  bool skip_fixed_coverage=false;
  bool fixed_address(std::uint64_t address) const {
   return std::any_of(rt.code_regions.begin(),rt.code_regions.end(),[address](const auto& region){
@@ -121,10 +160,11 @@ class UnicornCpu {
    const auto end=address+static_cast<unsigned>(size);
    for(const auto& section:self.rt.code_regions){
     if(address>=section.end||end<=section.first)continue;
+    if(self.skip_fixed_coverage&&!self.seen_exclusions.emplace(address,end).second)continue;
     u32 eip=0;
     if(uc_reg_read(u,UC_X86_REG_EIP,&eip)!=UC_ERR_OK)throw std::runtime_error("Cannot read writer EIP");
     self.writes<<"write\t"<<++self.audit_sequence<<'\t'<<eip<<'\t'<<address<<'\t'<<end<<'\t'<<size<<'\t';
-    if(self.skip_fixed_coverage&&section.name=="fixed")self.writes<<'-';
+    if(self.skip_fixed_coverage)self.writes<<'-';
     else self.writes<<"0x"<<std::hex<<static_cast<std::uint64_t>(value)<<std::dec;
     self.writes<<'\t'<<section.name<<'\n';
    }
@@ -165,7 +205,13 @@ class UnicornCpu {
   auto& self=*static_cast<UnicornCpu*>(data);
   try{
    if(address>=api_first&&address<api_first+api_size)return;
-   if(address==self.end||(self.skip_fixed_coverage&&self.fixed_address(address)))return;
+   if(address==self.end)return;
+   if(!size||address>0xffffffffull||address+size>0x100000000ull||size>65536)
+    throw std::runtime_error("Invalid coverage extent");
+   self.dynamic_block={};
+   if(self.skip_fixed_coverage&&(self.fixed_address(address)||self.fixed_address(address+size-1))){
+    self.record_dynamic(address,size);return;
+   }
    const auto it=std::find_if(self.rt.code_regions.begin(),self.rt.code_regions.end(),[&](const auto& s){return address>=s.first&&address<s.end;});
    const std::string section=it==self.rt.code_regions.end()?"outside-image":it->name;
    const auto offset=it==self.rt.code_regions.end()?0:address-it->first;
@@ -175,16 +221,16 @@ class UnicornCpu {
    unsigned changed=0;
    for(unsigned i=0;i<size;++i)
     if(it==self.rt.code_regions.end()||offset+i>=it->original.size()||actual[i]!=it->original[offset+i])++changed;
+   if(changed&&self.skip_fixed_coverage){
+    self.record_dynamic(address,size);
+    if(self.writes.is_open()&&self.seen_exclusions.emplace(address,address+size).second)
+     self.writes<<"blocked\t"<<++self.audit_sequence<<"\t0\t"<<address<<'\t'<<address+size<<'\t'<<size<<"\t-\t"<<section<<'\n';
+    return;
+   }
    if(changed||self.seen_blocks.emplace(static_cast<u32>(address),size).second)
     self.coverage<<"block\t"<<address<<"\t0\t"<<size<<'\t'<<changed<<'\t'<<section<<'\n';
-   if(self.writes.is_open())self.writes<<(changed?"blocked":"block")<<'\t'<<++self.audit_sequence<<"\t0\t"<<address<<'\t'<<address+size<<'\t'<<size<<"\t-\t"<<section<<'\n';
+   if(self.writes.is_open()&&!self.skip_fixed_coverage)self.writes<<(changed?"blocked":"block")<<'\t'<<++self.audit_sequence<<"\t0\t"<<address<<'\t'<<address+size<<'\t'<<size<<"\t-\t"<<section<<'\n';
    if(changed){
-    if(self.skip_fixed_coverage){
-     self.coverage.flush();if(self.writes.is_open())self.writes.flush();
-     self.coverage_failed=true;
-     self.coverage_error="Modified code outside fixed at "+std::to_string(address);
-     uc_emu_stop(u);return;
-    }
     std::vector<std::uint8_t> original;
     if(it!=self.rt.code_regions.end()&&offset<it->original.size()){
       const auto n=std::min<std::size_t>(size,it->original.size()-offset);
@@ -202,7 +248,9 @@ class UnicornCpu {
   auto& self=*static_cast<UnicornCpu*>(data);
   try{
    if(self.coverage_failed){uc_emu_stop(u);return;}
-   if(self.skip_fixed_coverage&&self.fixed_address(address)){
+   self.apply_fsqrt_status();
+   if(self.skip_fixed_coverage&&(self.fixed_address(address)||
+      (address>=self.dynamic_block.first&&address<self.dynamic_block.second))){
     self.previous_kind=self.previous_transfer=0;return;
    }
    self.record_edge(static_cast<u32>(address));
@@ -210,6 +258,7 @@ class UnicornCpu {
    std::array<std::uint8_t,15> bytes{};
    if(!size||size>bytes.size()||uc_mem_read(u,address,bytes.data(),size)!=UC_ERR_OK)
     throw std::runtime_error("Unreadable instruction in coverage");
+   self.capture_fsqrt_status(static_cast<u32>(address),bytes,size);
    self.previous_kind=transfer_kind(bytes.data(),size);
    self.previous_transfer=static_cast<u32>(address);
   }catch(...){self.coverage_failed=true;self.coverage_error="Coverage edge inspection failed";uc_emu_stop(u);}
@@ -357,8 +406,14 @@ public:
 #endif
    if(const char* file=std::getenv("CARS_COVERAGE")){
     skip_fixed_coverage=std::getenv("CARS_COVERAGE_SKIP_FIXED")!=nullptr;
+    compensate_fsqrt=skip_fixed_coverage&&std::getenv("CARS_COVERAGE_NATIVE_FSQRT")!=nullptr;
     coverage.open(file,std::ios::out|std::ios::trunc);
     if(!coverage)throw std::runtime_error("Cannot open coverage TSV");
+    if(skip_fixed_coverage)if(const char* path=std::getenv("CARS_DYNAMIC_GENERATIONS")){
+     dynamic_generations.open(path,std::ios::trunc);
+     if(!dynamic_generations)throw std::runtime_error("Cannot open dynamic generation log");
+     dynamic_generations<<"start\tend_exclusive\tfnv1a64\n";
+    }
     coverage<<"kind\tsource\ttarget\tsize_or_kind\tchanged\tsection\n";
     coverage<<"# block: size_or_kind=byte count; changed=count of differing or unbacked bytes; edge: 1=indirect CALL, 2=indirect JMP, 3=RET; changed=0 (not measured for edges)\n";
     if(const char* audit=std::getenv("CARS_EXEC_WRITES")){
@@ -430,14 +485,19 @@ public:
  ~UnicornCpu(){
 #if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
   if(mixed){
-   std::uint64_t displayed_crossings=0,max_crossings=0;
-   for(const auto& [frame,count]:mixed_crossings)if(frame<rt.presents){
-    displayed_crossings+=count;max_crossings=std::max(max_crossings,count);
+   std::vector<std::uint64_t> intervals(rt.presents,0);
+   std::uint64_t displayed_crossings=0;
+   for(const auto& [frame,count]:mixed_crossings)if(frame<intervals.size()){
+    intervals[frame]=count;displayed_crossings+=count;
    }
+   std::sort(intervals.begin(),intervals.end());
    std::cerr<<"[MIXED] entries="<<mixed_entries<<" exits="<<mixed_exits
-            <<" fixed_instructions="<<mixed_instructions<<" fixed_ns="<<mixed_time.count()
-            <<" presents="<<rt.presents<<" displayed_crossings="<<displayed_crossings
-            <<" max_per_present="<<max_crossings<<'\n';
+            <<" dynamic_instructions="<<mixed_instructions<<" dynamic_ns="<<mixed_time.count()
+            <<" presents="<<rt.presents<<" displayed_crossings="<<displayed_crossings;
+   if(!intervals.empty())
+    std::cerr<<" mean_per_present="<<double(displayed_crossings)/intervals.size()
+             <<" p95_per_present="<<intervals[(95ull*intervals.size()+99)/100-1];
+   std::cerr<<'\n';
   }
 #endif
   measurement_report();rt.guest_callback={};rt.spawn_thread={};rt.defer_wait={};rt.sleep_thread={};if(uc)uc_close(uc);}
@@ -453,6 +513,10 @@ private:
      if(source>=api_first&&source<api_first+api_size&&c.observe_icall)c.observe_icall(c,source);
      handler(c,gs.base);
      if(cars_diagnostic_address(c.dispatch,c.eip_atual)){
+      // Direct AOT stores modify shared host pages without Unicorn's write
+      // notification. Drop cached translations before interpreting them again.
+      for(const auto& [lo,hi]:c.dispatch->diagnostic_regions)
+       check(uc_ctl_remove_cache(uc,lo,hi),"invalidate dynamic translation cache");
       ++mixed_entries;++mixed_crossings[rt.presents];
      }
      return;
@@ -487,6 +551,7 @@ private:
    previous_kind=previous_transfer=0;
    const auto result=uc_emu_start(uc,c.eip_atual,end,0,budget);
    if(coverage_failed){save(c);throw std::runtime_error(coverage_error);}
+   if(result==UC_ERR_OK)apply_fsqrt_status();else fsqrt_status.reset();
    if(coverage.is_open()&&result==UC_ERR_OK){u32 pc=0;rd(UC_X86_REG_EIP,pc);if(!skip_fixed_coverage||!fixed_address(pc))record_edge(pc);coverage.flush();}
    if(!disable_fast_hle&&!rt.equivalence.is_open()&&result==UC_ERR_OK&&stop&&stop<rt.thunk&&!((stop-api_first)&15)){
     auto h=cars_lookup(c,stop);

@@ -9,8 +9,10 @@ int main(int argc,char** argv) {
             auto pe=cars::Pe::load(argv[2]);auto c=cars::read_config(argv[3]);cars::Analysis a;
             if(argc>=9){
                 std::set<cars::u32> observed_entries;
-                const auto blocks=cars::read_verified_blocks(pe,argv[7],argc==11?argv[10]:"",&observed_entries);
-                a=cars::discover_verified_blocks(pe,blocks,observed_entries);
+                std::vector<std::pair<cars::u32,cars::u64>> exclusions;
+                const auto blocks=cars::read_verified_blocks(pe,argv[7],argc==11?argv[10]:"",&observed_entries,
+                                                             argc==11?&exclusions:nullptr);
+                a=cars::discover_verified_blocks(pe,blocks,observed_entries,argc==11?&exclusions:nullptr);
             }
             else {if(argc==8)c.coverage_seeds=cars::read_coverage(pe,argv[7]);a=cars::discover(pe,c);}
             cars::write_report(pe,a,argv[4]);

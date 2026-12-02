@@ -72,7 +72,8 @@ inline std::vector<std::pair<u32,u64>> read_executable_writes(const std::filesys
 // audit permits verified file-backed blocks outside read-only .text.
 inline std::map<u32,u32> read_verified_blocks(
  const Pe& pe,const std::filesystem::path& file,const std::filesystem::path& audit={},
- std::set<u32>* observed_entries=nullptr){
+ std::set<u32>* observed_entries=nullptr,
+ std::vector<std::pair<u32,u64>>* excluded_ranges=nullptr){
  const bool audited=!audit.empty();
  std::ifstream in(file);std::string line;
  if(!std::getline(in,line)||line!="kind\tsource\ttarget\tsize_or_kind\tchanged\tsection")
@@ -119,7 +120,8 @@ inline std::map<u32,u32> read_verified_blocks(
   if(changed_end>start||(changed!=changed_ranges.end()&&changed->first<block_end))continue;
   result[start]=size; // ascending lengths retain the longest valid observation
  }
- if(result.empty())throw std::runtime_error("No verified static blocks");
+ if(excluded_ranges)*excluded_ranges=std::move(changed_ranges);
+ if(result.empty()&&!excluded_ranges)throw std::runtime_error("No verified static blocks");
  return result;
 }
 }

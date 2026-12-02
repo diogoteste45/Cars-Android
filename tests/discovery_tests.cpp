@@ -110,6 +110,19 @@ int main(){try {
                                                       {{0x401000,2},{0x401020,2}});
     check(suffixes.functions.at(0x401021).instructions==std::set<cars::u32>{0x401021},
           "direct target inside verified block receives a suffix");
+    auto closure_bytes=fixture::make();
+    closure_bytes[0x400]=0x74; closure_bytes[0x401]=0x1e; // jz 0x401020
+    closure_bytes[0x402]=0x90; closure_bytes[0x403]=0xc3;
+    const auto closure_pe=cars::Pe::parse(closure_bytes);
+    const std::vector<std::pair<cars::u32,cars::u64>> exclusions{{0x401020,0x401021}};
+    const auto closure=cars::discover_verified_blocks(closure_pe,{{0x401000,2}},{},&exclusions);
+    check(closure.functions.at(0x401002).instructions==std::set<cars::u32>{0x401002,0x401003},
+          "read-only conditional fallthrough can be discovered without a coverage row");
+    check(!closure.functions.contains(0x401020),"write exclusion blocks static descent");
+    auto writable_closure=closure_pe;
+    writable_closure.sections.front().characteristics|=0x80000000u;
+    const auto closed=cars::discover_verified_blocks(writable_closure,{{0x401000,2}},{},&exclusions);
+    check(!closed.functions.contains(0x401002),"writable executable fallthrough requires evidence");
     c.max_instructions=1;check(!cars::discover(p,c).complete,"limite de visitas");
     const auto config=std::filesystem::path("fixture-config.toml");{std::ofstream f(config);f<<"[discovery]\nfunctions_va=[0x401020]\nfunction_pointer_ranges_va=[[0x402010,0x402014]]\nscan_rdata=false\nmax_instructions=100\n";}auto t=cars::read_config(config);check(t.functions_va==std::vector<cars::u32>{0x401020}&&!t.scan_rdata&&t.function_pointer_ranges_va.size()==1&&t.function_pointer_ranges_va[0][0]==0x402010,"TOML");
     cars::write_report(p,a,"fixture-report.json");

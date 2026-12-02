@@ -264,9 +264,10 @@ Analysis discover(const Pe& pe,const Config& c) {
     return result;
 }
 
-// Decode exactly the recorded immutable block extent, without speculative
-// pointer scanning, branch-following, or discovery in other sections.
-Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks, const std::set<u32>& observed_entries){
+// Decode audited extents and, when given the write exclusions, follow
+// direct control flow through file-backed read-only executable sections.
+Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks, const std::set<u32>& observed_entries,
+                                  const std::vector<std::pair<u32,u64>>* excluded_ranges){
  Analysis a;a.block_mode=true;a.verified_only=true;
  ZydisDecoder decoder;
  if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))
@@ -296,6 +297,69 @@ Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks, 
    ++a.instruction_count;off+=d.ins.length;
   }
   a.functions.emplace(start,std::move(fn));
+ }
+ if(excluded_ranges){
+  std::vector<std::pair<u32,u64>> excluded;
+  for(const auto& [start,end]:*excluded_ranges){
+   if(!excluded.empty()&&start<=excluded.back().second)
+    excluded.back().second=std::max(excluded.back().second,end);
+   else excluded.emplace_back(start,end);
+  }
+  const auto readonly_view=[&](u32 ip) -> std::span<const u8> {
+   const auto rva=pe.rva(ip);
+   if(!rva)return {};
+   for(const auto& section:pe.sections){
+    const auto size=section.virtual_size?std::min(section.raw_size,section.virtual_size):section.raw_size;
+    if(*rva<section.rva||u64(*rva)>=u64(section.rva)+size)continue;
+    if(!section.executable()||section.name=="fixed"||(section.characteristics&0x80000000u))return {};
+    const auto next=std::partition_point(excluded.begin(),excluded.end(),
+      [ip](auto range){return range.second<=ip;});
+    if(next!=excluded.end()&&next->first<=ip)return {};
+    auto bytes=pe.code_view(ip);
+    auto limit=std::min<std::size_t>(bytes.size(),size-(*rva-section.rva));
+    if(next!=excluded.end())limit=std::min<std::size_t>(limit,next->first-ip);
+    return bytes.first(limit);
+   }
+   return {};
+  };
+  if(pe.entry_rva)entries.insert(pe.image_base+pe.entry_rva);
+  for(auto address:pe.exports)entries.insert(address);
+  std::deque<u32> pending(entries.begin(),entries.end());
+  while(!pending.empty()){
+   const auto start=pending.front();pending.pop_front();
+   if(instruction_block.contains(start))continue;
+   Function fn;
+   fn.sources.insert("readonly_recursive");
+   for(u64 cursor=start;cursor<=0xffffffffull;){
+    const auto ip=static_cast<u32>(cursor);
+    if(instruction_block.contains(ip))break;
+    const auto bytes=readonly_view(ip);
+    if(bytes.empty()||padding(bytes))break;
+    Decoded d;
+    if(!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&d.ins,d.ops)))break;
+    if(++a.instruction_count>5000000)throw std::runtime_error("Read-only AOT discovery exceeded instruction budget");
+    fn.instructions.insert(ip);
+    instruction_block.emplace(ip,start);
+    fn.decoded_bytes+=d.ins.length;
+    fn.zero_bytes+=std::count(bytes.begin(),bytes.begin()+d.ins.length,0);
+    const char* name=ZydisMnemonicGetString(d.ins.mnemonic);++a.mnemonics[name?name:"unknown"];
+    cursor+=d.ins.length;
+    const auto category=d.ins.meta.category;
+    const auto enqueue=[&](u32 destination){
+     if(entries.insert(destination).second)pending.push_back(destination);
+    };
+    if(category==ZYDIS_CATEGORY_CALL||category==ZYDIS_CATEGORY_COND_BR||category==ZYDIS_CATEGORY_UNCOND_BR){
+     if(const auto target=direct_target(d,ip))enqueue(*target);
+     if(category!=ZYDIS_CATEGORY_UNCOND_BR&&cursor<=0xffffffffull)enqueue(static_cast<u32>(cursor));
+     break;
+    }
+    if(category==ZYDIS_CATEGORY_RET||category==ZYDIS_CATEGORY_INTERRUPT||
+       d.ins.mnemonic==ZYDIS_MNEMONIC_HLT||d.ins.mnemonic==ZYDIS_MNEMONIC_UD2||
+       d.ins.mnemonic==ZYDIS_MNEMONIC_SYSENTER||d.ins.mnemonic==ZYDIS_MNEMONIC_SYSCALL||
+       d.ins.mnemonic==ZYDIS_MNEMONIC_SYSEXIT||d.ins.mnemonic==ZYDIS_MNEMONIC_SYSRET)break;
+   }
+   if(!fn.instructions.empty())a.functions.emplace(start,std::move(fn));
+  }
  }
  // Unicorn translation blocks overlap when a branch enters an instruction
  // previously reached by fallthrough. Reuse only decoded, audited suffixes.
