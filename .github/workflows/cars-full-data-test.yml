@@ -77,13 +77,20 @@ jobs:
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -n "$lib" && test -n "$icd"
           cd "$game"
-          rc=0
-          timeout --signal=TERM --kill-after=5s 600s xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_TRACE=1 CARS_MEASURE_EXEC=1 \
-            "$RUNNER_TEMP/cars-measure" "$exe" "$lib" > "$RUNNER_TEMP/cars-run.log" 2>&1 || rc=$?
-          echo "Guest runner exit=$rc"
-          grep -E '^\[MEASURE(-SECTION|-CROSSINGS)?\]|^\[MEM-FAULT\]|^\[PROGRESS\]|^\[CARS\] (Entrada PE|Presents=)|^\[ERRO\]' "$RUNNER_TEMP/cars-run.log" | tail -40 || true
-          exit "$rc"
+          overall=0
+          for fast in enabled disabled; do
+            rc=0
+            mode=()
+            if [[ "$fast" == disabled ]]; then mode+=(CARS_DISABLE_FAST_HLE=1); fi
+            log="$RUNNER_TEMP/cars-run-$fast.log"
+            timeout --signal=TERM --kill-after=5s 90s xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_TRACE=1 CARS_MEASURE_EXEC=1 "${mode[@]}" \
+              "$RUNNER_TEMP/cars-measure" "$exe" "$lib" > "$log" 2>&1 || rc=$?
+            echo "[RESULT] fast_hle=$fast exit=$rc"
+            grep -E '^\[MEASURE(-SECTION|-CROSSINGS)?\]|^\[MEM-FAULT\]|^\[FAULT-REGS\]|^\[STACK\]|^\[API-RESULT\]|^\[MISSING-IMPORT\]|^\[PROGRESS\]|^\[CARS\] (Entrada PE|Presents=)|^\[ERRO\]' "$log" | tail -90 || true
+            if [[ "$rc" != 0 ]]; then overall="$rc"; fi
+          done
+          exit "$overall"
       - name: Remove all temporary game archives, extracted resources and raw logs
         if: always()
         run: |
-          rm -rf "$RUNNER_TEMP/cars-input" "$RUNNER_TEMP/cars-game" "$RUNNER_TEMP/cars-archive-check.log" "$RUNNER_TEMP/cars-extract.log" "$RUNNER_TEMP/cars-run.log"
+          rm -rf "$RUNNER_TEMP/cars-input" "$RUNNER_TEMP/cars-game" "$RUNNER_TEMP/cars-archive-check.log" "$RUNNER_TEMP/cars-extract.log" "$RUNNER_TEMP/cars-run-enabled.log" "$RUNNER_TEMP/cars-run-disabled.log"

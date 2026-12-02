@@ -177,6 +177,24 @@ class UnicornCpu {
  u32 loaded_teb=0,callback_depth=0;
  std::array<X86Handler,9> fast_handlers{};
  std::array<std::uint64_t,9> fast_counts{};
+ bool disable_fast_hle=std::getenv("CARS_DISABLE_FAST_HLE")!=nullptr;
+ struct ApiResult {u32 target,return_pc,eax,last_error,esp_before,esp_after;};
+ std::array<ApiResult,50> api_history{};
+ std::uint64_t api_history_count=0;
+ void record_api_result(u32 target,u32 before,const X86Context& c){
+  if(!rt.trace)return;
+  api_history[api_history_count++%api_history.size()]={target,c.eip_atual,c.eax,cars_load32(gs.base,c.fs_base+0x34),before,c.esp};
+ }
+ void dump_api_history()const{
+  const auto first=api_history_count>api_history.size()?api_history_count-api_history.size():0;
+  for(auto i=first;i<api_history_count;++i){
+   const auto& a=api_history[i%api_history.size()];
+   const auto it=rt.api_labels.find(a.target);
+   std::cerr<<"[API-RESULT] "<<(it==rt.api_labels.end()?"unlabelled":it->second)
+    <<" target=0x"<<std::hex<<a.target<<" return_pc=0x"<<a.return_pc<<" eax=0x"<<a.eax
+    <<" last_error=0x"<<a.last_error<<" esp_before=0x"<<a.esp_before<<" esp_after=0x"<<a.esp_after<<std::dec<<'\n';
+  }
+ }
  void check_stop(){
   if(rt.window){const auto reason=rt.window->stop_reason();if(reason){std::cerr<<"[STOP] Android request="<<reason<<"\n";throw GuestExit{reason};}}
  }
@@ -345,14 +363,16 @@ private:
    const auto result=uc_emu_start(uc,c.eip_atual,end,0,budget);
    if(coverage_failed){save(c);throw std::runtime_error(coverage_error);}
    if(coverage.is_open()&&result==UC_ERR_OK){u32 pc=0;rd(UC_X86_REG_EIP,pc);record_edge(pc);coverage.flush();}
-   if(!rt.equivalence.is_open()&&result==UC_ERR_OK&&stop&&stop<rt.thunk&&!((stop-api_first)&15)){
+   if(!disable_fast_hle&&!rt.equivalence.is_open()&&result==UC_ERR_OK&&stop&&stop<rt.thunk&&!((stop-api_first)&15)){
     auto h=cars_lookup(c,stop);
     if(h){
      auto it=std::find(fast_handlers.begin(),fast_handlers.end(),h);
      if(it!=fast_handlers.end()){
       auto i=std::size_t(it-fast_handlers.begin());++fast_counts[i];
       rd(UC_X86_REG_ESP,c.esp);rd(UC_X86_REG_EAX,c.eax);c.eip_atual=stop;c.indirect_target=stop;
+      const auto api_sp=c.esp;
       h(c,gs.base);
+      record_api_result(stop,api_sp,c);
       wr(UC_X86_REG_EAX,c.eax);wr(UC_X86_REG_ESP,c.esp);wr(UC_X86_REG_EIP,c.eip_atual);
       // No executable PE pages were written by these handlers.
       if(batch>=31||c.eip_atual==end){save(c);return;}
@@ -365,13 +385,17 @@ private:
    if(result!=UC_ERR_OK){
     if(bad_access)std::fprintf(stderr,"[MEM-FAULT] EIP=0x%08x addr=0x%llx size=%d type=%d\n",c.eip_atual,static_cast<unsigned long long>(bad_addr),bad_size,int(bad_type));
     if(gs.mapped(c.esp,32)){std::fprintf(stderr,"[STACK]");for(unsigned i=0;i<8;++i)std::fprintf(stderr," %08x",cars_load32(gs.base,c.esp+4*i));std::fprintf(stderr,"\n");}
+    std::fprintf(stderr,"[FAULT-REGS] EAX=%08x EBX=%08x ECX=%08x EDX=%08x ESI=%08x EDI=%08x EBP=%08x ESP=%08x FS=%08x FLAGS=%08x\n",c.eax,c.ebx,c.ecx,c.edx,c.esi,c.edi,c.ebp,c.esp,c.fs_base,cars_flags(c));
+    dump_api_history();
     throw std::runtime_error(std::string("Unicorn guest fault EIP=")+std::to_string(c.eip_atual)+": "+uc_strerror(result));
    }
    if(!stop)return;
    if(stop>=rt.thunk||((stop-api_first)&15))throw std::runtime_error("Unicorn HLE address not registered");
    auto h=cars_lookup(c,stop);if(!h)throw std::runtime_error("Unicorn HLE handler missing");
    ++normal_calls;c.indirect_target=stop;if(c.observe_icall)c.observe_icall(c,stop);
+   const auto api_sp=c.esp;
    h(c,gs.base);
+   record_api_result(stop,api_sp,c);
    // HLE may write shared memory; invalidate translations before returning.
    check(uc_ctl_remove_cache(uc,rt.image_base,std::uint64_t(rt.image_base)+rt.image_size),"cache invalidate");
    return;

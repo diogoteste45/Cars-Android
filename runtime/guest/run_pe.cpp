@@ -382,6 +382,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             const auto thunk = hle::alloc_thunk(rt, &missing_import);
             const auto name = imp.dll + "!" + imp.name;
             rt.unresolved_imports.emplace(thunk, name);
+            if(rt.trace)std::cerr<<"[MISSING-IMPORT] "<<name<<'\n';
             if (rt.trace) rt.api_labels.emplace(thunk, name);
             cars_store32(rt.base, imp.iat_va, thunk);
         }
