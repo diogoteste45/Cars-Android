@@ -26,6 +26,54 @@ class UnicornCpu {
  u32 stop=0, end;
  static constexpr u32 api_first=0x7f000000,api_size=0x100000;
  std::ofstream coverage, writes;
+ // Measurement only: count guest instructions and section crossings without
+ // reading or exporting dynamic instruction bytes. No guest memory changes.
+ uc_hook measure_code_hook{},measure_write_hook{};
+ bool measure_exec=false;
+ std::vector<std::uint64_t> region_instructions,region_entries;
+ std::set<std::size_t> written_regions;
+ std::map<u32,std::size_t> last_region;
+ std::map<std::tuple<unsigned,std::size_t,std::size_t>,std::uint64_t> region_edges;
+ std::uint64_t measured_instructions=0;
+ std::chrono::steady_clock::time_point measured_start;
+ static void measure_instruction(uc_engine* u,std::uint64_t address,std::uint32_t,void* data) noexcept{
+  auto& self=*static_cast<UnicornCpu*>(data);
+  try{
+   const auto n=self.rt.code_regions.size();
+   std::size_t i=0;
+   for(;i<n;++i){const auto& r=self.rt.code_regions[i];if(address>=r.first&&address<r.end)break;}
+   if(i==n)return;
+   ++self.measured_instructions;++self.region_instructions[i];
+   const auto old=self.last_region.find(self.loaded_teb);
+   if(old==self.last_region.end()||old->second!=i){
+    ++self.region_entries[i];
+    if(old!=self.last_region.end())++self.region_edges[{self.rt.presents,old->second,i}];
+    self.last_region[self.loaded_teb]=i;
+   }
+  }catch(...){self.coverage_failed=true;self.coverage_error="Instruction measurement failed";uc_emu_stop(u);}
+ }
+ static void measure_write(uc_engine* u,uc_mem_type,std::uint64_t address,int size,std::int64_t,void* data) noexcept{
+  auto& self=*static_cast<UnicornCpu*>(data);
+  try{
+   if(size<=0)return;
+   for(std::size_t i=0;i<self.rt.code_regions.size();++i){const auto& r=self.rt.code_regions[i];
+    if(address<r.end&&address+static_cast<unsigned>(size)>r.first)self.written_regions.insert(i);}
+  }catch(...){self.coverage_failed=true;self.coverage_error="Write measurement failed";uc_emu_stop(u);}
+ }
+ void measurement_report() const {
+  if(!measure_exec)return;
+  const auto elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-measured_start).count();
+  std::cerr<<"[MEASURE] seconds="<<elapsed<<" instructions="<<measured_instructions<<" presents="<<rt.presents<<'\n';
+  for(std::size_t i=0;i<region_instructions.size();++i)
+   std::cerr<<"[MEASURE-SECTION] "<<rt.code_regions[i].name<<" instructions="<<region_instructions[i]<<" entries="<<region_entries[i]<<" written="<<written_regions.contains(i)<<'\n';
+  std::map<unsigned,std::uint64_t> crossings;
+  for(const auto& [key,count]:region_edges){
+   const auto [frame,from,to]=key;
+   if(written_regions.contains(from)!=written_regions.contains(to))crossings[frame]+=count;
+  }
+  std::uint64_t total=0,max=0;for(const auto& [frame,count]:crossings){total+=count;if(frame<rt.presents)max=std::max(max,count);}
+  std::cerr<<"[MEASURE-CROSSINGS] total="<<total<<" before_first_present="<<(crossings.contains(0)?crossings.at(0):0)<<" max_completed_interval="<<max<<" completed_present_intervals="<<rt.presents<<'\n';
+ }
  uc_hook write_hook{};
  std::uint64_t audit_sequence=0;
  static void on_exec_write(uc_engine* u,uc_mem_type,std::uint64_t address,int size,std::int64_t value,void* data) noexcept {
@@ -232,6 +280,12 @@ public:
     check(uc_hook_add(uc,&coverage_block_hook,UC_HOOK_BLOCK,reinterpret_cast<void*>(&on_coverage_block),this,1,0),"coverage block hook");
     check(uc_hook_add(uc,&coverage_code_hook,UC_HOOK_CODE,reinterpret_cast<void*>(&on_coverage_code),this,1,0),"coverage instruction hook");
    }
+   if(std::getenv("CARS_MEASURE_EXEC")){
+    measure_exec=true;measured_start=std::chrono::steady_clock::now();
+    region_instructions.resize(rt.code_regions.size());region_entries.resize(rt.code_regions.size());
+    check(uc_hook_add(uc,&measure_code_hook,UC_HOOK_CODE,reinterpret_cast<void*>(&measure_instruction),this,1,0),"section measurement hook");
+    check(uc_hook_add(uc,&measure_write_hook,UC_HOOK_MEM_WRITE,reinterpret_cast<void*>(&measure_write),this,1,0),"section write classification hook");
+   }
    segments(teb);loaded_teb=teb;
    const std::array<const char*,9> names{"kernel32.dll!getlasterror","kernel32.dll!setlasterror","kernel32.dll!tlsgetvalue","kernel32.dll!gettickcount","winmm.dll!timegettime","kernel32.dll!heapalloc","kernel32.dll!heapfree","kernel32.dll!heaprealloc","kernel32.dll!heapsize"};
    for(unsigned i=0;i<names.size();++i)if(auto it=rt.exports.find(names[i]);it!=rt.exports.end())fast_handlers[i]=it->second;
@@ -277,7 +331,7 @@ public:
    };
   }catch(...){uc_close(uc);uc=nullptr;throw;}
  }
- ~UnicornCpu(){rt.guest_callback={};rt.spawn_thread={};rt.defer_wait={};rt.sleep_thread={};if(uc)uc_close(uc);}
+ ~UnicornCpu(){measurement_report();rt.guest_callback={};rt.spawn_thread={};rt.defer_wait={};rt.sleep_thread={};if(uc)uc_close(uc);}
 private:
  void step(X86Context& c,std::size_t budget){
    load(c);
