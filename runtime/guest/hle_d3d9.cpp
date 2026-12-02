@@ -390,7 +390,9 @@ void dev_set_fvf(X86Context& c, std::uint8_t* b) {
     enter(c, "IDirect3DDevice9::SetFVF");
     auto* dev = static_cast<IDirect3DDevice9*>(object(arg(c, b, 0), ComObject::Device).real);
     const auto fvf = arg(c, b, 1);
+#ifndef CARS_REAL_D3D9
     if (fvf != triangle_fvf) throw std::runtime_error("SetFVF: formato fora do PoC");
+#endif
     ret(c, b, static_cast<u32>(dev->SetFVF(fvf)), 2);
 }
 
@@ -398,12 +400,36 @@ void dev_draw_primitive_up(X86Context& c, std::uint8_t* b) {
     enter(c, "IDirect3DDevice9::DrawPrimitiveUP");
     auto* dev = static_cast<IDirect3DDevice9*>(object(arg(c, b, 0), ComObject::Device).real);
     const auto vertices_va = arg(c, b, 3);
+#ifdef CARS_REAL_D3D9
+    const auto type=static_cast<D3DPRIMITIVETYPE>(arg(c,b,1));
+    const u32 count=arg(c,b,2),stride=arg(c,b,4);
+    std::uint64_t vertices=0;
+    switch(type){
+        case D3DPT_POINTLIST: vertices=count;break;
+        case D3DPT_LINELIST: vertices=std::uint64_t(count)*2;break;
+        case D3DPT_LINESTRIP: vertices=std::uint64_t(count)+1;break;
+        case D3DPT_TRIANGLELIST: vertices=std::uint64_t(count)*3;break;
+        case D3DPT_TRIANGLESTRIP:case D3DPT_TRIANGLEFAN: vertices=std::uint64_t(count)+2;break;
+        default:return ret(c,b,static_cast<u32>(D3DERR_INVALIDCALL),5);
+    }
+    if(!count)vertices=0;
+    // DXVK consumes the vertex data synchronously. Validate the complete
+    // guest span before exposing it, with overflow-safe arithmetic.
+    if(!stride||!vertices_va||vertices>0xffffffffull/stride)
+        return ret(c,b,static_cast<u32>(D3DERR_INVALIDCALL),5);
+    const auto size=vertices*stride;
+    if(std::uint64_t(vertices_va)+size>0x100000000ull||
+       (rt().mapped&&!rt().mapped(vertices_va,static_cast<std::size_t>(size?size:1))))
+        return ret(c,b,static_cast<u32>(D3DERR_INVALIDCALL),5);
+    const auto hr=dev->DrawPrimitiveUP(type,count,b+vertices_va,stride);
+#else
     if (arg(c, b, 1) != D3DPT_TRIANGLELIST || arg(c, b, 2) != 1 ||
         !vertices_va || arg(c, b, 4) != sizeof(TriangleVertex))
         throw std::runtime_error("DrawPrimitiveUP: esperado um triângulo XYZRHW com cor");
     std::array<TriangleVertex, 3> vertices{};
     read_guest(b, vertices_va, vertices.data(), sizeof(vertices));
     const auto hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, vertices.data(), sizeof(TriangleVertex));
+#endif
     ret(c, b, static_cast<u32>(hr), 5);
 }
 
