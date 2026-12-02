@@ -15,6 +15,16 @@ int main(){try {
     auto weak=cars::discover(cars::Pe::parse(isolated),c);
     check(!weak.functions.contains(0x401080),"ponteiro isolado não deve iniciar análise");
     check(std::any_of(weak.rdata_candidates.begin(),weak.rdata_candidates.end(),[](const auto& s){return s.address==0x401080;}),"ponteiro isolado reportado");
+    auto explicit_config=c;
+    explicit_config.scan_rdata=false;
+    explicit_config.function_pointer_ranges_va={{0x402010,0x402014}};
+    auto explicit_result=cars::discover(cars::Pe::parse(isolated),explicit_config);
+    check(explicit_result.functions.contains(0x401080)&&explicit_result.functions.at(0x401080).sources.contains("explicit_function_pointer_range"),"explicit initializer table");
+    auto invalid_config=explicit_config;
+    invalid_config.function_pointer_ranges_va={{0x401000,0x401004}};
+    bool rejected=false;
+    try { (void)cars::discover(cars::Pe::parse(isolated),invalid_config); } catch(const std::runtime_error&) { rejected=true; }
+    check(rejected,"reject executable pointer table range");
     auto switch_fixture=fixture::make();
     const unsigned char switch_code[]={0x83,0xf8,0x01,0x77,0x07,0xff,0x24,0x85,0x20,0x20,0x40,0x00,0xc3};
     std::copy(std::begin(switch_code),std::end(switch_code),switch_fixture.begin()+0x480);
@@ -49,7 +59,7 @@ int main(){try {
             [&](const auto& item){return item.address==address && item.type==kind;}),"corte registrado");
     }
     c.max_instructions=1;check(!cars::discover(p,c).complete,"limite de visitas");
-    const auto config=std::filesystem::path("fixture-config.toml");{std::ofstream f(config);f<<"[discovery]\nfunctions_va=[0x401020]\nscan_rdata=false\nmax_instructions=100\n";}auto t=cars::read_config(config);check(t.functions_va==std::vector<cars::u32>{0x401020}&&!t.scan_rdata,"TOML");
+    const auto config=std::filesystem::path("fixture-config.toml");{std::ofstream f(config);f<<"[discovery]\nfunctions_va=[0x401020]\nfunction_pointer_ranges_va=[[0x402010,0x402014]]\nscan_rdata=false\nmax_instructions=100\n";}auto t=cars::read_config(config);check(t.functions_va==std::vector<cars::u32>{0x401020}&&!t.scan_rdata&&t.function_pointer_ranges_va.size()==1&&t.function_pointer_ranges_va[0][0]==0x402010,"TOML");
     cars::write_report(p,a,"fixture-report.json");
     auto write_fixture = fixture::make();
     // mov dword ptr [0x401020], 0; ret. Apenas para auditoria estática.

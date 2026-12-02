@@ -40,6 +40,28 @@ Analysis discover(const Pe& pe,const Config& c) {
     for(auto a:pe.exports) seed(a,"export");
     for(auto a:c.functions_va) seed(a,"toml_va",true);
     for(auto r:c.functions_rva) { if(auto a=pe.va(r)) seed(*a,"toml_rva",true); else result.warnings.push_back("RVA manual fora da imagem: "+hex(r)); }
+    for(const auto& range:c.function_pointer_ranges_va) {
+        const auto lo=range[0], hi=range[1];
+        if(hi<=lo || (lo&3u) || (hi&3u) || u64(hi)-lo>4u*65536u)
+            throw std::runtime_error("Invalid aligned function pointer range");
+        const auto first=pe.rva(lo), last=pe.rva(hi-1);
+        if(!first || !last) throw std::runtime_error("Function pointer range outside PE");
+        const auto section=std::find_if(pe.sections.begin(),pe.sections.end(),[&](const auto& s){
+            return !s.executable() && *first>=s.rva && u64(*last)<u64(s.rva)+s.raw_size;
+        });
+        if(section==pe.sections.end()) throw std::runtime_error("Function pointer range must be in one file-backed data section");
+        std::set<u32> targets;
+        for(u32 slot=lo;slot<hi;slot+=4) {
+            const auto address=pe.read32(*pe.rva(slot));
+            if(!address) throw std::runtime_error("Unreadable function pointer slot "+hex(slot));
+            if(!*address) continue;
+            if(!pe.code(*address) || padding(pe.code_view(*address)))
+                throw std::runtime_error("Invalid function pointer at "+hex(slot));
+            targets.insert(*address);
+        }
+        for(auto target:targets) seed(target,"explicit_function_pointer_range",true);
+        result.pointer_table_targets["explicit:"+hex(lo)]+=targets.size();
+    }
     if(c.scan_relocations) for(auto r:pe.relocations) if(auto a=pe.read32(r)) seed(*a,"relocation_HIGHLOW");
     auto ascii_pointer=[](u32 va){unsigned count=0;for(unsigned i=0;i<4;++i){auto ch=(va>>(8*i))&255u;if(ch>=32&&ch<=126)++count;else if(ch!=0)return false;}return count>=3;};
     auto boundary=[&](u32 va){auto b=pe.code_view(va);auto prev=va?pe.code_view(va-1):std::span<const u8>{};return (b.size()>=3&&b[0]==0x55&&((b[1]==0x8b&&b[2]==0xec)||(b[1]==0x89&&b[2]==0xe5)))||(!prev.empty()&&(prev[0]==0xcc||prev[0]==0xc3));};
