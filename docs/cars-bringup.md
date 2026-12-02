@@ -7,7 +7,7 @@ Use Linux x64 com Python 3, CMake, GNU time e compilador C++20.
    ```bash
    git submodule update --init --recursive
    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-   cmake --build build --target dfdrecomp --parallel 2
+   cmake --build build --target carsrecomp --parallel 2
    ```
 
 2. Rode o inventário com o executável fora do repositório. Se o orçamento padrão
@@ -45,14 +45,14 @@ Downloads. No Android ARM64, use somente a medição estática do Marco 0.
 ```bash
 pkg install git clang cmake ninja python time
 termux-setup-storage
-cd ~/DFDRecomp
+cd ~/CarsRecomp
 git fetch origin
 git switch cars-marco-0
 git submodule update --init --recursive
 cmake -S . -B build-termux -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-termux --target dfdrecomp --parallel 2
+cmake --build build-termux --target carsrecomp --parallel 2
 bash tools/bringup.sh "$HOME/storage/downloads/Cars.exe" \
-  --dfdrecomp "$PWD/build-termux/dfdrecomp" --out "$HOME/cars-bringup.zip"
+  --carsrecomp "$PWD/build-termux/carsrecomp" --out "$HOME/cars-bringup.zip"
 cp -n "$HOME/cars-bringup.zip" "$HOME/storage/downloads/"
 ```
 

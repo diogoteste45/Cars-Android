@@ -9,19 +9,19 @@ anchor = "  static std::pair<HMODULE, PFN_vkGetInstanceProcAddr> loadVulkanLibra
 if text.count(anchor) != 1:
     raise SystemExit("Ponto de entrada do loader DXVK mudou")
 custom = """#ifdef __ANDROID__
-  static PFN_vkGetInstanceProcAddr dfdVulkanProc = nullptr;
+  static PFN_vkGetInstanceProcAddr carsVulkanProc = nullptr;
 
   extern "C" __attribute__((visibility("default")))
-  void dfd_dxvk_set_vulkan_proc(PFN_vkGetInstanceProcAddr proc) {
-    dfdVulkanProc = proc;
+  void cars_dxvk_set_vulkan_proc(PFN_vkGetInstanceProcAddr proc) {
+    carsVulkanProc = proc;
   }
 #endif
 
 """
 text = text.replace(anchor, custom + anchor + """
 #ifdef __ANDROID__
-    if (dfdVulkanProc)
-      return { nullptr, dfdVulkanProc };
+    if (carsVulkanProc)
+      return { nullptr, carsVulkanProc };
 #endif""")
 loader.write_text(text)
 symbols = source / "src/d3d9/d3d9.sym"
@@ -29,4 +29,4 @@ text = symbols.read_text()
 anchor = "    dxvk_android_set_window;"
 if text.count(anchor) != 1:
     raise SystemExit("Exportações Android do DXVK mudaram")
-symbols.write_text(text.replace(anchor, anchor + "\n    dfd_dxvk_set_vulkan_proc;"))
+symbols.write_text(text.replace(anchor, anchor + "\n    cars_dxvk_set_vulkan_proc;"))

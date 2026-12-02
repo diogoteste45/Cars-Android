@@ -1,0 +1,46 @@
+name: Private local host SDK (no game assets)
+on:
+  push:
+    paths:
+      - '.github/workflows/local-host-sdk.yml'
+      - 'runtime/**'
+      - 'tools/recompiler/**'
+      - 'configs/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Package runtime sources and matching native headers
+        run: |
+          set -euo pipefail
+          mkdir -p sdk
+          git archive HEAD runtime tools/recompiler/include tools/recompiler/src/pe.cpp configs | tar -x -C sdk
+          curl -fsSL --retry 3 https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-native-3.1.1-steamrt-sniper.tar.gz -o dxvk.tar.gz
+          echo '506fa1ea5bb6ce9a89e11436f7ab5191bc0196e8a577e0cf0b16a45bbc9991b7  dxvk.tar.gz' | sha256sum -c
+          mkdir -p sdk/dxvk
+          tar -xf dxvk.tar.gz -C sdk/dxvk
+          sudo apt-get update
+          unicorn_runtime=$(apt-cache depends libunicorn-dev | awk '/Depends: libunicorn/{print $2; exit}')
+          test -n "$unicorn_runtime"
+          apt-get download libsdl2-dev libunicorn-dev "$unicorn_runtime"
+          mkdir -p sdk/unicorn
+          for package in libunicorn*.deb; do dpkg-deb -x "$package" sdk/unicorn; done
+          dpkg-deb -x libsdl2-dev*.deb sdk/sdl
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target carsrecomp --parallel 2
+          cp build/carsrecomp sdk/
+          cp tools/coverage_host.sh tools/compare_coverage_traces.py sdk/
+          git rev-parse HEAD > sdk/COMMIT
+          tar -czf host-sdk.tar.gz -C sdk .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cars-private-local-host-sdk
+          path: host-sdk.tar.gz
+          if-no-files-found: error

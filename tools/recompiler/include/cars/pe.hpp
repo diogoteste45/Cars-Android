@@ -6,7 +6,7 @@
 #include <span>
 #include <string>
 #include <vector>
-namespace dfd {
+namespace cars {
 using u8 = std::uint8_t; using u16 = std::uint16_t; using u32 = std::uint32_t; using u64 = std::uint64_t;
 struct Section { std::string name; u32 rva, virtual_size, raw_offset, raw_size, characteristics; bool executable() const { return (characteristics & 0x20000000u)!=0; } };
 struct Directory { u32 rva{}, size{}; };

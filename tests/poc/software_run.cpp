@@ -3,7 +3,7 @@
 #include <cstdlib>
 
 namespace {
-struct Window final : dfd::hle::WindowBackend {
+struct Window final : cars::hle::WindowBackend {
     void* create(const char*, int, int, int, int) override { return this; }
     void pump() override {}
     void destroy(void*) override {}
@@ -19,12 +19,12 @@ bool inspect(const std::uint32_t* frame, unsigned width, unsigned height, void* 
 
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
-    setenv("DFD_VERIFY", "1", 1);
-    setenv("DFD_VERIFY_TRIANGLE", "1", 1);
-    setenv("DFD_EXPECT_MUL", "2", 1);
+    setenv("CARS_VERIFY", "1", 1);
+    setenv("CARS_VERIFY_TRIANGLE", "1", 1);
+    setenv("CARS_EXPECT_MUL", "2", 1);
     unsigned frames = 0;
     Window window;
-    dfd::software::set_present(inspect, &frames);
-    const int result = dfd::hle::run_guest(argv[1], "", window);
+    cars::software::set_present(inspect, &frames);
+    const int result = cars::hle::run_guest(argv[1], "", window);
     return result == 0 && frames == 90 ? 0 : 1;
 }

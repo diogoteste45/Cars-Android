@@ -1,7 +1,7 @@
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#define Direct3DCreate9 DfdSdkDirect3DCreate9
+#define Direct3DCreate9 CarsSdkDirect3DCreate9
 #include <d3d9.h>
 #undef Direct3DCreate9
 __declspec(dllimport) IDirect3D9* WINAPI Direct3DCreate9(UINT sdk);
@@ -33,7 +33,7 @@ void __cdecl entrada(void) {
     volatile DWORD* guest_vertices;
     DWORD i, color;
 
-    window = CreateWindowExA(0, "STATIC", "DFDRecomp - Quad com vertex buffer",
+    window = CreateWindowExA(0, "STATIC", "CarsRecomp - Quad com vertex buffer",
         WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 640, 480, NULL, NULL, NULL, NULL);
     if (!window) ExitProcess(1);
     d3d = Direct3DCreate9(D3D_SDK_VERSION);

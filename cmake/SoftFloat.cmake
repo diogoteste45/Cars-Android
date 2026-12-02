@@ -1,0 +1,42 @@
+# Berkeley SoftFloat 3e, BSD-3-Clause. Pin the reviewed source and preserve its notices.
+include_guard(GLOBAL)
+function(cars_enable_softfloat target)
+  if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$" AND NOT ANDROID_ABI STREQUAL "arm64-v8a")
+    return()
+  endif()
+  if(NOT TARGET cars_softfloat)
+    include(FetchContent)
+    FetchContent_Declare(cars_softfloat_source
+      GIT_REPOSITORY https://github.com/ucb-bar/berkeley-softfloat-3.git
+      GIT_TAG afdc157e71f0d97508301ac0965defead49c679b
+      GIT_SHALLOW FALSE)
+    FetchContent_MakeAvailable(cars_softfloat_source)
+    set(sf "${cars_softfloat_source_SOURCE_DIR}")
+    # Use the upstream object manifest, not a glob of mutually exclusive primitives.
+    file(READ "${sf}/build/Linux-x86_64-GCC/Makefile" manifest)
+    string(REGEX MATCHALL "[A-Za-z0-9_]+\\$\\(OBJ\\)" objs "${manifest}")
+    list(REMOVE_DUPLICATES objs)
+    set(sources)
+    foreach(obj IN LISTS objs)
+      string(REGEX REPLACE "\\$\\(OBJ\\)$" "" name "${obj}")
+      if(EXISTS "${sf}/source/8086-SSE/${name}.c")
+        list(APPEND sources "${sf}/source/8086-SSE/${name}.c")
+      elseif(EXISTS "${sf}/source/${name}.c")
+        list(APPEND sources "${sf}/source/${name}.c")
+      endif()
+    endforeach()
+    if(NOT sources OR NOT EXISTS "${sf}/COPYING.txt")
+      message(FATAL_ERROR "SoftFloat manifest or license unavailable")
+    endif()
+    add_library(cars_softfloat STATIC ${sources})
+    set_target_properties(cars_softfloat PROPERTIES POSITION_INDEPENDENT_CODE ON C_STANDARD 11)
+    target_include_directories(cars_softfloat PRIVATE "${sf}/build/Linux-x86_64-GCC" "${sf}/source/8086-SSE")
+    target_include_directories(cars_softfloat PUBLIC "${sf}/source/include")
+    target_compile_definitions(cars_softfloat PRIVATE SOFTFLOAT_FAST_INT64 SOFTFLOAT_ROUND_ODD INLINE_LEVEL=5
+      SOFTFLOAT_FAST_DIV32TO16 SOFTFLOAT_FAST_DIV64TO32 THREAD_LOCAL=_Thread_local)
+    target_compile_definitions(cars_softfloat INTERFACE CARS_SOFTFLOAT=1 SOFTFLOAT_FAST_INT64 LITTLEENDIAN=1 THREAD_LOCAL=thread_local)
+    # The APK build copies this exact upstream license into its distribution.
+    configure_file("${sf}/COPYING.txt" "${CMAKE_BINARY_DIR}/SoftFloat-LICENSE.txt" COPYONLY)
+  endif()
+  target_link_libraries(${target} PRIVATE cars_softfloat)
+endfunction()

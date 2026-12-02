@@ -1,0 +1,40 @@
+#include "aot_scheduler.hpp"
+#include <iostream>
+using namespace cars::hle;
+static Runtime* runtime;
+static constexpr u32 main_entry=0x401000,worker_entry=0x401100,end=0x7eff0000;
+static std::shared_ptr<Runtime::SyncObject> done;
+static void worker(X86Context& c,uint8_t* b){
+ if(cars_load32(b,c.fs_base+0x24)!=12||cars_load32(b,c.esp+4)!=73)throw std::runtime_error("worker TEB/parameter");
+ runtime->sleep_thread(c,1);
+ cars_store32(b,0x100080,73);
+ c.eax=73;c.eip_atual=cars_load32(b,c.esp);c.esp+=8;
+}
+static void main_fn(X86Context& c,uint8_t* b){
+ runtime->spawn_thread(c,worker_entry,73,0x101000,0x202000,0,done);
+ runtime->sleep_thread(c,0);
+ if(cars_load32(b,0x100080))throw std::runtime_error("suspended worker executed");
+ done->suspend=0;
+ while(!done->signaled)runtime->sleep_thread(c,1);
+ if(done->exit_code!=73||cars_load32(b,0x100080)!=73)throw std::runtime_error("worker exit state");
+ c.eax=84;c.eip_atual=cars_load32(b,c.esp);c.esp+=4;
+}
+int main(){try{
+ GuestSpace mem;mem.map_rw(0x100000,0x2000);mem.map_rw(0x200000,0x2000);
+ Runtime rt;runtime=&rt;rt.base=mem.base;
+ X86Dispatch dispatch;rt.table=&dispatch;cars_register(dispatch,main_entry,&main_fn);cars_register(dispatch,worker_entry,&worker);
+#if !defined(__ANDROID__)
+ dispatch.diagnostic_regions={{0x4500,0x4510},{0xfffffff0u,0x100000000ull}};
+ if(cars_diagnostic_address(nullptr,0x4500)||cars_diagnostic_address(&dispatch,0x44ff)||
+    !cars_diagnostic_address(&dispatch,0x4500)||!cars_diagnostic_address(&dispatch,0x450f)||
+    cars_diagnostic_address(&dispatch,0x4510)||!cars_diagnostic_address(&dispatch,0xffffffffu))
+  throw std::runtime_error("diagnostic interval boundaries");
+#endif
+ X86Context main;main.dispatch=&dispatch;main.fs_base=0x100000;main.esp=0x200ff0;main.eip_atual=main_entry;
+ cars_store32(mem.base,main.fs_base+0x24,8);cars_store32(mem.base,0x101000+0x24,12);cars_store32(mem.base,main.esp,end);
+ done=std::make_shared<Runtime::SyncObject>();done->tid=12;done->thread=true;done->event=true;done->manual=true;done->suspend=1;
+ {AotScheduler scheduler(rt,main,end);scheduler.run(main);}
+ if(main.eax!=84||main.eip_atual!=end||rt.aot_cooperative)throw std::runtime_error("main exit");
+ std::cout<<"AOT stackful scheduling: passed\n";return 0;
+ }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}

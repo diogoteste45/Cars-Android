@@ -4,6 +4,7 @@ on:
     paths:
       - 'android/**'
       - '.github/workflows/android-poc.yml'
+      - 'tools/recompiler/src/codegen.cpp'
       - 'runtime/**'
   workflow_dispatch:
 
@@ -48,11 +49,11 @@ jobs:
           mkdir -p apk-work/assets
           python3 tests/poc/make_pe.py --triangle --frames 90 apk-work/assets/triangulo.exe
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target dfdrecomp --parallel 2
+          cmake --build build --target carsrecomp --parallel 2
           cp quad-msvc/quad-indexado.exe apk-work/assets/quad-indexado.exe
-          ./build/dfdrecomp --emit apk-work/assets/quad-indexado.exe configs/example.toml apk-work/relatorio.json apk-work/gen
+          ./build/carsrecomp --emit apk-work/assets/quad-indexado.exe configs/example.toml apk-work/relatorio.json apk-work/gen
           rm -f apk-work/assets/triangulo.exe.text.bin
-          ./build/dfdrecomp --emit apk-work/assets/triangulo.exe configs/example.toml apk-work/cpu-relatorio.json apk-work/cpu-gen
+          ./build/carsrecomp --emit apk-work/assets/triangulo.exe configs/example.toml apk-work/cpu-relatorio.json apk-work/cpu-gen
           test "$(wc -l < apk-work/cpu-gen/instrucoes_nao_suportadas.txt)" -eq 1
           cat apk-work/gen/instrucoes_nao_suportadas.txt
           test "$(wc -l < apk-work/gen/instrucoes_nao_suportadas.txt)" -eq 1
@@ -134,16 +135,16 @@ jobs:
           cmake -S android/native -B apk-work/native -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
-            -DDFD_GENERATED_DIR="$PWD/apk-work/gen" -DDFD_DXVK_SOURCE="$PWD/apk-work/dxvk"
-          cmake --build apk-work/native --target dfd_android --parallel 2
+            -DCARS_GENERATED_DIR="$PWD/apk-work/gen" -DCARS_DXVK_SOURCE="$PWD/apk-work/dxvk"
+          cmake --build apk-work/native --target cars_android --parallel 2
           cmake -S android/native/software -B apk-work/software -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
-            -DDFD_GENERATED_DIR="$PWD/apk-work/cpu-gen"
+            -DCARS_GENERATED_DIR="$PWD/apk-work/cpu-gen"
           cmake --build apk-work/software --parallel 2
-          cp apk-work/native/libdfd_android.so apk-work/payload/lib/arm64-v8a/
-          cp apk-work/software/libdfd_software.so apk-work/payload/lib/arm64-v8a/
-          "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded apk-work/payload/lib/arm64-v8a/libdfd_android.so
+          cp apk-work/native/libcars_android.so apk-work/payload/lib/arm64-v8a/
+          cp apk-work/software/libcars_software.so apk-work/payload/lib/arm64-v8a/
+          "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded apk-work/payload/lib/arm64-v8a/libcars_android.so
       - name: Empacotar, assinar e verificar APK
         shell: bash
         run: |
@@ -159,12 +160,12 @@ jobs:
           keytool -genkeypair -keystore apk-work/debug.jks -storepass android -keypass android \
             -alias androiddebugkey -dname 'CN=Android Debug' -keyalg RSA -keysize 2048 -validity 10000
           "$bt/apksigner" sign --ks apk-work/debug.jks --ks-pass pass:android --key-pass pass:android \
-            --out apk-work/DFDRecomp-Quad-Indexado-ARM64.apk apk-work/aligned.apk
-          "$bt/apksigner" verify --verbose apk-work/DFDRecomp-Quad-Indexado-ARM64.apk
-          "$bt/aapt2" dump badging apk-work/DFDRecomp-Quad-Indexado-ARM64.apk
-          unzip -t apk-work/DFDRecomp-Quad-Indexado-ARM64.apk
+            --out apk-work/CarsRecomp-Quad-Indexado-ARM64.apk apk-work/aligned.apk
+          "$bt/apksigner" verify --verbose apk-work/CarsRecomp-Quad-Indexado-ARM64.apk
+          "$bt/aapt2" dump badging apk-work/CarsRecomp-Quad-Indexado-ARM64.apk
+          unzip -t apk-work/CarsRecomp-Quad-Indexado-ARM64.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: DFDRecomp-Quad-Indexado-ARM64
-          path: apk-work/DFDRecomp-Quad-Indexado-ARM64.apk
+          name: CarsRecomp-Quad-Indexado-ARM64
+          path: apk-work/CarsRecomp-Quad-Indexado-ARM64.apk
           if-no-files-found: error

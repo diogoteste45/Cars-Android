@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera um PE32 mínimo (sem CRT) que usa só instruções do subconjunto do DFDRecomp (fase 2).
+"""Gera um PE32 mínimo (sem CRT) que usa só instruções do subconjunto do CarsRecomp (fase 2).
 Uso: make_pe.py saida.exe [--mul N] [--frames N]
 Frame i pinta 0xFF000000 | ((i*MUL)&255)<<16 | (255-(i*MUL)&255): a cor sai de aritmética do convidado."""
 import struct, sys, argparse
@@ -63,7 +63,7 @@ def build(mul, frames, triangle=False):
             if len(strs) & 1: strs += b'\0'
             hint[f] = names_base + len(strs); strs += b'\0\0' + f.encode() + b'\0'
     str_cls = names_base + len(strs); strs += b'STATIC\0'
-    str_title = names_base + len(strs); strs += b'DFD PoC D3D9\0'
+    str_title = names_base + len(strs); strs += b'CARS PoC D3D9\0'
     rd = bytearray(names_base + len(strs))
     for i, (dll, fns) in enumerate(imports):
         struct.pack_into('<IIIII', rd, i * 20, R + ilt[dll], 0, 0, R + dllname[dll], R + iat[dll])

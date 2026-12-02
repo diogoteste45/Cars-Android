@@ -27,7 +27,7 @@ jobs:
           packages: ''
       - uses: actions/download-artifact@v4
         with:
-          name: DFDRecomp-Turnip-ARM64
+          name: CarsRecomp-Turnip-ARM64
           run-id: 46061117309
           github-token: ${{ github.token }}
           path: base-turnip
@@ -36,19 +36,19 @@ jobs:
       - name: Recompilar fixture e testar renderização CPU no Linux
         shell: bash
         run: |
-          base=base-turnip/DFDRecomp-Turnip-ARM64.apk
+          base=base-turnip/CarsRecomp-Turnip-ARM64.apk
           echo "0cb99d56a11188b103da0645fe824474fb5514104b72e6556c3bf5c56ac7cfdd  $base" | sha256sum -c
           mkdir -p recovery-work/payload
           unzip -oq "$base" 'lib/*' 'assets/*' -d recovery-work/payload
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target dfdrecomp --parallel 2
+          cmake --build build --target carsrecomp --parallel 2
           pe=recovery-work/payload/assets/triangulo.exe
-          ./build/dfdrecomp --emit "$pe" configs/example.toml recovery-work/rel.json recovery-work/gen
+          ./build/carsrecomp --emit "$pe" configs/example.toml recovery-work/rel.json recovery-work/gen
           test "$(wc -l < recovery-work/gen/instrucoes_nao_suportadas.txt)" -eq 1
           cmake -S android/native/software -B recovery-work/host -DCMAKE_BUILD_TYPE=Release \
-            -DDFD_GENERATED_DIR="$PWD/recovery-work/gen"
+            -DCARS_GENERATED_DIR="$PWD/recovery-work/gen"
           cmake --build recovery-work/host --parallel 2
-          recovery-work/host/dfd_software "$pe"
+          recovery-work/host/cars_software "$pe"
       - name: Compilar renderizador CPU ARM64
         shell: bash
         run: |
@@ -56,11 +56,11 @@ jobs:
           cmake -S android/native/software -B recovery-work/native -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
-            -DDFD_GENERATED_DIR="$PWD/recovery-work/gen"
+            -DCARS_GENERATED_DIR="$PWD/recovery-work/gen"
           cmake --build recovery-work/native --parallel 2
-          cp recovery-work/native/libdfd_software.so recovery-work/payload/lib/arm64-v8a/
+          cp recovery-work/native/libcars_software.so recovery-work/payload/lib/arm64-v8a/
           "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded \
-            recovery-work/payload/lib/arm64-v8a/libdfd_software.so
+            recovery-work/payload/lib/arm64-v8a/libcars_software.so
       - name: Compilar launcher Diagnóstico e assinar APK
         shell: bash
         run: |
@@ -76,18 +76,18 @@ jobs:
           "$bt/zipalign" -P 16 -f 4 recovery-work/unsigned.apk recovery-work/aligned.apk
           keytool -genkeypair -keystore recovery-work/debug.jks -storepass android -keypass android \
             -alias androiddebugkey -dname 'CN=Android Debug' -keyalg RSA -keysize 2048 -validity 10000
-          apk=recovery-work/DFDRecomp-Diagnostico-ARM64.apk
+          apk=recovery-work/CarsRecomp-Diagnostico-ARM64.apk
           "$bt/apksigner" sign --ks recovery-work/debug.jks --ks-pass pass:android --key-pass pass:android \
             --out "$apk" recovery-work/aligned.apk
           "$bt/apksigner" verify --verbose "$apk"
           "$bt/aapt2" dump xmltree "$apk" --file AndroidManifest.xml > recovery-work/manifest.txt
-          grep -F 'org.contatg.dfdrecomp.DriverLauncher' recovery-work/manifest.txt
+          grep -F 'org.contatg.carsrecomp.DriverLauncher' recovery-work/manifest.txt
           grep -F '":turnip"' recovery-work/manifest.txt
           grep -F '":vulkan"' recovery-work/manifest.txt
           grep -F '":cpu"' recovery-work/manifest.txt
           unzip -t "$apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: DFDRecomp-Diagnostico-ARM64
-          path: recovery-work/DFDRecomp-Diagnostico-ARM64.apk
+          name: CarsRecomp-Diagnostico-ARM64
+          path: recovery-work/CarsRecomp-Diagnostico-ARM64.apk
           if-no-files-found: error

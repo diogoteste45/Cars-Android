@@ -20,12 +20,12 @@
 namespace {
 std::mutex runtime_mutex;
 
-struct AndroidWindow final : dfd::hle::WindowBackend {
+struct AndroidWindow final : cars::hle::WindowBackend {
     ANativeWindow* window;
-    dfd::android::FpsMeter& fps;
+    cars::android::FpsMeter& fps;
     using PresentCount = std::uint64_t (*)();
     PresentCount count = nullptr;
-    AndroidWindow(ANativeWindow* value, dfd::android::FpsMeter& meter) : window(value), fps(meter) {}
+    AndroidWindow(ANativeWindow* value, cars::android::FpsMeter& meter) : window(value), fps(meter) {}
     ~AndroidWindow() override { ANativeWindow_release(window); }
     void* create(const char*, int, int, int, int) override { return window; }
     void pump() override {}
@@ -49,7 +49,7 @@ struct ErrorLog {
 
 std::string run(JNIEnv* env, jobject surface, jobject onFps, const std::string& pe, const std::string& library, const std::string& hooks,
                 const std::string& driver, const std::string& mode, const std::string& directory) {
-    dfd::android::VulkanDiagnostics log(directory);
+    cars::android::VulkanDiagnostics log(directory);
     if (!log.ready()) return "Não foi possível abrir o arquivo de diagnóstico.";
     std::ifstream command("/proc/self/cmdline");
     std::string process;
@@ -59,13 +59,13 @@ std::string run(JNIEnv* env, jobject surface, jobject onFps, const std::string& 
     std::lock_guard lock(runtime_mutex);
     auto* native = ANativeWindow_fromSurface(env, surface);
     if (!native) return "Superfície indisponível.";
-    dfd::android::FpsMeter fps(env, onFps);
+    cars::android::FpsMeter fps(env, onFps);
     AndroidWindow window(native, fps);
 
     if (setenv("DXVK_WSI_DRIVER", "Android", 1) != 0 ||
         setenv("DXVK_LOG_PATH", directory.c_str(), 1) != 0 ||
         setenv("DXVK_LOG_LEVEL", "debug", 1) != 0 ||
-        setenv("DFD_DXVK_RELAX", mode == "Turnip Gen8 V36" ? "1" : "0", 1) != 0)
+        setenv("CARS_DXVK_RELAX", mode == "Turnip Gen8 V36" ? "1" : "0", 1) != 0)
         return "Falha ao configurar o DXVK.";
 
     struct Library {
@@ -111,7 +111,7 @@ std::string run(JNIEnv* env, jobject surface, jobject onFps, const std::string& 
         return fail(std::string("Falha ao carregar DXVK Native. ") + (reason ? reason : ""));
     }
     Library close_module{module};
-    window.count = reinterpret_cast<AndroidWindow::PresentCount>(dlsym(module, "dfd_dxvk_present_count"));
+    window.count = reinterpret_cast<AndroidWindow::PresentCount>(dlsym(module, "cars_dxvk_present_count"));
     if (!window.count) return fail("DXVK Native sem o contador Vulkan de quadros.");
     const auto firstPresent = window.count();
     using SetWindow = void (*)(ANativeWindow*);
@@ -124,9 +124,9 @@ std::string run(JNIEnv* env, jobject surface, jobject onFps, const std::string& 
     } clear_window{set_window};
 
     using SetVulkan = void (*)(PFN_vkGetInstanceProcAddr);
-    auto set_vulkan = reinterpret_cast<SetVulkan>(dlsym(module, "dfd_dxvk_set_vulkan_proc"));
+    auto set_vulkan = reinterpret_cast<SetVulkan>(dlsym(module, "cars_dxvk_set_vulkan_proc"));
     using SetTerminateLog = void (*)(const char*);
-    auto set_terminate = reinterpret_cast<SetTerminateLog>(dlsym(module, "dfd_dxvk_set_terminate_log"));
+    auto set_terminate = reinterpret_cast<SetTerminateLog>(dlsym(module, "cars_dxvk_set_terminate_log"));
     if (!set_vulkan || !set_terminate) return fail("DXVK Native sem suporte ao diagnóstico Vulkan.");
     set_vulkan(proc);
     set_terminate((directory + "/terminate.log").c_str());
@@ -136,24 +136,24 @@ std::string run(JNIEnv* env, jobject surface, jobject onFps, const std::string& 
         ~Reset() { terminate(nullptr); vulkan(nullptr); }
     } reset{set_vulkan, set_terminate};
 
-    setenv("DFD_VERIFY", "1", 1);
+    setenv("CARS_VERIFY", "1", 1);
     const bool indexed = pe.find("/quad-indexado-") != std::string::npos;
     if (indexed) {
-        unsetenv("DFD_VERIFY_TRIANGLE");
-        setenv("DFD_VERIFY_INDEXED_QUAD", "1", 1);
+        unsetenv("CARS_VERIFY_TRIANGLE");
+        setenv("CARS_VERIFY_INDEXED_QUAD", "1", 1);
     } else {
-        unsetenv("DFD_VERIFY_INDEXED_QUAD");
-        setenv("DFD_VERIFY_TRIANGLE", "1", 1);
+        unsetenv("CARS_VERIFY_INDEXED_QUAD");
+        setenv("CARS_VERIFY_TRIANGLE", "1", 1);
     }
-    setenv("DFD_EXPECT_MUL", "2", 1);
-    setenv("DFD_EXPECT_FRAMES", "90", 1);
+    setenv("CARS_EXPECT_MUL", "2", 1);
+    setenv("CARS_EXPECT_FRAMES", "90", 1);
     ErrorLog capture;
-    const int code = dfd::hle::run_guest(pe.c_str(), library.c_str(), window);
+    const int code = cars::hle::run_guest(pe.c_str(), library.c_str(), window);
     const std::string detail = capture.buffer.str();
-    const std::string gpu_reason = log.readDxvkLog(directory + "/dfd_d3d9.log");
+    const std::string gpu_reason = log.readDxvkLog(directory + "/cars_d3d9.log");
     log.record("Execução", "código=" + std::to_string(code) + "\n" + detail);
     __android_log_print(code == 0 ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
-                        "DFDRecomp", "%s (código %d): %s", mode.c_str(), code, detail.c_str());
+                        "CarsRecomp", "%s (código %d): %s", mode.c_str(), code, detail.c_str());
     const auto presented = window.count() - firstPresent;
     log.record("Apresentações Vulkan", std::to_string(presented));
     if (code == 0 && presented != 90)
@@ -171,7 +171,7 @@ std::string run(JNIEnv* env, jobject surface, jobject onFps, const std::string& 
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_contatg_dfdrecomp_MainActivity_runPoC(JNIEnv* env, jclass, jobject surface,
+Java_org_contatg_carsrecomp_MainActivity_runPoC(JNIEnv* env, jclass, jobject surface,
                                             jstring pe, jstring library, jstring hooks,
                                             jstring driver, jstring mode, jstring directory, jobject onFps) {
     try {
