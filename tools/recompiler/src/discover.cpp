@@ -39,6 +39,7 @@ Analysis discover(const Pe& pe,const Config& c) {
     if(pe.entry_rva) seed(*pe.va(pe.entry_rva),"entry_point",true);
     for(auto a:pe.exports) seed(a,"export");
     for(auto a:c.functions_va) seed(a,"toml_va",true);
+    for(auto a:c.coverage_seeds) seed(a,"observed_block",true);
     for(auto r:c.functions_rva) { if(auto a=pe.va(r)) seed(*a,"toml_rva",true); else result.warnings.push_back("RVA manual fora da imagem: "+hex(r)); }
     for(const auto& range:c.function_pointer_ranges_va) {
         const auto lo=range[0], hi=range[1];
@@ -116,7 +117,7 @@ Analysis discover(const Pe& pe,const Config& c) {
                 if(a!=start && result.functions.contains(a)) { fn.direct_branches.insert(a); break; }
                 if(fn.instructions.contains(a) || failed.contains(a)) break;
                 auto bytes=pe.code_view(a); if(bytes.empty()) {site(result.external_branches,a,"fora_codigo","Fluxo saiu de seção executável com dados"); break;}
-                if(padding(bytes)) {
+                if(padding(bytes) && !fn.sources.contains("observed_block")) {
                     site(result.discovery_cuts,a,bytes[0]?"padding_cc":"padding_zero",
                          "Corte em "+hex(start)+": sequência de pelo menos 16 bytes");
                     break;

@@ -9,16 +9,81 @@
 #include <limits>
 #include <thread>
 #include <iostream>
+#include <fstream>
+#include <cstdlib>
+#include <set>
 
 namespace cars::hle {
 class UnicornCpu {
  uc_engine* uc=nullptr;
- uc_hook hook{}, fault_hook{};
+ uc_hook hook{}, fault_hook{}, coverage_block_hook{}, coverage_code_hook{};
  std::uint64_t bad_addr=0;int bad_size=0;uc_mem_type bad_type=UC_MEM_READ_UNMAPPED;bool bad_access=false;
  Runtime& rt;
  const GuestSpace& gs;
  u32 stop=0, end;
  static constexpr u32 api_first=0x7f000000,api_size=0x100000;
+ std::ofstream coverage;
+ std::set<std::tuple<u32,u32,u32>> seen_edges;
+ std::set<std::pair<u32,u32>> seen_blocks;
+ u32 previous_transfer=0,previous_kind=0;
+ bool coverage_failed=false;
+ std::string coverage_error;
+ // Inspect actual instruction bytes; recognize only near/far FF transfers
+ // and return opcodes. This is telemetry, not an instruction executor.
+ static unsigned transfer_kind(const u8* bytes,unsigned n){
+  unsigned i=0;
+  while(i<n){
+   switch(bytes[i]){case 0x26:case 0x2e:case 0x36:case 0x3e:case 0x64:case 0x65:case 0x66:case 0x67:case 0xf0:case 0xf2:case 0xf3:++i;continue;}
+   break;
+  }
+  if(i==n)return 0;
+  const auto op=bytes[i++];
+  if(op==0xc2||op==0xc3||op==0xca||op==0xcb||op==0xcf)return 3;
+  if(op!=0xff||i==n)return 0;
+  const auto ext=(bytes[i]>>3)&7;
+  return ext==2||ext==3?1:ext==4||ext==5?2:0;
+ }
+ void record_edge(u32 target){
+  if(previous_kind&&seen_edges.emplace(previous_kind,previous_transfer,target).second)
+   coverage<<"edge\t"<<previous_transfer<<'\t'<<target<<"\t"<<previous_kind<<"\t0\t-\n";
+  previous_transfer=previous_kind=0;
+ }
+ static void on_coverage_block(uc_engine* u,std::uint64_t address,std::uint32_t size,void* data) noexcept{
+  auto& self=*static_cast<UnicornCpu*>(data);
+  try{
+   if(address>=api_first&&address<api_first+api_size)return;
+   if(address==self.end)return;
+   const auto it=std::find_if(self.rt.code_regions.begin(),self.rt.code_regions.end(),[&](const auto& s){return address>=s.first&&address<s.end;});
+   const std::string section=it==self.rt.code_regions.end()?"outside-image":it->name;
+   const auto offset=it==self.rt.code_regions.end()?0:address-it->first;
+   std::vector<u8> actual(size);
+   if(!size||address>0xffffffffull||size>65536||uc_mem_read(u,address,actual.data(),size)!=UC_ERR_OK)
+    throw std::runtime_error("Unreadable coverage block");
+   unsigned changed=0;
+   for(unsigned i=0;i<size;++i)
+    if(it==self.rt.code_regions.end()||offset+i>=it->original.size()||actual[i]!=it->original[offset+i])++changed;
+   if(changed||self.seen_blocks.emplace(static_cast<u32>(address),size).second)
+    self.coverage<<"block\t"<<address<<"\t0\t"<<size<<'\t'<<changed<<'\t'<<section<<'\n';
+   if(changed){
+    self.coverage.flush();self.coverage_failed=true;
+    self.coverage_error="AOT coverage stopped: changed/unbacked block "+std::to_string(address)+" section="+section+" bytes="+std::to_string(changed)+"/"+std::to_string(size);
+    uc_emu_stop(u);
+   }
+  }catch(...){self.coverage_failed=true;self.coverage_error="Coverage block inspection failed";uc_emu_stop(u);}
+ }
+ static void on_coverage_code(uc_engine* u,std::uint64_t address,std::uint32_t size,void* data) noexcept{
+  auto& self=*static_cast<UnicornCpu*>(data);
+  try{
+   if(self.coverage_failed){uc_emu_stop(u);return;}
+   self.record_edge(static_cast<u32>(address));
+   if(address>=api_first&&address<api_first+api_size)return;
+   std::array<u8,15> bytes{};
+   if(!size||size>bytes.size()||uc_mem_read(u,address,bytes.data(),size)!=UC_ERR_OK)
+    throw std::runtime_error("Unreadable instruction in coverage");
+   self.previous_kind=transfer_kind(bytes.data(),size);
+   self.previous_transfer=static_cast<u32>(address);
+  }catch(...){self.coverage_failed=true;self.coverage_error="Coverage edge inspection failed";uc_emu_stop(u);}
+ }
  static constexpr u32 gdt=0x7de00000;
  static constexpr std::size_t quantum=100000;
  using Clock=std::chrono::steady_clock;
@@ -121,6 +186,13 @@ public:
    check(uc_mem_map(uc,api_first,api_size,UC_PROT_READ|UC_PROT_EXEC),"HLE map");
    check(uc_hook_add(uc,&hook,UC_HOOK_CODE,reinterpret_cast<void*>(&on_api),this,api_first,api_first+api_size-1),"HLE hook");
    check(uc_hook_add(uc,&fault_hook,UC_HOOK_MEM_INVALID,reinterpret_cast<void*>(&on_fault),this,1,0),"fault hook");
+   if(const char* file=std::getenv("CARS_COVERAGE")){
+    coverage.open(file,std::ios::out|std::ios::trunc);
+    if(!coverage)throw std::runtime_error("Cannot open coverage TSV");
+    coverage<<"kind\tsource\ttarget\tsize_or_kind\tchanged\tsection\n";
+    check(uc_hook_add(uc,&coverage_block_hook,UC_HOOK_BLOCK,reinterpret_cast<void*>(&on_coverage_block),this,1,0),"coverage block hook");
+    check(uc_hook_add(uc,&coverage_code_hook,UC_HOOK_CODE,reinterpret_cast<void*>(&on_coverage_code),this,1,0),"coverage instruction hook");
+   }
    segments(teb);loaded_teb=teb;
    const std::array<const char*,9> names{"kernel32.dll!getlasterror","kernel32.dll!setlasterror","kernel32.dll!tlsgetvalue","kernel32.dll!gettickcount","winmm.dll!timegettime","kernel32.dll!heapalloc","kernel32.dll!heapfree","kernel32.dll!heaprealloc","kernel32.dll!heapsize"};
    for(unsigned i=0;i<names.size();++i)if(auto it=rt.exports.find(names[i]);it!=rt.exports.end())fast_handlers[i]=it->second;
@@ -176,7 +248,10 @@ private:
    for(unsigned batch=0;;++batch){
    check_stop();
    stop=0;bad_access=false;
+   previous_kind=previous_transfer=0;
    const auto result=uc_emu_start(uc,c.eip_atual,end,0,budget);
+   if(coverage_failed){save(c);throw std::runtime_error(coverage_error);}
+   if(coverage.is_open()&&result==UC_ERR_OK){u32 pc=0;rd(UC_X86_REG_EIP,pc);record_edge(pc);coverage.flush();}
    if(result==UC_ERR_OK&&stop&&stop<rt.thunk&&!((stop-api_first)&15)){
     auto h=cars_lookup(c,stop);
     if(h){

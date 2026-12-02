@@ -1,3 +1,4 @@
+#include <deque>
 #pragma once
 // HLE do convidado x86: espaço de 4 GiB, objetos COM de 32 bits e thunks no X86Dispatch.
 // Inclui o cars_runtime.hpp produzido por `carsrecomp --emit` (X86Context, X86Dispatch, cars_register...).
@@ -170,6 +171,7 @@ struct Runtime {
     std::unordered_map<u32, Module> modules;
     std::unordered_map<std::string, u32> import_thunks;
     u32 next_module = 0x7D000000;
+    std::deque<std::string> recent_api_calls;
     std::unordered_map<u32, std::string> api_labels;
     std::unordered_map<u32, std::uint64_t> api_trace_counts;
     std::unordered_map<u32, std::string> unresolved_imports;

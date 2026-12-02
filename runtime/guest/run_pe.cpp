@@ -15,6 +15,7 @@
 #include <iostream>
 #include <string_view>
 #include <filesystem>
+#include <fstream>
 #include <unistd.h>
 #ifndef __ANDROID__
 #include <cerrno>
@@ -106,6 +107,8 @@ void trace_winmain(X86Context& ctx, std::uint8_t* base) {
 }
 void trace_missing(const X86Context& ctx, const std::uint8_t* base, std::uint32_t target) {
     const auto& rt = *cars::hle::g_rt;
+    for(const auto& api:rt.recent_api_calls)std::cerr<<"[RECENT-API] "<<api<<"\n";
+    if(const char* file=std::getenv("CARS_MISSING_EDGES")){std::ofstream log(file,std::ios::app);log<<"missing\t"<<ctx.eip_atual<<'\t'<<target<<"\n";}
     std::cerr << "[CARS] Alvo indireto 0x" << std::hex << target << " desde 0x" << ctx.eip_atual << std::dec;
     for (const auto& section : rt.code_regions) {
         if (target < section.first || target >= section.end) continue;
@@ -156,6 +159,8 @@ void trace_api(const X86Context& ctx, std::uint32_t target) {
     const auto it = labels.find(target);
     if (it == labels.end()) return;
     auto& r=*cars::hle::g_rt;
+    r.recent_api_calls.push_back(it->second+" eip="+std::to_string(ctx.eip_atual)+" esp="+std::to_string(ctx.esp));
+    if(r.recent_api_calls.size()>50)r.recent_api_calls.pop_front();
     auto count=++r.api_trace_counts[target];
     if(!std::getenv("CARS_TRACE_FULL")&&count>8&&(count&(count-1)))return;
     std::cerr << "[API] " << it->second << " count="<<count<<" tid="<<cars_load32(r.base,ctx.fs_base+0x24);
@@ -314,7 +319,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             if(!backend)backend=std::make_unique<graphics::DxvkD3d9>(library_path);
             return backend->create_instance(sdk);
         };
-        rt.trace = std::getenv("CARS_TRACE") != nullptr; rt.verify = std::getenv("CARS_VERIFY") != nullptr;
+        rt.trace = std::getenv("CARS_TRACE") != nullptr || std::getenv("CARS_MISSING_EDGES") != nullptr || std::getenv("CARS_COVERAGE") != nullptr; rt.verify = std::getenv("CARS_VERIFY") != nullptr;
         rt.verify_triangle = rt.verify && std::getenv("CARS_VERIFY_TRIANGLE") != nullptr;
         rt.verify_indexed_quad = rt.verify && std::getenv("CARS_VERIFY_INDEXED_QUAD") != nullptr;
         if (const char* m = std::getenv("CARS_EXPECT_MUL")) rt.expect_mul = std::atoi(m);

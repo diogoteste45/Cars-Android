@@ -4,7 +4,7 @@
 #include <set>
 namespace cars {
 struct Config {
-    std::vector<u32> functions_va, functions_rva;
+    std::vector<u32> functions_va, functions_rva, coverage_seeds;
     // Explicit half-open VA ranges of 32-bit function pointers (e.g. CRT initializers).
     std::vector<std::array<u32,2>> function_pointer_ranges_va;
     bool scan_rdata=true, scan_relocations=true, pdata_rva12=false, scan_all_pointer_tables=false;

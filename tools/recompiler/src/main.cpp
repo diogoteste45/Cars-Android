@@ -2,10 +2,11 @@
 #include "cars/codegen.hpp"
 #include <iostream>
 #include <stdexcept>
+#include "cars/coverage.hpp"
 int main(int argc,char** argv) {
-    if(argc==6 && std::string(argv[1])=="--emit") {
+    if((argc==6 || (argc==8&&std::string(argv[6])=="--seeds-coverage")) && std::string(argv[1])=="--emit") {
         try {
-            auto pe=cars::Pe::load(argv[2]);auto c=cars::read_config(argv[3]);auto a=cars::discover(pe,c);cars::write_report(pe,a,argv[4]);
+            auto pe=cars::Pe::load(argv[2]);auto c=cars::read_config(argv[3]);if(argc==8)c.coverage_seeds=cars::read_coverage(pe,argv[7]);auto a=cars::discover(pe,c);cars::write_report(pe,a,argv[4]);
             auto result=cars::generate_cpp(pe,a,argv[5]);
             std::cout<<"[CARS] Funções geradas: "<<result.functions<<" | traps gerados: "<<result.unsupported<<'\n';
             return 0;
