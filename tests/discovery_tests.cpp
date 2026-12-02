@@ -1,5 +1,6 @@
 #include "fixture.hpp"
 #include "cars/analysis.hpp"
+#include "cars/coverage.hpp"
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -70,6 +71,16 @@ int main(){try {
         check(std::any_of(padding.discovery_cuts.begin(),padding.discovery_cuts.end(),
             [&](const auto& item){return item.address==address && item.type==kind;}),"corte registrado");
     }
+    const auto coverage_file=std::filesystem::path("fixture-coverage.tsv");
+    {std::ofstream f(coverage_file);f<<"kind\tsource\ttarget\tsize_or_kind\tchanged\tsection\n";
+      f<<"block\t"<<0x401000<<"\t0\t1\t0\t.text\nblock\t"<<0x401020<<"\t0\t1\t0\t.text\nedge\t"<<0x401000<<'\t'<<0x401020<<"\t1\t0\t-\n";}
+    auto coverage_config=c;coverage_config.coverage_seeds=cars::read_coverage(p,coverage_file);
+    auto block_result=cars::discover(p,coverage_config);
+    check(block_result.block_mode&&block_result.functions.at(0x401020).sources.contains("observed_block"),"coverage block entry");
+    {std::ofstream f(coverage_file,std::ios::app);f<<"block\t"<<0x401020<<"\t0\t1\t1\t.text\n";}
+    bool changed_rejected=false;
+    try{(void)cars::read_coverage(p,coverage_file);}catch(const std::runtime_error&){changed_rejected=true;}
+    check(changed_rejected,"changed code must stop coverage ingest");
     c.max_instructions=1;check(!cars::discover(p,c).complete,"limite de visitas");
     const auto config=std::filesystem::path("fixture-config.toml");{std::ofstream f(config);f<<"[discovery]\nfunctions_va=[0x401020]\nfunction_pointer_ranges_va=[[0x402010,0x402014]]\nscan_rdata=false\nmax_instructions=100\n";}auto t=cars::read_config(config);check(t.functions_va==std::vector<cars::u32>{0x401020}&&!t.scan_rdata&&t.function_pointer_ranges_va.size()==1&&t.function_pointer_ranges_va[0][0]==0x402010,"TOML");
     cars::write_report(p,a,"fixture-report.json");

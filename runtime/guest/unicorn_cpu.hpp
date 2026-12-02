@@ -31,7 +31,7 @@ class UnicornCpu {
  std::string coverage_error;
  // Inspect actual instruction bytes; recognize only near/far FF transfers
  // and return opcodes. This is telemetry, not an instruction executor.
- static unsigned transfer_kind(const u8* bytes,unsigned n){
+ static unsigned transfer_kind(const std::uint8_t* bytes,unsigned n){
   unsigned i=0;
   while(i<n){
    switch(bytes[i]){case 0x26:case 0x2e:case 0x36:case 0x3e:case 0x64:case 0x65:case 0x66:case 0x67:case 0xf0:case 0xf2:case 0xf3:++i;continue;}
@@ -45,6 +45,7 @@ class UnicornCpu {
   return ext==2||ext==3?1:ext==4||ext==5?2:0;
  }
  void record_edge(u32 target){
+  if(previous_kind&&rt.equivalence.is_open())rt.equivalence<<"edge\t"<<previous_transfer<<'\t'<<target<<'\t'<<previous_kind<<'\n';
   if(previous_kind&&seen_edges.emplace(previous_kind,previous_transfer,target).second)
    coverage<<"edge\t"<<previous_transfer<<'\t'<<target<<"\t"<<previous_kind<<"\t0\t-\n";
   previous_transfer=previous_kind=0;
@@ -57,7 +58,7 @@ class UnicornCpu {
    const auto it=std::find_if(self.rt.code_regions.begin(),self.rt.code_regions.end(),[&](const auto& s){return address>=s.first&&address<s.end;});
    const std::string section=it==self.rt.code_regions.end()?"outside-image":it->name;
    const auto offset=it==self.rt.code_regions.end()?0:address-it->first;
-   std::vector<u8> actual(size);
+   std::vector<std::uint8_t> actual(size);
    if(!size||address>0xffffffffull||size>65536||uc_mem_read(u,address,actual.data(),size)!=UC_ERR_OK)
     throw std::runtime_error("Unreadable coverage block");
    unsigned changed=0;
@@ -78,7 +79,7 @@ class UnicornCpu {
    if(self.coverage_failed){uc_emu_stop(u);return;}
    self.record_edge(static_cast<u32>(address));
    if(address>=api_first&&address<api_first+api_size)return;
-   std::array<u8,15> bytes{};
+   std::array<std::uint8_t,15> bytes{};
    if(!size||size>bytes.size()||uc_mem_read(u,address,bytes.data(),size)!=UC_ERR_OK)
     throw std::runtime_error("Unreadable instruction in coverage");
    self.previous_kind=transfer_kind(bytes.data(),size);
@@ -253,7 +254,7 @@ private:
    const auto result=uc_emu_start(uc,c.eip_atual,end,0,budget);
    if(coverage_failed){save(c);throw std::runtime_error(coverage_error);}
    if(coverage.is_open()&&result==UC_ERR_OK){u32 pc=0;rd(UC_X86_REG_EIP,pc);record_edge(pc);coverage.flush();}
-   if(result==UC_ERR_OK&&stop&&stop<rt.thunk&&!((stop-api_first)&15)){
+   if(!rt.equivalence.is_open()&&result==UC_ERR_OK&&stop&&stop<rt.thunk&&!((stop-api_first)&15)){
     auto h=cars_lookup(c,stop);
     if(h){
      auto it=std::find(fast_handlers.begin(),fast_handlers.end(),h);

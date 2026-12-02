@@ -89,7 +89,7 @@ class AotScheduler {
  void spawn(X86Context& parent,u32 entry,u32 param,u32 teb,u32 top,std::shared_ptr<Runtime::SyncObject> obj){
   auto t=std::make_shared<Task>();
   t->context.dispatch=parent.dispatch;t->context.block_end=end;t->context.fs_base=teb;t->context.esp=top-8;t->context.eip_atual=entry;
-  t->context.observe_icall=parent.observe_icall;t->context.observe_missing=parent.observe_missing;
+  t->context.observe_icall=parent.observe_icall;t->context.observe_edge=parent.observe_edge;t->context.observe_missing=parent.observe_missing;
   t->context.observe_return=parent.observe_return;t->context.observe_slot_change=parent.observe_slot_change;t->context.observe_thunk=parent.observe_thunk;
   t->object=obj;
   cars_store32(rt.base,top-8,end);cars_store32(rt.base,top-4,param);

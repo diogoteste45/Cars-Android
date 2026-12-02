@@ -16,6 +16,7 @@
 #include <string_view>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <unistd.h>
 #ifndef __ANDROID__
 #include <cerrno>
@@ -153,13 +154,31 @@ void trace_return(const X86Context& ctx, std::uint32_t callsite, std::uint32_t e
               << " mas seguiu para 0x" << ctx.eip_atual << " (ESP=0x" << ctx.esp << ')'
               << std::dec << '\n';
 }
+void trace_edge(const X86Context& ctx,std::uint32_t target,unsigned kind){
+    auto& rt=*cars::hle::g_rt;
+    if(rt.equivalence.is_open())rt.equivalence<<"edge\t"<<ctx.eip_atual<<'\t'<<target<<'\t'<<kind<<'\n';
+}
 void trace_api(const X86Context& ctx, std::uint32_t target) {
     if(auto* w=cars::hle::g_rt->window)if(int reason=w->stop_reason())throw cars::hle::GuestExit{reason};
     const auto& labels = cars::hle::g_rt->api_labels;
     const auto it = labels.find(target);
     if (it == labels.end()) return;
     auto& r=*cars::hle::g_rt;
-    r.recent_api_calls.push_back(it->second+" eip="+std::to_string(ctx.eip_atual)+" esp="+std::to_string(ctx.esp));
+    std::ostringstream event;event<<"api\t"<<cars::hle::lower(it->second);
+    bool known=false;
+    for(const auto& abi:cars::hle::import_abi){
+        if(cars::hle::lower(std::string(abi.name))!=cars::hle::lower(it->second))continue;
+        known=true;
+        for(unsigned i=0;i<abi.words;++i){
+            const auto at=std::uint64_t(ctx.esp)+4+4*i;
+            if(at>0xffffffffull||!r.mapped(static_cast<std::uint32_t>(at),4)){event<<"\t?";continue;}
+            event<<'\t'<<cars_load32(r.base,static_cast<std::uint32_t>(at));
+        }
+        break;
+    }
+    if(!known)event<<"\t?";
+    if(r.equivalence.is_open())r.equivalence<<event.str()<<'\n';
+    r.recent_api_calls.push_back(event.str()+" eip="+std::to_string(ctx.eip_atual)+" esp="+std::to_string(ctx.esp));
     if(r.recent_api_calls.size()>50)r.recent_api_calls.pop_front();
     auto count=++r.api_trace_counts[target];
     if(!std::getenv("CARS_TRACE_FULL")&&count>8&&(count&(count-1)))return;
@@ -319,7 +338,12 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             if(!backend)backend=std::make_unique<graphics::DxvkD3d9>(library_path);
             return backend->create_instance(sdk);
         };
-        rt.trace = std::getenv("CARS_TRACE") != nullptr || std::getenv("CARS_MISSING_EDGES") != nullptr || std::getenv("CARS_COVERAGE") != nullptr; rt.verify = std::getenv("CARS_VERIFY") != nullptr;
+        if(const char* file=std::getenv("CARS_EQ_TRACE")){
+            if(emulate&&!std::getenv("CARS_COVERAGE"))throw std::runtime_error("Unicorn equivalence requires CARS_COVERAGE");
+            rt.equivalence.open(file,std::ios::trunc);
+            if(!rt.equivalence)throw std::runtime_error("Cannot open equivalence trace");
+        }
+        rt.trace = std::getenv("CARS_TRACE") != nullptr || std::getenv("CARS_MISSING_EDGES") != nullptr || std::getenv("CARS_COVERAGE") != nullptr || rt.equivalence.is_open(); rt.verify = std::getenv("CARS_VERIFY") != nullptr;
         rt.verify_triangle = rt.verify && std::getenv("CARS_VERIFY_TRIANGLE") != nullptr;
         rt.verify_indexed_quad = rt.verify && std::getenv("CARS_VERIFY_INDEXED_QUAD") != nullptr;
         if (const char* m = std::getenv("CARS_EXPECT_MUL")) rt.expect_mul = std::atoi(m);
@@ -366,6 +390,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         if(rt.measure_thunks)ctx.observe_thunk=&measure_thunk;
         if (rt.trace) {
             ctx.observe_icall = &trace_api;
+            ctx.observe_edge = &trace_edge;
             ctx.observe_missing = &trace_missing;
             ctx.observe_slot_change = &trace_slot_change;
             ctx.observe_return = &trace_return;

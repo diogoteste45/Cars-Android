@@ -26,11 +26,14 @@ jobs:
           echo '506fa1ea5bb6ce9a89e11436f7ab5191bc0196e8a577e0cf0b16a45bbc9991b7  dxvk.tar.gz' | sha256sum -c
           mkdir -p sdk/dxvk
           tar -xf dxvk.tar.gz -C sdk/dxvk
-          apt-get download libsdl2-dev
+          apt-get download libsdl2-dev libunicorn-dev libunicorn2
+          mkdir -p sdk/unicorn
+          for package in libunicorn*.deb; do dpkg-deb -x "$package" sdk/unicorn; done
           dpkg-deb -x libsdl2-dev*.deb sdk/sdl
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target carsrecomp --parallel 2
           cp build/carsrecomp sdk/
+          cp tools/coverage_host.sh tools/compare_coverage_traces.py sdk/
           git rev-parse HEAD > sdk/COMMIT
           tar -czf host-sdk.tar.gz -C sdk .
       - uses: actions/upload-artifact@v4
