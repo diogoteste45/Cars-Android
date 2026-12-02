@@ -73,6 +73,10 @@ jobs:
           echo "Executable located; resource inventory:"
           find "$root" -type f -iname '*.pak' | wc -l
           find "$root" -type f -iname '*.bik' | wc -l
+          echo "Resource directories relative to executable:"
+          find "$game" -maxdepth 2 -type d -printf '%P\n' | head -40
+          echo "Archive top-level directories:"
+          find "$root" -maxdepth 2 -type d -printf '%P\n' | head -40
           lib=$(find "$RUNNER_TEMP/dxvk/usr/lib" -name 'libdxvk_d3d9.so*' -print -quit)
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -n "$lib" && test -n "$icd"
@@ -86,6 +90,8 @@ jobs:
             timeout --signal=TERM --kill-after=5s 90s xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_TRACE=1 CARS_MEASURE_EXEC=1 "${mode[@]}" \
               "$RUNNER_TEMP/cars-measure" "$exe" "$lib" > "$log" 2>&1 || rc=$?
             echo "[RESULT] fast_hle=$fast exit=$rc"
+            echo "[FILES] last requested paths and results:"
+            grep -E '^\[FILE\]|^\[CARS\] GetFileAttributesA:' "$log" | tail -25 || true
             grep -E '^\[MEASURE(-SECTION|-CROSSINGS)?\]|^\[MEM-FAULT\]|^\[FAULT-REGS\]|^\[STACK\]|^\[API-RESULT\]|^\[MISSING-IMPORT\]|^\[PROGRESS\]|^\[CARS\] (Entrada PE|Presents=)|^\[ERRO\]' "$log" | tail -90 || true
             if [[ "$rc" != 0 ]]; then overall="$rc"; fi
           done
