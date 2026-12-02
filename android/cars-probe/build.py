@@ -23,6 +23,7 @@ def main():
     p.add_argument('--aot', action='store_true', default=True, help='Compatibility flag; AOT is always enabled')
     p.add_argument('--private-game', action='store_true', help='Local AOT only; never upload output')
     p.add_argument('--config', type=Path)
+    p.add_argument('--coverage', type=Path, help='Verified static block TSV; required for a private game AOT build')
     p.add_argument('--legacy-dxvk', type=Path, help='Optional locally built Android ABI-compatible DXVK 1.9.2b .so')
     p.add_argument('--legacy-license', type=Path, help='License for the optional legacy backend')
     p.add_argument('--dxvk-source', type=Path, required=True)
@@ -40,8 +41,10 @@ def main():
         p.error('--jobs deve ser positivo')
     exe = a.exe.resolve()
     if a.private_game:
-        if not a.aot or not a.config:
-            p.error('Private game requires --aot --config')
+        if not a.aot or not a.config or not a.coverage:
+            p.error('Private game requires --aot --config --coverage (verified static blocks)')
+        if not a.coverage.is_file():
+            p.error('Verified coverage TSV missing')
         if exe == root or root in exe.parents:
             p.error('Original executable must be outside repository')
         if __import__('os').environ.get('GITHUB_ACTIONS') == 'true':
@@ -55,7 +58,8 @@ def main():
     config = a.config.resolve() if a.config else root / 'configs/example.toml'
     if gen.exists():
         shutil.rmtree(gen)
-    run(a.recompiler.resolve(), '--emit', exe, config, out / 'report.json', gen)
+    extra = ['--seeds-coverage', a.coverage.resolve(), '--verified-only'] if a.coverage else []
+    run(a.recompiler.resolve(), '--emit', exe, config, out / 'report.json', gen, *extra)
     ndk = a.ndk.resolve()
     # Discover the actual host tools, including community ARM64-host NDKs.
     # The selected compiler must execute on this host; do not silently use

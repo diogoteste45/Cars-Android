@@ -1,3 +1,7 @@
+# Cars ARM64 — modo AOT estático (revisão atual)
+
+O APK AOT compila C++ gerado em ARM64, com DXVK Native e áudio AAudio; sem biblioteca Unicorn. Para o jogo real, o build local exige `--private-game --config configs/cars-bringup.toml --coverage /caminho/privado/cobertura.tsv`. Apenas blocos verificados de .text não gravável são gerados; destinos ausentes produzem trap explícito, sem fallback de CPU. O arquivo de cobertura deve corresponder ao PE auditado. O teste público usa somente fixture sintética. Menu, corrida e desempenho no aparelho ainda não validados. O histórico abaixo inclui revisões antigas de diagnóstico.
+
 # Cars: sonda Android ARM64
 
 APK de diagnóstico, ainda **não jogável**. Executa os fontes recompilados da

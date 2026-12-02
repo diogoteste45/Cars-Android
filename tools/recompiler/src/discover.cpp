@@ -263,4 +263,31 @@ Analysis discover(const Pe& pe,const Config& c) {
     u64 previous_end=0; for(const auto& [a,length]:decoded_lengths) {if(u64(a)<previous_end) result.warnings.push_back("Decodificações sobrepostas em "+hex(a)); previous_end=std::max(previous_end,u64(a)+length);}
     return result;
 }
+
+// Decode exactly the recorded immutable block extent, without speculative
+// pointer scanning, branch-following, or discovery in other sections.
+Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks){
+ Analysis a;a.block_mode=true;
+ ZydisDecoder decoder;
+ if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))
+  throw std::runtime_error("Zydis initialization failed");
+ for(const auto& [start,size]:blocks){
+  auto bytes=pe.code_view(start).first(size);
+  Function fn;fn.sources.insert("verified_text_block");
+  for(u32 off=0;off<size;){
+   Decoded d;
+   if(!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data()+off,size-off,&d.ins,d.ops))||!d.ins.length||d.ins.length>size-off)
+    throw std::runtime_error("Verified block decode failed at "+hex(start+off));
+   fn.instructions.insert(start+off);
+   fn.decoded_bytes+=d.ins.length;
+   fn.zero_bytes+=std::count(bytes.begin()+off,bytes.begin()+off+d.ins.length,0);
+   const char* name=ZydisMnemonicGetString(d.ins.mnemonic);++a.mnemonics[name?name:"unknown"];
+   ++a.instruction_count;off+=d.ins.length;
+  }
+  a.functions.emplace(start,std::move(fn));
+ }
+ if(!a.functions.contains(pe.image_base+pe.entry_rva))
+  a.warnings.push_back("PE entry is outside verified static blocks; native startup must stop explicitly");
+ return a;
+}
 }

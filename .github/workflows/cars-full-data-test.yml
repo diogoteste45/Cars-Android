@@ -1,9 +1,6 @@
 name: Cars full-data startup (measurement only)
 on:
-  push:
-    branches: [cars-marco-1-crt]
-    paths:
-      - '.github/workflows/cars-full-data-test.yml'
+  # Legacy diagnostic runner: no automatic executions on AOT changes.
   workflow_dispatch:
 permissions:
   contents: read

@@ -4,9 +4,12 @@
 #include <stdexcept>
 #include "cars/coverage.hpp"
 int main(int argc,char** argv) {
-    if((argc==6 || (argc==8&&std::string(argv[6])=="--seeds-coverage")) && std::string(argv[1])=="--emit") {
+    if((argc==6 || ((argc==8||argc==9)&&std::string(argv[6])=="--seeds-coverage"&&(argc==8||std::string(argv[8])=="--verified-only"))) && std::string(argv[1])=="--emit") {
         try {
-            auto pe=cars::Pe::load(argv[2]);auto c=cars::read_config(argv[3]);if(argc==8)c.coverage_seeds=cars::read_coverage(pe,argv[7]);auto a=cars::discover(pe,c);cars::write_report(pe,a,argv[4]);
+            auto pe=cars::Pe::load(argv[2]);auto c=cars::read_config(argv[3]);cars::Analysis a;
+            if(argc==9)a=cars::discover_verified_blocks(pe,cars::read_verified_text_blocks(pe,argv[7]));
+            else {if(argc==8)c.coverage_seeds=cars::read_coverage(pe,argv[7]);a=cars::discover(pe,c);}
+            cars::write_report(pe,a,argv[4]);
             auto result=cars::generate_cpp(pe,a,argv[5]);
             std::cout<<"[CARS] Funções geradas: "<<result.functions<<" | traps gerados: "<<result.unsupported<<'\n';
             return 0;

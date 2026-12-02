@@ -1,6 +1,7 @@
 #pragma once
 #include "cars/pe.hpp"
 #include <fstream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -33,5 +34,33 @@ inline std::vector<u32> read_coverage(const Pe& pe,const std::filesystem::path& 
  for(auto target:targets)if(!blocks.contains(target))
   throw std::runtime_error("Indirect target lacks verified block: "+hex(target));
  return {blocks.begin(),blocks.end()};
+}
+
+// Strict private AOT: retain only verified, file-backed .text blocks.
+// Other sections and changed blocks are never decoded or added as seeds.
+inline std::map<u32,u32> read_verified_text_blocks(const Pe& pe,const std::filesystem::path& file){
+ std::ifstream in(file);std::string line;
+ if(!std::getline(in,line)||line!="kind\tsource\ttarget\tsize_or_kind\tchanged\tsection")
+  throw std::runtime_error("Invalid coverage TSV header");
+ std::map<u32,u32> result;
+ while(std::getline(in,line)){
+  if(line.empty()||line[0]=='#')continue;
+  std::istringstream row(line);std::string kind,section;u64 source=0,target=0,size=0,changed=0;
+  if(!(row>>kind>>source>>target>>size>>changed)||source>0xffffffffull||target>0xffffffffull)
+   throw std::runtime_error("Invalid coverage row");
+  if(kind=="edge")continue;
+  if(kind!="block"||!size||size>65536)throw std::runtime_error("Invalid coverage block");
+  // Classification is based on PE metadata, not a supplied section name.
+  auto rv=pe.rva(static_cast<u32>(source));if(!rv)throw std::runtime_error("Block outside PE");
+  const Section* found=nullptr;
+  for(const auto& s:pe.sections)if(*rv>=s.rva&&u64(*rv)<u64(s.rva)+s.raw_size){found=&s;break;}
+  if(changed||!found||found->name!=".text"||!found->executable()||(found->characteristics&0x80000000u))continue;
+  if(u64(*rv)+size>u64(found->rva)+found->raw_size||pe.code_view(static_cast<u32>(source)).size()<size)
+   throw std::runtime_error("Verified block crosses file-backed .text boundary");
+  auto [it,added]=result.emplace(static_cast<u32>(source),static_cast<u32>(size));
+  if(!added&&it->second!=size)throw std::runtime_error("Conflicting verified block lengths");
+ }
+ if(result.empty())throw std::runtime_error("No verified read-only .text blocks");
+ return result;
 }
 }
