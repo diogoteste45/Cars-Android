@@ -818,6 +818,15 @@ void gfx_texture_surface(X86Context& c,std::uint8_t* b){
     enter(c,"IDirect3DTexture9::GetSurfaceLevel");auto* t=gfx_obj<IDirect3DTexture9>(GFX_A(0),ComObject::Texture);const auto out=GFX_A(2);
     if(!gfx_range(out,4))return GFX_RET(D3DERR_INVALIDCALL,3);cars_store32(b,out,0);IDirect3DSurface9* obj=nullptr;auto hr=t->GetSurfaceLevel(GFX_A(1),&obj);gfx_return_object(c,b,out,ComObject::Surface,obj,hr,3);
 }
+// IDirect3DResource9 and IDirect3DBaseTexture9 methods use the native object.
+template<class T,ComObject::Kind Kind> void gfx_resource_type(X86Context& c,std::uint8_t* b){enter(c,"IDirect3DResource9::GetType");GFX_RET(gfx_obj<T>(GFX_A(0),Kind)->GetType(),1);}
+template<class T,ComObject::Kind Kind> void gfx_resource_set_priority(X86Context& c,std::uint8_t* b){enter(c,"IDirect3DResource9::SetPriority");GFX_RET(gfx_obj<T>(GFX_A(0),Kind)->SetPriority(GFX_A(1)),2);}
+template<class T,ComObject::Kind Kind> void gfx_resource_get_priority(X86Context& c,std::uint8_t* b){enter(c,"IDirect3DResource9::GetPriority");GFX_RET(gfx_obj<T>(GFX_A(0),Kind)->GetPriority(),1);}
+template<class T,ComObject::Kind Kind> void gfx_resource_preload(X86Context& c,std::uint8_t* b){enter(c,"IDirect3DResource9::PreLoad");gfx_obj<T>(GFX_A(0),Kind)->PreLoad();GFX_RET(0,1);}
+void gfx_texture_set_lod(X86Context& c,std::uint8_t* b){enter(c,"IDirect3DBaseTexture9::SetLOD");GFX_RET(gfx_obj<IDirect3DTexture9>(GFX_A(0),ComObject::Texture)->SetLOD(GFX_A(1)),2);}
+void gfx_texture_get_lod(X86Context& c,std::uint8_t* b){enter(c,"IDirect3DBaseTexture9::GetLOD");GFX_RET(gfx_obj<IDirect3DTexture9>(GFX_A(0),ComObject::Texture)->GetLOD(),1);}
+void gfx_texture_set_filter(X86Context& c,std::uint8_t* b){enter(c,"IDirect3DBaseTexture9::SetAutoGenFilterType");GFX_RET(gfx_obj<IDirect3DTexture9>(GFX_A(0),ComObject::Texture)->SetAutoGenFilterType(static_cast<D3DTEXTUREFILTERTYPE>(GFX_A(1))),2);}
+void gfx_texture_get_filter(X86Context& c,std::uint8_t* b){enter(c,"IDirect3DBaseTexture9::GetAutoGenFilterType");GFX_RET(gfx_obj<IDirect3DTexture9>(GFX_A(0),ComObject::Texture)->GetAutoGenFilterType(),1);}
 void gfx_texture_levels(X86Context& c,std::uint8_t* b){enter(c,"IDirect3DTexture9::GetLevelCount");GFX_RET(gfx_obj<IDirect3DTexture9>(GFX_A(0),ComObject::Texture)->GetLevelCount(),1);}
 void gfx_texture_mips(X86Context& c,std::uint8_t* b){enter(c,"IDirect3DTexture9::GenerateMipSubLevels");gfx_obj<IDirect3DTexture9>(GFX_A(0),ComObject::Texture)->GenerateMipSubLevels();GFX_RET(0,1);}
 void gfx_surface_desc(X86Context& c,std::uint8_t* b){
@@ -1015,10 +1024,21 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     dev[91]=gfx_create_shader<false>;dev[106]=gfx_create_shader<true>;
     dev[118]=gfx_CreateQuery;
     auto texture=traps<4>(std::make_integer_sequence<unsigned,22>{});
-    texture[1]=com_addref;texture[2]=com_release;texture[13]=gfx_texture_levels;texture[16]=gfx_texture_mips;
+    texture[1]=com_addref;texture[2]=com_release;
+    texture[7]=gfx_resource_set_priority<IDirect3DTexture9,ComObject::Texture>;
+    texture[8]=gfx_resource_get_priority<IDirect3DTexture9,ComObject::Texture>;
+    texture[9]=gfx_resource_preload<IDirect3DTexture9,ComObject::Texture>;
+    texture[10]=gfx_resource_type<IDirect3DTexture9,ComObject::Texture>;
+    texture[11]=gfx_texture_set_lod;texture[12]=gfx_texture_get_lod;
+    texture[13]=gfx_texture_levels;texture[14]=gfx_texture_set_filter;texture[15]=gfx_texture_get_filter;texture[16]=gfx_texture_mips;
     texture[17]=gfx_texture_desc;texture[18]=gfx_texture_surface;texture[19]=gfx_lock_rect<true>;texture[20]=gfx_unlock_rect<true>;
     auto surface=traps<5>(std::make_integer_sequence<unsigned,17>{});
-    surface[1]=com_addref;surface[2]=com_release;surface[12]=gfx_surface_desc;surface[13]=gfx_lock_rect<false>;surface[14]=gfx_unlock_rect<false>;
+    surface[1]=com_addref;surface[2]=com_release;
+    surface[7]=gfx_resource_set_priority<IDirect3DSurface9,ComObject::Surface>;
+    surface[8]=gfx_resource_get_priority<IDirect3DSurface9,ComObject::Surface>;
+    surface[9]=gfx_resource_preload<IDirect3DSurface9,ComObject::Surface>;
+    surface[10]=gfx_resource_type<IDirect3DSurface9,ComObject::Surface>;
+    surface[12]=gfx_surface_desc;surface[13]=gfx_lock_rect<false>;surface[14]=gfx_unlock_rect<false>;
     auto declaration=traps<6>(std::make_integer_sequence<unsigned,5>{});declaration[1]=com_addref;declaration[2]=com_release;
     auto vs=traps<7>(std::make_integer_sequence<unsigned,5>{});vs[1]=com_addref;vs[2]=com_release;
     auto ps=traps<8>(std::make_integer_sequence<unsigned,5>{});ps[1]=com_addref;ps[2]=com_release;

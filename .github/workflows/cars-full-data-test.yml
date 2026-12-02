@@ -32,7 +32,7 @@ jobs:
           cmake -S "$RUNNER_TEMP/unicorn-src" -B "$RUNNER_TEMP/unicorn-build" -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=x86 -DUNICORN_BUILD_TESTS=OFF -DUNICORN_INSTALL=ON -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/unicorn-install" -DCMAKE_INSTALL_LIBDIR=lib
           cmake --build "$RUNNER_TEMP/unicorn-build" --parallel 2
           cmake --install "$RUNNER_TEMP/unicorn-build"
-      - name: Build measurement runner using only synthetic generated header
+      - name: Build measurement runner with resource methods and synthetic generated header
         run: |
           set -euo pipefail
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
