@@ -769,6 +769,38 @@ GFX_NEW(GetDirect3D,IDirect3D9,D3D9,1,2,d->GetDirect3D(&obj))
 GFX_NEW(GetBackBuffer,IDirect3DSurface9,Surface,4,5,d->GetBackBuffer(GFX_A(1),GFX_A(2),static_cast<D3DBACKBUFFER_TYPE>(GFX_A(3)),&obj))
 GFX_NEW(GetRenderTarget,IDirect3DSurface9,Surface,2,3,d->GetRenderTarget(GFX_A(1),&obj))
 GFX_NEW(GetDepthStencilSurface,IDirect3DSurface9,Surface,1,2,d->GetDepthStencilSurface(&obj))
+// Getters may legitimately return a null binding with S_OK. Preserve guest
+// COM identity for live objects and consume the native reference from Get*.
+template<class T> void gfx_store_binding(std::uint8_t* b,u32 out,ComObject::Kind kind,T* obj){
+    if(!obj)return;
+    for(auto& [g,o]:rt().com)if(o.kind==kind&&o.real==obj){++o.guest_refs;cars_store32(b,out,g);return;}
+    try{cars_store32(b,out,make_object(kind,obj));}catch(...){obj->Release();throw;}
+}
+void gfx_GetTexture(X86Context& c,std::uint8_t* b){
+    GFX_BEGIN(GetTexture);auto out=GFX_A(2);
+    if(!gfx_range(out,4))return GFX_RET(D3DERR_INVALIDCALL,3);
+    cars_store32(b,out,0);IDirect3DBaseTexture9* obj=nullptr;
+    auto hr=d->GetTexture(GFX_A(1),&obj);
+    if(SUCCEEDED(hr)&&obj){
+        if(obj->GetType()!=D3DRTYPE_TEXTURE){obj->Release();throw std::runtime_error("GetTexture: non-2D texture ABI not implemented");}
+        gfx_store_binding(b,out,ComObject::Texture,static_cast<IDirect3DTexture9*>(obj));
+    }
+    GFX_RET(hr,3);
+}
+#define GFX_BINDING(name,T,kind) void gfx_##name(X86Context& c,std::uint8_t* b){GFX_BEGIN(name);auto out=GFX_A(1);if(!gfx_range(out,4))return GFX_RET(D3DERR_INVALIDCALL,2);cars_store32(b,out,0);T* obj=nullptr;auto hr=d->name(&obj);if(SUCCEEDED(hr))gfx_store_binding(b,out,ComObject::kind,obj);GFX_RET(hr,2);}
+GFX_BINDING(GetVertexDeclaration,IDirect3DVertexDeclaration9,VertexDeclaration)
+GFX_BINDING(GetVertexShader,IDirect3DVertexShader9,VertexShader)
+GFX_BINDING(GetPixelShader,IDirect3DPixelShader9,PixelShader)
+GFX_BINDING(GetIndices,IDirect3DIndexBuffer9,IndexBuffer)
+#undef GFX_BINDING
+void gfx_GetStreamSource(X86Context& c,std::uint8_t* b){
+    GFX_BEGIN(GetStreamSource);auto out=GFX_A(2),offset=GFX_A(3),stride=GFX_A(4);
+    if(!gfx_range(out,4)||!gfx_range(offset,4)||!gfx_range(stride,4))return GFX_RET(D3DERR_INVALIDCALL,5);
+    cars_store32(b,out,0);IDirect3DVertexBuffer9* obj=nullptr;UINT off=0,step=0;
+    auto hr=d->GetStreamSource(GFX_A(1),&obj,&off,&step);
+    if(SUCCEEDED(hr)){gfx_store_binding(b,out,ComObject::VertexBuffer,obj);cars_store32(b,offset,off);cars_store32(b,stride,step);}
+    GFX_RET(hr,5);
+}
 void gfx_CreateTexture(X86Context& c,std::uint8_t* b){
     GFX_BEGIN(CreateTexture);const auto out=GFX_A(7);
     if(!gfx_range(out,4)||GFX_A(8))return GFX_RET(D3DERR_INVALIDCALL,9);
@@ -997,7 +1029,7 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     dev[58]=gfx_GetRenderState;
     dev[62]=gfx_SetClipStatus;
     dev[63]=gfx_GetClipStatus;
-    dev[65]=gfx_SetTexture;
+    dev[64]=gfx_GetTexture;dev[65]=gfx_SetTexture;
     dev[66]=gfx_GetTextureStageState;
     dev[67]=gfx_SetTextureStageState;
     dev[68]=gfx_GetSamplerState;
@@ -1010,14 +1042,15 @@ void init_d3d9(Runtime& r, ImportTable& imports) {
     dev[79]=gfx_SetNPatchMode;
     dev[80]=gfx_GetNPatchMode;
     dev[86]=gfx_CreateVertexDeclaration;
-    dev[87]=gfx_SetVertexDeclaration;
+    dev[87]=gfx_SetVertexDeclaration;dev[88]=gfx_GetVertexDeclaration;
     dev[90]=gfx_GetFVF;
-    dev[92]=gfx_SetVertexShader;
+    dev[92]=gfx_SetVertexShader;dev[93]=gfx_GetVertexShader;
     dev[94]=gfx_SetVertexShaderConstantF;
     dev[96]=gfx_SetVertexShaderConstantI;
     dev[98]=gfx_SetVertexShaderConstantB;
     dev[102]=gfx_SetStreamSourceFreq;
-    dev[107]=gfx_SetPixelShader;
+    dev[101]=gfx_GetStreamSource;dev[105]=gfx_GetIndices;
+    dev[107]=gfx_SetPixelShader;dev[108]=gfx_GetPixelShader;
     dev[109]=gfx_SetPixelShaderConstantF;
     dev[111]=gfx_SetPixelShaderConstantI;
     dev[113]=gfx_SetPixelShaderConstantB;
