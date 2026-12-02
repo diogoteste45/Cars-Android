@@ -246,6 +246,17 @@ bool emit_alu_extra(std::ostream& out,const ZydisDecodedInstruction& ins,const Z
    if(auto r=subreg(op.reg.value)){const u32 mask=((1u<<r->width)-1u)<<r->shift;out<<"ctx."<<r->base<<" = (ctx."<<r->base<<" & "<<~mask<<"u) | (("<<value<<" << "<<r->shift<<"u) & "<<mask<<"u); ";return true;}
   }if(auto a=mem_address(ins,op)){out<<"cars_store_n(base,"<<*a<<","<<value<<","<<op.size/8<<"u); ";return true;}return false;
  };
+ if(m=="xlat"&&ins.address_width==32){
+  // XLAT uses an unsigned AL index and implicit EBX base; flags and
+  // upper EAX bits are unchanged. Respect the guest FS segment override.
+  std::string address="std::uint32_t(ctx.ebx+(ctx.eax&255u))";
+  for(unsigned i=0;i<ins.operand_count;++i)if(ops[i].type==ZYDIS_OPERAND_TYPE_MEMORY){
+   const auto segment=ops[i].mem.segment;
+   if(segment==ZYDIS_REGISTER_FS)address="std::uint32_t("+address+"+cars_fs_base(ctx))";
+   else if(segment!=ZYDIS_REGISTER_DS&&segment!=ZYDIS_REGISTER_NONE&&segment!=ZYDIS_REGISTER_SS&&segment!=ZYDIS_REGISTER_ES&&segment!=ZYDIS_REGISTER_CS)return false;
+  }
+  out<<"  ctx.eax=(ctx.eax&0xffffff00u)|cars_load_n(base,"<<address<<",1u);\n";return true;
+ }
  if(m=="xchg"&&n==2&&ops[0].size==ops[1].size&&
     (ops[0].size==8||ops[0].size==16)&&
     ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER&&ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER&&

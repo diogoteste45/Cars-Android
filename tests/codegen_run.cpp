@@ -169,6 +169,8 @@ static int testar_flags_memoria() {
 }
 
 extern "C" void __imp__sub_004013B0(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004013C0(X86Context&, std::uint8_t*);
+extern "C" void __imp__sub_004013C8(X86Context&, std::uint8_t*);
 extern "C" void __imp__sub_004011AE(X86Context&, std::uint8_t*);
 static int testar_salto() {
  std::array<std::uint8_t,256> mem{};
@@ -382,7 +384,12 @@ for (const auto zf : {0,1}) {
     if(cmov.eax!=(zf ? 0xabcd5678u : 0xabcd1234u) ||
        cmov.edx!=(zf ? 7u : 0xabcd1234u) || cmov.cf!=1 || cmov.zf!=zf) return 42;
 }
-X86Dispatch table;cars_registrar_funcoes(table);X86Context indirect;indirect.dispatch=&table;indirect.esp=32;indirect.eax=0x4010a0;__imp__sub_00401120(indirect,mem.data());if(indirect.eax!=41 || indirect.esp!=36)return 9;
+// XLAT preserves high EAX bytes and flags, including FS override.
+ {X86Context x;x.esp=32;x.eax=0x12345603u;x.ebx=80;x.cf=1;x.of=1;x.zf=1;mem[83]=0xe7;
+  __imp__sub_004013C0(x,mem.data());if(x.eax!=0x123456e7u||x.cf!=1||x.of!=1||x.zf!=1||x.esp!=36)return 91;
+  x.esp=32;x.eax=0xabcdef03u;x.fs_base=40;mem[123]=0x5a;
+  __imp__sub_004013C8(x,mem.data());if(x.eax!=0xabcdef5au||x.cf!=1||x.of!=1||x.zf!=1||x.esp!=36)return 92;}
+ X86Dispatch table;cars_registrar_funcoes(table);X86Context indirect;indirect.dispatch=&table;indirect.esp=32;indirect.eax=0x4010a0;__imp__sub_00401120(indirect,mem.data());if(indirect.eax!=41 || indirect.esp!=36)return 9;
 cars_register(table,0x4010a0,&hook);X86Context patch;patch.dispatch=&table;patch.esp=32;__imp__sub_00401080(patch,mem.data());if(patch.eax!=100 || patch.esp!=36)return 10;
 X86Context missing;missing.dispatch=&table;missing.esp=32;missing.eax=0x123;try {__imp__sub_00401120(missing,mem.data());return 11;} catch(const std::runtime_error&) {if(missing.eip_atual!=0x123)return 12;}
 try {__imp__sub_004010C0(call,mem.data());return 6;} catch(const std::runtime_error&) {if(call.eip_atual!=0x4010c0)return 7;}

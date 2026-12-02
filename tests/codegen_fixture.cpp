@@ -169,6 +169,8 @@ int main(int argc,char** argv){try {
    std::copy(std::begin(code),std::end(code),b.begin()+0x5bb); }
  b[0x5ae]=0xff; b[0x5af]=0x23; // jmp [ebx], resolved explicitly in synthetic fixture
  b[0x7b0]=0xff; b[0x7b1]=0xe0; // unresolved JMP eax
+ b[0x7c0]=0xd7;b[0x7c1]=0xc3; // xlat; ret
+ b[0x7c8]=0x64;b[0x7c9]=0xd7;b[0x7ca]=0xc3; // FS: xlat; ret
  { const unsigned char code[]={0x60,0x61,0xc3};
    std::copy(std::begin(code),std::end(code),b.begin()+0x5c3); }
  { const unsigned char code[]={0x66,0x60,0x66,0x61,0xc3};
@@ -395,6 +397,8 @@ int main(int argc,char** argv){try {
  a.functions[0x4011ae].instructions={0x4011ae};
  a.functions[0x4011ae].switch_targets[0x4011ae]={0x4010a0};
  a.functions[0x4013b0].instructions={0x4013b0};
+ a.functions[0x4013c0].instructions={0x4013c0,0x4013c1};
+ a.functions[0x4013c8].instructions={0x4013c8,0x4013ca};
  a.functions[0x4011c3].instructions={0x4011c3,0x4011c4,0x4011c5};
  a.functions[0x4011c7].instructions={0x4011c7,0x4011c9,0x4011cb};
  a.functions[0x4011cc].instructions={0x4011cc,0x4011cd,0x4011ce};
@@ -459,7 +463,7 @@ int main(int argc,char** argv){try {
   const auto va=i<36?0x401d60u+static_cast<cars::u32>(i)*16u:0x405c00u+static_cast<cars::u32>(i-36)*16u;
   a.functions[va].instructions={va,va+static_cast<cars::u32>(std::string_view(alu_forms[i]).size()/2)};
  }
- auto s=cars::generate_cpp(pe,a,argv[1]);if(s.functions!=139+std::size(sse_forms)+std::size(x87_forms)+std::size(alu_forms) || s.unsupported!=2) {
+ auto s=cars::generate_cpp(pe,a,argv[1]);if(s.functions!=141+std::size(sse_forms)+std::size(x87_forms)+std::size(alu_forms) || s.unsupported!=2) {
   std::cerr<<"Funções: "<<s.functions<<"; traps: "<<s.unsupported<<'\n';
   std::cerr<<std::ifstream(std::filesystem::path(argv[1])/"instrucoes_nao_suportadas.txt").rdbuf();
   return 3;
