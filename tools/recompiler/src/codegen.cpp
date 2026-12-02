@@ -780,7 +780,10 @@ inline void cars_x87_binary(X86Context& c,unsigned dst,CarsX87Value source,CarsX
 inline void cars_x87_sqrt(X86Context& c) {
  CarsX87Host host(c);
 #if defined(CARS_SOFTFLOAT)
- const auto a=cars_x87_get(c,0);cars_x87_set(c,0,cars_x87_soft_value(c,[&](){return extF80_sqrt(a);},cars_x87_denormal(a)?2u:0u));
+ const auto a=cars_x87_get(c,0);
+ // A negative nonzero denormal raises invalid, not the denormal-operand flag.
+ const unsigned denormal=cars_x87_denormal(a)&&!(a.signExp&0x8000u)?2u:0u;
+ cars_x87_set(c,0,cars_x87_soft_value(c,[&](){return extF80_sqrt(a);},denormal));
 #elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
  const long double input=cars_x87_get(c,0);
  long double result{};
