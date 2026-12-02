@@ -67,7 +67,23 @@ int main() {
         const auto set = [&](unsigned i, u32 value) { cars_store32(b, 68 + 4 * i, value); };
         const std::string key = lower(name);
         u32 expected = 0;
-        if(key.ends_with("!exitthread")){
+        if(key.ends_with("!wsprintfa")||key.ends_with("!wsprintfw")){
+            const bool wide=key.ends_with("!wsprintfw");
+            const char fmt[]="%04X %d %s";
+            const char str[]="Cars";
+            if(wide){
+                for(unsigned i=0;i<sizeof(fmt);++i)cars_store_n(b,0x11000+2*i,fmt[i],2);
+                for(unsigned i=0;i<sizeof(str);++i)cars_store_n(b,0x11040+2*i,str[i],2);
+            }else{
+                std::memcpy(b+0x11000,fmt,sizeof(fmt));std::memcpy(b+0x11040,str,sizeof(str));
+            }
+            set(0,0x11100);set(1,0x11000);set(2,0x2a);set(3,0xfffffff9u);set(4,0x11040);
+            runtime.exports.at(key)(ctx,b);
+            constexpr char expected_text[]="002A -7 Cars";
+            assert(ctx.eax==sizeof(expected_text)-1&&ctx.esp==68&&ctx.eip_atual==0x12345678);
+            for(unsigned i=0;i<sizeof(expected_text);++i)assert(cars_load_n(b,0x11100+i*(wide?2:1),wide?2:1)==static_cast<unsigned char>(expected_text[i]));
+            clear();return;
+        }else if(key.ends_with("!exitthread")){
             bool caught=false;try{runtime.exports.at(key)(ctx,b);}catch(const std::runtime_error&){caught=true;}assert(caught);return;
         }else if(key.ends_with("!resumethread")||key.ends_with("!suspendthread")){expected=0xffffffffu;
         }else if(key.ends_with("!createthread")||key.ends_with("!getexitcodethread")||key.ends_with("!setthreadpriority")){expected=0;

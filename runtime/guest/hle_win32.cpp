@@ -2504,6 +2504,111 @@ void ChangeDisplaySettingsA(X86Context& c,std::uint8_t* b){
     if(!(flags&2u)){rt().desktop.width=width;rt().desktop.height=height;rt().desktop.work_area={0,0,width,height};}
     ret(c,b,0,2);
 }
+// Windows wsprintf is cdecl, has a 1024-character output limit and does
+// not support floating-point conversions. Format guest arguments explicitly;
+// never use guest text as a host printf format or dereference guest pointers.
+void wsprintf_impl(X86Context& c,std::uint8_t* b,bool wide){
+    const auto dest=arg(c,b,0),fmt=arg(c,b,1);
+    const unsigned stride=wide?2:1;
+    auto fail_format=[&]{file_fail(c,b,87,0,0xffffffffu);};
+    if(!valid_buffer(fmt,stride)||!dest){fail_format();return;}
+    std::u16string format,result;
+    auto read_string=[&](u32 ptr,bool w,std::u16string& out,unsigned limit,bool terminate){
+        const unsigned step=w?2:1;
+        if(!ptr){out=u"(null)";return true;}
+        for(unsigned i=0;i<limit;++i){
+            const auto pos=std::uint64_t(ptr)+std::uint64_t(i)*step;
+            if(pos+step>0x100000000ull||!valid_buffer(static_cast<u32>(pos),step))return false;
+            const auto ch=w?cars_load_n(b,static_cast<u32>(pos),2):ansi_to_utf16(b[pos]);
+            if(!ch)return true;
+            out.push_back(static_cast<char16_t>(ch));
+        }
+        return !terminate;
+    };
+    if(!read_string(fmt,wide,format,1024,true)){fail_format();return;}
+    unsigned index=2;
+    auto take=[&](u32& value){
+        const auto pos=std::uint64_t(c.esp)+4+4*index++;
+        if(pos+4>0x100000000ull||!valid_buffer(static_cast<u32>(pos),4))return false;
+        value=cars_load32(b,static_cast<u32>(pos));return true;
+    };
+    for(std::size_t i=0;i<format.size();++i){
+        if(format[i]!=u'%'){result+=format[i];continue;}
+        if(++i==format.size()){fail_format();return;}
+        if(format[i]==u'%'){result+=u'%';continue;}
+        bool left=false,zero=false,alternate=false,plus=false,space=false;
+        for(;i<format.size();++i){
+            if(format[i]==u'-')left=true;
+            else if(format[i]==u'0')zero=true;
+            else if(format[i]==u'#')alternate=true;
+            else if(format[i]==u'+')plus=true;
+            else if(format[i]==u' ')space=true;
+            else break;
+        }
+        unsigned width=0,precision=1023;bool has_precision=false;
+        while(i<format.size()&&format[i]>=u'0'&&format[i]<=u'9'){
+            width=width*10+unsigned(format[i++]-u'0');if(width>1023){fail_format();return;}
+        }
+        if(i<format.size()&&format[i]==u'.'){
+            ++i;has_precision=true;precision=0;
+            while(i<format.size()&&format[i]>=u'0'&&format[i]<=u'9'){
+                precision=precision*10+unsigned(format[i++]-u'0');if(precision>1023){fail_format();return;}
+            }
+        }
+        char16_t size=0;
+        if(i<format.size()&&(format[i]==u'h'||format[i]==u'l'||format[i]==u'w'))size=format[i++];
+        if(i==format.size()){fail_format();return;}
+        const auto spec=format[i];u32 value{};
+        if(!take(value)){fail_format();return;}
+        std::u16string field,prefix;
+        if(spec==u's'||spec==u'S'){
+            const bool w=size==u'h'?false:size==u'l'||size==u'w'?true:spec==u's'?wide:!wide;
+            if(!read_string(value,w,field,has_precision?precision:1024,!has_precision)){fail_format();return;}
+            if(has_precision&&field.size()>precision)field.resize(precision);
+            zero=false;
+        }else if(spec==u'c'||spec==u'C'){
+            const bool w=size==u'h'?false:size==u'l'||size==u'w'?true:spec==u'c'?wide:!wide;
+            field+=static_cast<char16_t>(w?value&0xffffu:ansi_to_utf16(static_cast<std::uint8_t>(value)));
+            zero=false;
+        }else if(spec==u'd'||spec==u'i'||spec==u'u'||spec==u'x'||spec==u'X'||spec==u'p'){
+            const bool signed_value=spec==u'd'||spec==u'i';
+            if(size==u'h')value=signed_value?static_cast<u32>(static_cast<std::int16_t>(value)):value&0xffffu;
+            if(signed_value){
+                if(value&0x80000000u){prefix=u"-";value=0u-value;}
+                else if(plus)prefix=u"+";else if(space)prefix=u" ";
+            }
+            const unsigned radix=(spec==u'x'||spec==u'X'||spec==u'p')?16:10;
+            const auto digits=(spec==u'X'||spec==u'p')?u"0123456789ABCDEF":u"0123456789abcdef";
+            const bool nonzero=value!=0;
+            if(value||!has_precision||precision)do{field+=digits[value%radix];value/=radix;}while(value);
+            std::reverse(field.begin(),field.end());
+            if(spec==u'p'){has_precision=true;precision=8;}
+            if(has_precision&&field.size()<precision)field.insert(0,precision-field.size(),u'0');
+            if(alternate&&nonzero&&radix==16)prefix+=spec==u'X'?u"0X":u"0x";
+        }else{fail_format();return;}
+        if(prefix.size()+field.size()<width){
+            const auto pad=width-prefix.size()-field.size();
+            if(left)field.append(pad,u' ');
+            else if(zero&&!has_precision)field.insert(0,pad,u'0');
+            else prefix.insert(0,pad,u' ');
+        }
+        if(result.size()+prefix.size()+field.size()>1023){fail_format();return;}
+        result+=prefix;result+=field;
+    }
+    if(result.size()>1023||!valid_buffer(dest,(result.size()+1)*stride)){fail_format();return;}
+    for(std::size_t i=0;i<result.size();++i){
+        if(wide)cars_store_n(b,dest+2*i,result[i],2);
+        else{
+            unsigned ch=0;
+            while(ch<256&&ansi_to_utf16(static_cast<std::uint8_t>(ch))!=result[i])++ch;
+            b[dest+i]=ch<256?static_cast<std::uint8_t>(ch):'?';
+        }
+    }
+    cars_store_n(b,dest+result.size()*stride,0,stride);
+    ret(c,b,static_cast<u32>(result.size()),0);
+}
+void wsprintfA(X86Context& c,std::uint8_t* b){wsprintf_impl(c,b,false);}
+void wsprintfW(X86Context& c,std::uint8_t* b){wsprintf_impl(c,b,true);}
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
 void init_win32(ImportTable& t) {

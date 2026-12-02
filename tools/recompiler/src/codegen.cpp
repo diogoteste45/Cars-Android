@@ -972,9 +972,28 @@ inline void cars_x87_native(X86Context& c,CarsX87Native op) {
    softfloat_exceptionFlags=0;const auto truncated=from_quad(result);softfloat_roundingMode=mode;
    up=cars_x87_magnitude_greater(out,truncated);
   }
+  if(op==CarsX87Native::fcos&&std::isfinite(x)&&x!=0&&std::fabs(x)<0x1p-100L){
+   // cos(x) is just below 1 for tiny, nonzero x.
+   out=(rc==1||rc==3)?cars_x87_from_raw(0xffffffffffffffffull,0x3ffeu):i32_to_extF80(1);
+   flags|=32u;conversion=0;up=false;
+  }
+  if(op==CarsX87Native::fptan&&std::isfinite(x)&&x!=0&&std::fabs(x)<0x1p-100L){
+   auto raw=cars_x87_raw(a);const bool neg=(raw.exp&0x8000u)!=0;
+   const bool away=(rc==1&&neg)||(rc==2&&!neg);
+   if(away){
+    if(raw.sig==0xffffffffffffffffull){raw.sig=0x8000000000000000ull;++raw.exp;}
+    else {++raw.sig;if((raw.exp&0x7fffu)==0&&raw.sig==0x8000000000000000ull)++raw.exp;}
+   }
+   out=cars_x87_from_raw(raw.sig,raw.exp);
+   flags|=32u;if((raw.exp&0x7fffu)==0)flags|=16u;
+   conversion=0;up=away;
+  }
   cars_x87_raise(c,flags|conversion);
   c.x87_status=std::uint16_t(c.x87_status&~0x600u);
-  if(op==CarsX87Native::fptan){cars_x87_set(c,0,out);cars_x87_push(c,i32_to_extF80(1));}
+  if(op==CarsX87Native::fptan){
+   cars_x87_set(c,0,out);
+   cars_x87_push(c,cars_x87_nan(out)?out:i32_to_extF80(1));
+  }
   else if(op==CarsX87Native::fpatan||op==CarsX87Native::fyl2x){cars_x87_set(c,1,out);cars_x87_pop(c);}
   else cars_x87_set(c,0,out);
   if(up)c.x87_status|=0x200u;
