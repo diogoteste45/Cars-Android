@@ -9,6 +9,7 @@
 #include "cars/pe.hpp"
 #include "dxvk_d3d9.hpp"
 #include <algorithm>
+#include <limits>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -205,6 +206,19 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             if(!protect)madvise(gs.base+address,size,MADV_DONTNEED);
             return true;
         };
+        rt.vm_map_file=[&gs,&rt](u32 address,u32 size,int fd,std::uint64_t offset){
+            const auto page=rt.vm_page_size;
+            if(!size||address<Runtime::vm_begin||u64(address)+size>Runtime::vm_end||
+               address%page||size%page||offset%page||offset>std::uint64_t(std::numeric_limits<off_t>::max()))return false;
+            // The arena was reserved in GuestSpace. Only this checked interval
+            // may be replaced by a read-only file-backed mapping.
+            return mmap(gs.base+address,size,PROT_READ,MAP_SHARED|MAP_FIXED,fd,static_cast<off_t>(offset))!=MAP_FAILED;
+        };
+        rt.vm_unmap_file=[&gs,&rt](u32 address,u32 size){
+            if(!size||address<Runtime::vm_begin||u64(address)+size>Runtime::vm_end||
+               address%rt.vm_page_size||size%rt.vm_page_size)return false;
+            return mmap(gs.base+address,size,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED|MAP_NORESERVE,-1,0)!=MAP_FAILED;
+        };
         rt.mapped=[&gs,&rt](u32 a,std::size_t n){return gs.mapped(a,n)||rt.vm_mapped(a,n);};
         rt.image_base = pe.image_base;
         rt.image_size = pe.image_size;
@@ -274,7 +288,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         if(!emulate){
             // AOT guest callbacks use exactly the same generated dispatch table.
             // No executable address is interpreted, and missing code traps.
-            rt.guest_callback=[&](X86Context& outer,u32 entry,std::span<const u32> args)->u32{
+            auto callback=[&](X86Context& outer,u32 entry,std::span<const u32> args,bool callee_pops)->u32{
                 constexpr u32 callback_end=0x7efe0000;
                 const auto bytes=4*(args.size()+1);
                 if(!cars_in_exec(rt.table,entry)||outer.esp<bytes||!gs.mapped(outer.esp-static_cast<u32>(bytes),bytes))
@@ -286,9 +300,12 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
                     if(int reason=window.stop_reason())throw GuestExit{reason};
                     x86_icall(nested,rt.base,nested.eip_atual);
                 }
-                if(nested.esp!=outer.esp)throw std::runtime_error("AOT callback stdcall stack imbalance");
+                const auto expected=outer.esp-(callee_pops?0u:static_cast<u32>(4*args.size()));
+                if(nested.esp!=expected)throw std::runtime_error("AOT callback stack imbalance");
                 return nested.eax;
             };
+            rt.guest_callback=[callback](X86Context& outer,u32 entry,std::span<const u32> args){return callback(outer,entry,args,true);};
+            rt.guest_callback_cdecl=[callback](X86Context& outer,u32 entry,std::span<const u32> args){return callback(outer,entry,args,false);};
         }
         // The guest may execute a substantial CRT initialization before
         // requesting graphics. Do not require a GPU before Direct3DCreate9.

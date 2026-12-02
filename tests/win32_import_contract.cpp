@@ -83,6 +83,9 @@ int main() {
             assert(ctx.eax==sizeof(expected_text)-1&&ctx.esp==68&&ctx.eip_atual==0x12345678);
             for(unsigned i=0;i<sizeof(expected_text);++i)assert(cars_load_n(b,0x11100+i*(wide?2:1),wide?2:1)==static_cast<unsigned char>(expected_text[i]));
             clear();return;
+        }else if(key.ends_with("!rtlunwind")){
+            bool caught=false;try{runtime.exports.at(key)(ctx,b);}catch(const CarsGuestFault&){caught=true;}
+            assert(caught);clear();return;
         }else if(key.ends_with("!exitthread")){
             bool caught=false;try{runtime.exports.at(key)(ctx,b);}catch(const std::runtime_error&){caught=true;}assert(caught);return;
         }else if(key.ends_with("!resumethread")||key.ends_with("!suspendthread")){expected=0xffffffffu;
@@ -109,6 +112,8 @@ int main() {
             expected=3;
         } else if(key.ends_with("!getdiskfreespaceexa")) {
             expected=1;
+        } else if(key.ends_with("!unmapviewoffile")||key.ends_with("!createfilemappinga")||key.ends_with("!mapviewoffile")) {
+            expected=0;
         } else if(key.ends_with("!readfileex")||key.ends_with("!writefileex")||key.ends_with("!getoverlappedresult")||key.ends_with("!sleepex")) {
             expected=0;
         } else if(key.ends_with("!enumsystemlocalesa")||key.ends_with("!registerclassexw")||key.ends_with("!createwindowexw")||key.ends_with("!adjustwindowrectex")||key.ends_with("!changedisplaysettingsa")) {
@@ -471,6 +476,20 @@ int main() {
     assert(invoke("getoverlappedresult",{async,0x11080,0x11110,0})==1&&cars_load32(b,0x11110)==2);
     assert(invoke("sleepex",{0,1})==0xc0&&completed);
     runtime.guest_callback={};assert(invoke("closehandle",{async})==1);
+    // Read-only file section lifetime survives closing the source handle.
+    runtime.vm_map_file=[](u32 addr,u32 len,int fd,std::uint64_t offset){
+        char value[4]{};return addr==Runtime::vm_begin&&len==4096&&offset==0&&pread(fd,value,4,0)==4&&std::memcmp(value,"aZcd",4)==0;
+    };
+    runtime.vm_unmap_file=[](u32 addr,u32 len){return addr==Runtime::vm_begin&&len==4096;};
+    std::memcpy(b+0x11000,"Demo.DAT",9);
+    auto backing=invoke("createfilea",{0x11000,0x80000000u,1,0,3,0,0});assert(backing!=0xffffffffu);
+    auto mapping=invoke("createfilemappinga",{backing,0,2,0,0,0});assert(mapping);
+    assert(invoke("closehandle",{backing})==1);
+    auto view=invoke("mapviewoffile",{mapping,4,0,0,0});assert(view==Runtime::vm_begin);
+    assert(invoke("closehandle",{mapping})==1&&runtime.vm_mapped(view,4));
+    assert(invoke("unmapviewoffile",{view+4})==0);
+    assert(invoke("unmapviewoffile",{view})==1&&!runtime.vm_mapped(view,4));
+    runtime.vm_map_file={};runtime.vm_unmap_file={};
     assert(invoke("getlogicaldrives",{})==4);
     std::memcpy(b+0x11000,"C:\\",4);assert(invoke("getdrivetypea",{0x11000})==3);
     assert(invoke("getdiskfreespaceexa",{0x11000,0x11100,0x11108,0x11110})==1);
@@ -768,6 +787,27 @@ int main() {
         assert(invoke("isprocessorfeaturepresent",{3})==1&&invoke("isprocessorfeaturepresent",{8})==1);
         assert(invoke("isprocessorfeaturepresent",{10})==0);
         runtime.vm_apply={};
+    }
+    // Ordinary x86 registration-chain unwind invokes the guest handler and
+    // preserves the target frame. Test ABI and flags without executing x86.
+    {
+        auto old=ctx;
+        ctx.esp=0x10000;
+        cars_store32(b,ctx.fs_base,0x10500);cars_store32(b,ctx.fs_base+4,0x11000);cars_store32(b,ctx.fs_base+8,0xf000);
+        cars_store32(b,0x10500,0x10520);cars_store32(b,0x10504,0x401000);
+        cars_store32(b,0x10520,0xffffffffu);cars_store32(b,0x10524,0x401020);
+        cars_store32(b,ctx.esp,0x12345678);cars_store32(b,ctx.esp+4,0x10520);
+        cars_store32(b,ctx.esp+8,0);cars_store32(b,ctx.esp+12,0);cars_store32(b,ctx.esp+16,42);
+        unsigned calls=0;
+        runtime.guest_callback_cdecl=[&](X86Context&,u32 proc,std::span<const u32> args){
+            assert(proc==0x401000&&args.size()==4&&args[1]==0x10500);
+            assert(cars_load32(b,args[0])==0xc0000027u&&(cars_load32(b,args[0]+4)&2u));
+            assert(cars_load32(b,args[2]+176)==42);++calls;return 1;
+        };
+        runtime.exports.at("kernel32.dll!rtlunwind")(ctx,b);
+        assert(calls==1&&ctx.esp==0x10014&&ctx.eip_atual==0x12345678&&ctx.eax==42);
+        assert(cars_load32(b,ctx.fs_base)==0x10520);
+        cars_store32(b,ctx.fs_base,0xffffffffu);ctx=old;runtime.guest_callback_cdecl={};
     }
     // Optional movie backend: explicit failure and stdcall ABI, no fake handles.
     {

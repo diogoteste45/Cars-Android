@@ -1,4 +1,5 @@
 #include "hle.hpp"
+#include "seh.hpp"
 #include <optional>
 #include <utility>
 #include <chrono>
@@ -1190,6 +1191,7 @@ void CreateFileW(X86Context& c,std::uint8_t* b){create_file(c,b,true);}
 void CloseHandle(X86Context& c,std::uint8_t* b){
     const auto h=arg(c,b,0);
     if(rt().file_handles.erase(h)){rt().overlapped_handles.erase(h);return ret(c,b,1,1);}
+    if(rt().mapping_handles.erase(h))return ret(c,b,1,1);
     std::lock_guard lock(rt().sync_mutex);
     if(rt().sync_handles.erase(h))return ret(c,b,1,1);
     return file_fail(c,b,6,1);
@@ -2353,7 +2355,7 @@ void VirtualAlloc(X86Context& c,std::uint8_t* b){
             return file_fail(c,b,487,4);
         it=map.emplace(start,Runtime::VmAllocation{size,protect,{}}).first;
     }else{
-        it=vm_find(start,size);if(it==map.end())return file_fail(c,b,487,4);
+        it=vm_find(start,size);if(it==map.end()||rt().file_views.contains(it->first))return file_fail(c,b,487,4);
     }
     if(type&0x1000){
         // Recommit preserves existing pages and their protection.
@@ -2374,7 +2376,7 @@ void VirtualFree(X86Context& c,std::uint8_t* b){
     if(!rt().vm_apply||!address)return file_fail(c,b,87,3);
     if(type==0x8000){
         auto it=map.find(address);
-        if(bytes||it==map.end())return file_fail(c,b,487,3);
+        if(bytes||it==map.end()||rt().file_views.contains(address))return file_fail(c,b,487,3);
         if(!rt().vm_apply(address,it->second.size,0))return file_fail(c,b,8,3);
         map.erase(it);return ret(c,b,1,3);
     }
@@ -2382,7 +2384,7 @@ void VirtualFree(X86Context& c,std::uint8_t* b){
     const auto start=address&~(page-1);
     auto length=(std::uint64_t(bytes)+address-start+page-1)&~std::uint64_t(page-1);
     auto it=vm_find(start,1);
-    if(it==map.end())return file_fail(c,b,487,3);
+    if(it==map.end()||rt().file_views.contains(it->first))return file_fail(c,b,487,3);
     if(!bytes){if(address!=it->first)return file_fail(c,b,87,3);length=it->second.size;}
     if(length>0xffffffffu||vm_find(start,static_cast<u32>(length))!=it)return file_fail(c,b,487,3);
     const auto size=static_cast<u32>(length);
@@ -2397,6 +2399,7 @@ void VirtualProtect(X86Context& c,std::uint8_t* b){
     if(!bytes||!valid_buffer(old,4)||!vm_protection(protect)||!rt().vm_apply||length>0xffffffffu)return file_fail(c,b,87,4);
     const auto size=static_cast<u32>(length);auto it=vm_find(start,size);
     if(it==rt().vm_allocations.end())return file_fail(c,b,487,4);
+    if(rt().file_views.contains(it->first)&&protect!=1&&protect!=2)return file_fail(c,b,87,4);
     for(u32 p=start;p<start+size;p+=page)if(!it->second.pages.contains(p))return file_fail(c,b,487,4);
     const auto previous=it->second.pages.at(start);
     // Write the output while the caller's buffer is still writable.
@@ -2411,7 +2414,7 @@ void VirtualQuery(X86Context& c,std::uint8_t* b){
     const u32 start=address&~(page-1);u32 end=0,allocation=0,initial=0,state=0x10000,protect=0,type=0;
     auto it=vm_find(start,1);
     if(it!=rt().vm_allocations.end()){
-        allocation=it->first;initial=it->second.initial_protection;type=0x20000;
+        allocation=it->first;initial=it->second.initial_protection;type=rt().file_views.contains(allocation)?0x40000u:0x20000u;
         auto protection=[&](u32 p){auto pg=it->second.pages.find(p);return pg==it->second.pages.end()?0u:pg->second;};
         protect=protection(start);state=protect?0x1000:0x2000;end=start+page;
         while(end<allocation+it->second.size&&protection(end)==protect)end+=page;
@@ -2663,6 +2666,93 @@ void SleepEx(X86Context& c,std::uint8_t* b){
     ret(c,b,0,2);
     if(rt().sleep_thread)rt().sleep_thread(c,ms);
     else if(ms)std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+// Read-only, file-backed sections. No writable shared sections, pagefile
+// mappings, named objects, executable mappings or copy-on-write views yet.
+void CreateFileMappingA(X86Context& c,std::uint8_t* b){
+    const auto h=arg(c,b,0),protect=arg(c,b,2);
+    auto f=rt().file_handles.find(h);
+    if(f==rt().file_handles.end())return file_fail(c,b,6,6);
+    if(arg(c,b,1)||arg(c,b,5)||protect!=2)return file_fail(c,b,87,6);
+    struct stat st{};
+    if(fstat(*f->second,&st)!=0||!S_ISREG(st.st_mode)||st.st_size<=0)return file_fail(c,b,1006,6);
+    auto size=(std::uint64_t(arg(c,b,3))<<32)|arg(c,b,4);
+    if(!size)size=static_cast<std::uint64_t>(st.st_size);
+    if(size>static_cast<std::uint64_t>(st.st_size))return file_fail(c,b,5,6);
+    const auto id=rt().next_mapping_handle++;
+    rt().mapping_handles.emplace(id,Runtime::FileMapping{f->second,size});
+    ret(c,b,id,6);
+}
+void MapViewOfFile(X86Context& c,std::uint8_t* b){
+    const auto h=arg(c,b,0),access=arg(c,b,1),requested=arg(c,b,4),page=rt().vm_page_size;
+    auto it=rt().mapping_handles.find(h);
+    if(it==rt().mapping_handles.end())return file_fail(c,b,6,5);
+    if(access!=4||!rt().vm_map_file||!rt().vm_unmap_file)return file_fail(c,b,87,5);
+    const auto offset=(std::uint64_t(arg(c,b,2))<<32)|arg(c,b,3);
+    if(offset%65536||offset>=it->second.size)return file_fail(c,b,1132,5);
+    const auto available=it->second.size-offset;
+    const auto size=requested?std::uint64_t(requested):available;
+    if(!size||size>available||size>Runtime::vm_end-Runtime::vm_begin)return file_fail(c,b,8,5);
+    const auto rounded=static_cast<u32>((size+page-1)&~std::uint64_t(page-1));
+    u32 addr=Runtime::vm_begin;
+    for(const auto& [lo,r]:rt().vm_allocations){
+        if(std::uint64_t(addr)+rounded<=lo)break;
+        addr=static_cast<u32>((std::uint64_t(lo)+r.size+65535)&~65535ull);
+    }
+    if(std::uint64_t(addr)+rounded>Runtime::vm_end)return file_fail(c,b,8,5);
+    Runtime::VmAllocation region{rounded,2,{}};
+    for(u32 p=addr;p<addr+rounded;p+=page)region.pages.emplace(p,2);
+    if(!rt().vm_map_file(addr,rounded,*it->second.file,offset))return file_fail(c,b,5,5);
+    try{rt().vm_allocations.emplace(addr,std::move(region));rt().file_views.insert(addr);}
+    catch(...){rt().vm_unmap_file(addr,rounded);rt().vm_allocations.erase(addr);throw;}
+    ret(c,b,addr,5);
+}
+void UnmapViewOfFile(X86Context& c,std::uint8_t* b){
+    const auto addr=arg(c,b,0);
+    if(!rt().file_views.contains(addr)||!rt().vm_unmap_file)return file_fail(c,b,487,1);
+    auto it=rt().vm_allocations.find(addr);
+    if(it==rt().vm_allocations.end()||!rt().vm_unmap_file(addr,it->second.size))return file_fail(c,b,487,1);
+    rt().vm_allocations.erase(it);rt().file_views.erase(addr);ret(c,b,1,1);
+}
+// x86 global unwind for the ordinary registration-chain case. The handler
+// is a guest cdecl routine, not a host function pointer. Collided/nested
+// unwind and full second-chance exception delivery remain unsupported.
+void RtlUnwind(X86Context& c,std::uint8_t* b){
+    const auto target=arg(c,b,0),record=arg(c,b,2),value=arg(c,b,3);
+    const auto teb=cars_fs_base(c),return_ip=cars_load32(b,c.esp);
+    auto fault=[&](u32 code){throw CarsGuestFault(c.eip_atual,code);};
+    CarsGuestFault unwind(return_ip,0xc0000027u);
+    unwind.flags=target?2u:6u;
+    auto snap=snapshot_seh(rt(),c,unwind);
+    if(!snap.valid_chain)fault(0xc0000028u);
+    if(target&&target!=0xffffffffu&&std::none_of(snap.chain.begin(),snap.chain.end(),[&](const auto& entry){return entry.first==target;}))
+        fault(0xc0000029u);
+    if(record&&!valid_buffer(record,80))fault(0xc0000005u);
+    // A local Win32 wire record, CONTEXT, dispatcher record, and callback
+    // stack must stay below the current ESP within the guest thread stack.
+    if(c.esp<832||!valid_buffer(c.esp-832,832)||c.esp-832<cars_load32(b,teb+8))fault(0xc0000028u);
+    const auto scratch=c.esp-816,context=scratch+80,dispatch=context+716;
+    const auto exception=record?record:scratch;
+    if(!record)std::memcpy(b+exception,snap.record.data(),80);
+    cars_store32(b,exception+4,cars_load32(b,exception+4)|unwind.flags);
+    cars_store32(snap.context.data(),176,value);
+    cars_store32(snap.context.data(),184,return_ip);
+    cars_store32(snap.context.data(),196,c.esp+20);
+    std::memcpy(b+context,snap.context.data(),716);
+    for(const auto& [frame,handler]:snap.chain){
+        if(frame==target)return ret(c,b,value,4);
+        if(!rt().guest_callback_cdecl)throw std::runtime_error("RtlUnwind: cdecl exception callback unavailable");
+        if(cars_load32(b,teb)!=frame)fault(0xc0000028u);
+        const auto next=cars_load32(b,frame);
+        cars_store32(b,dispatch,0);
+        auto nested=c;nested.esp=scratch;
+        const std::array<u32,4> args{exception,frame,context,dispatch};
+        const auto disposition=rt().guest_callback_cdecl(nested,handler,args);
+        if(disposition!=1)throw std::runtime_error("RtlUnwind: unsupported exception disposition "+std::to_string(disposition));
+        cars_store32(b,teb,next);
+    }
+    if(target==0xffffffffu)return ret(c,b,value,4);
+    throw unwind;
 }
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace

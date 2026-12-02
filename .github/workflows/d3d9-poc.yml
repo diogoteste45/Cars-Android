@@ -118,14 +118,14 @@ jobs:
           original = Path("build-poc/cars_d3d9_poc.exe").read_bytes()
           assert original.count(b"ExitProcess\0") == 1
           Path("build-poc/import-exploratorio.exe").write_bytes(
-              original.replace(b"ExitProcess\0", b"RtlUnwind\0\0\0"))
+              original.replace(b"ExitProcess\0", b"MissingApi\0\0"))
           PY
           rc=0
           xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_TRACE=1 \
             ./build-rt/cars_poc_run build-poc/import-exploratorio.exe "$lib" --lenient-imports \
             > build-poc/import-exploratorio.log 2>&1 || rc=$?
           tail -12 build-poc/import-exploratorio.log
-          grep -F '[FALTA] KERNEL32.dll!RtlUnwind (chamado de 0x' build-poc/import-exploratorio.log
+          grep -F 'KERNEL32.dll!MissingApi' build-poc/import-exploratorio.log
           test "$rc" -eq 0 || test "$rc" -eq 2
       - name: Recompilar e validar triângulo
         shell: bash

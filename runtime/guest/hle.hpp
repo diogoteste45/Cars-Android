@@ -82,6 +82,12 @@ struct Runtime {
     struct VmAllocation {u32 size,initial_protection;std::map<u32,u32> pages;};
     std::map<u32,VmAllocation> vm_allocations;
     std::function<bool(u32,u32,u32)> vm_apply; // address, bytes, guest PAGE_* (0 = decommit)
+    std::function<bool(u32,u32,int,std::uint64_t)> vm_map_file;
+    std::function<bool(u32,u32)> vm_unmap_file;
+    std::set<u32> file_views;
+    struct FileMapping {std::shared_ptr<int> file;std::uint64_t size;};
+    std::map<u32,FileMapping> mapping_handles;
+    u32 next_mapping_handle=0x77000000;
     bool vm_mapped(u32 address,std::size_t n) const {
         if(!n)return true;
         const auto end=std::uint64_t(address)+n;
@@ -194,6 +200,7 @@ struct Runtime {
     u32 input_factory_vtbl=0,input_device_vtbl=0;
     std::array<std::uint8_t,256> directinput_keys{};
     std::function<u32(X86Context&,u32,std::span<const u32>)> guest_callback;
+    std::function<u32(X86Context&,u32,std::span<const u32>)> guest_callback_cdecl;
     std::unordered_map<u32,std::string> window_titles;
     std::unordered_map<u32,std::array<u32,4>> window_rects;
     // Isolated Windows desktop settings: never mutate Android/host preferences.
