@@ -490,6 +490,13 @@ public:
    for(const auto& [frame,count]:mixed_crossings)if(frame<intervals.size()){
     intervals[frame]=count;displayed_crossings+=count;
    }
+   if(const char* path=std::getenv("CARS_MIXED_FRAME_METRICS")){
+    std::ofstream frames(path,std::ios::trunc);
+    if(frames){
+     frames<<"present_interval\tcrossings\n";
+     for(std::size_t i=0;i<intervals.size();++i)frames<<i<<'\t'<<intervals[i]<<'\n';
+    }else std::cerr<<"[MIXED] Could not write per-Present counters\n";
+   }
    std::sort(intervals.begin(),intervals.end());
    std::cerr<<"[MIXED] entries="<<mixed_entries<<" exits="<<mixed_exits
             <<" dynamic_instructions="<<mixed_instructions<<" dynamic_ns="<<mixed_time.count()
@@ -515,8 +522,10 @@ private:
      if(cars_diagnostic_address(c.dispatch,c.eip_atual)){
       // Direct AOT stores modify shared host pages without Unicorn's write
       // notification. Drop cached translations before interpreting them again.
+      const auto started=Clock::now();
       for(const auto& [lo,hi]:c.dispatch->diagnostic_regions)
        check(uc_ctl_remove_cache(uc,lo,hi),"invalidate dynamic translation cache");
+      mixed_time+=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-started);
       ++mixed_entries;++mixed_crossings[rt.presents];
      }
      return;

@@ -489,8 +489,13 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             throw;
         }
         catch (const std::exception&) {
-            std::cerr << "[CARS] Estado na interrupção:";
-            log_registers(ctx);
+#if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
+            if(!cars_diagnostic_address(ctx.dispatch,ctx.eip_atual))
+#endif
+            {
+                std::cerr << "[CARS] Estado na interrupção:";
+                log_registers(ctx);
+            }
             throw;
         }
         std::cerr << "[CARS] Presents=" << rt.presents << " verificados=" << rt.verified << " saída=" << code << '\n';
