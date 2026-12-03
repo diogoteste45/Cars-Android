@@ -135,6 +135,37 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
         if (ops[1].type != ZYDIS_OPERAND_TYPE_MEMORY) return false;
         write(ops[0], address(ops[1], false));
         break;
+    case ZYDIS_MNEMONIC_PUSHF:
+    case ZYDIS_MNEMONIC_PUSHFD: {
+        const unsigned bytes = ins.mnemonic == ZYDIS_MNEMONIC_PUSHFD ? 4 : 2;
+        const auto stack = ctx.esp - bytes;
+        check_memory(stack, bytes);
+        cars_store_n(memory, stack, cars_flags(ctx), bytes);
+        ctx.esp = stack;
+        break;
+    }
+    case ZYDIS_MNEMONIC_POPF:
+    case ZYDIS_MNEMONIC_POPFD: {
+        const unsigned bytes = ins.mnemonic == ZYDIS_MNEMONIC_POPFD ? 4 : 2;
+        check_memory(ctx.esp, bytes);
+        const auto flags = cars_load_n(memory, ctx.esp, bytes);
+        ctx.esp += bytes;
+        cars_set_status_flags(ctx, flags);
+        ctx.df = (flags >> 10) & 1u;
+        ctx.of = (flags >> 11) & 1u;
+        if (bytes == 4) ctx.eflags_extra = 0x202u | (flags & 0x240000u);
+        break;
+    }
+    case ZYDIS_MNEMONIC_PUSHA:
+    case ZYDIS_MNEMONIC_PUSHAD:
+    case ZYDIS_MNEMONIC_POPA:
+    case ZYDIS_MNEMONIC_POPAD: {
+        const bool pop_all = ins.mnemonic == ZYDIS_MNEMONIC_POPA || ins.mnemonic == ZYDIS_MNEMONIC_POPAD;
+        const unsigned bytes = ins.mnemonic == ZYDIS_MNEMONIC_PUSHA || ins.mnemonic == ZYDIS_MNEMONIC_POPA ? 2 : 4;
+        check_memory(pop_all ? ctx.esp : ctx.esp - 8 * bytes, 8 * bytes);
+        cars_all_registers(ctx, memory, bytes, pop_all);
+        break;
+    }
     case ZYDIS_MNEMONIC_PUSH:
         if (ins.operand_width != 32) return false;
         push(read(ops[0]));
