@@ -36,7 +36,9 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
     using u32 = std::uint32_t;
     const auto next = ip + ins.length;
     const auto trap = [&](const char* message) { x86_trap(ctx, ip, message); };
-    if (ins.attributes & ZYDIS_ATTRIB_HAS_LOCK) return false;
+    const bool locked = (ins.attributes & ZYDIS_ATTRIB_HAS_LOCK) != 0;
+    if (locked && ins.mnemonic != ZYDIS_MNEMONIC_INC && ins.mnemonic != ZYDIS_MNEMONIC_DEC)
+        return false;
     const auto reg = [&](ZydisRegister r) -> u32& {
         switch (ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LEGACY_32, r)) {
         case ZYDIS_REGISTER_EAX: return ctx.eax;
@@ -136,10 +138,22 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
     case ZYDIS_MNEMONIC_INC:
     case ZYDIS_MNEMONIC_DEC: {
         const auto carry = ctx.cf;
-        const auto value = read(ops[0]);
-        const auto result = cars_arit_n(ctx, value, 1, ops[0].size, ins.mnemonic == ZYDIS_MNEMONIC_DEC);
-        ctx.cf = carry;
-        write(ops[0], result);
+        const auto width = ops[0].size;
+        if (width != 8 && width != 16 && width != 32) return false;
+        const bool decrement = ins.mnemonic == ZYDIS_MNEMONIC_DEC;
+        const auto update = [&](u32 old) {
+            const auto result = cars_arit_n(ctx, old, 1, width, decrement);
+            ctx.cf = carry;
+            return result;
+        };
+        if (locked) {
+            if (ops[0].type != ZYDIS_OPERAND_TYPE_MEMORY) return false;
+            const auto p = address(ops[0], true);
+            check_memory(p, width / 8);
+            cars_atomic_update(ctx, memory, p, width / 8, update);
+        } else {
+            write(ops[0], update(read(ops[0])));
+        }
         break;
     }
     case ZYDIS_MNEMONIC_JB: case ZYDIS_MNEMONIC_JNB:
@@ -576,7 +590,8 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
                         std::min<std::uint64_t>(15, end - ip), &instruction, operands))) {
                     if (step_decoded_x86(ctx, memory, ip, instruction, operands)) return;
                     const auto message = std::string("dynamic instruction not implemented: ") +
-                        ZydisMnemonicGetString(instruction.mnemonic);
+                        ZydisMnemonicGetString(instruction.mnemonic) +
+                        ((instruction.attributes & ZYDIS_ATTRIB_HAS_LOCK) ? " (LOCK)" : "");
                     x86_trap(ctx, ip, message.c_str());
                 }
 #endif
