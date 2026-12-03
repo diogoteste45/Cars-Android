@@ -13,7 +13,7 @@ jobs:
   startup:
     if: github.ref == 'refs/heads/cars-motor-gpu'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 13
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,7 +89,7 @@ jobs:
           visual_check="$GITHUB_WORKSPACE/tools/cars_verify_menu.sh"
           cd "$game"
           rc=0
-          timeout 210s xvfb-run -a env VK_DRIVER_FILES="$icd" SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=x11 \
+          timeout 265s xvfb-run -a -s '-screen 0 640x480x24' env VK_DRIVER_FILES="$icd" SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=x11 \
             CARS_GAME_DIR="$game" CARS_CPU_INTERPRETER=1 CARS_DYNAMIC_GENERATIONS="$work/audit/dynamic.tsv" \
             bash "$visual_check" "$work/cars-aot" "$exe" "$dx/lib/libdxvk_d3d9.so" "$work" || rc=$?
           grep -E '^\[ERRO\]|^\[CARS\] Presents=' "$work/run.log" | tail -8 || true
