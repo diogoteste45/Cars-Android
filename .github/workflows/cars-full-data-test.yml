@@ -81,6 +81,7 @@ jobs:
             runtime/guest/{run_pe,hle_win32,hle_d3d9,window_sdl2}.cpp runtime/graphics/dxvk_d3d9.cpp \
             tools/recompiler/src/pe.cpp "$work"/gen/funcoes_*.cpp.o -pthread -ldl -lZydis $(sdl2-config --libs) \
             $(pkg-config --libs libavformat libavcodec libavutil libswscale libswresample) -o "$work/cars-aot"
+          "$work/cars-aot" --test-own-interpreter
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           cd "$game"
           rc=0
