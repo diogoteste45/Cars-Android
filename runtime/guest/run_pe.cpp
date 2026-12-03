@@ -253,6 +253,30 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
         if (ins.mnemonic != ZYDIS_MNEMONIC_CMP) write(ops[0], result);
         break;
     }
+    case ZYDIS_MNEMONIC_SHL:
+    case ZYDIS_MNEMONIC_SHR:
+    case ZYDIS_MNEMONIC_SAR: {
+        const auto value = read(ops[0]);
+        const auto count = read(ops[1]);
+        if (!(count & 31u)) break;
+        const unsigned kind = ins.mnemonic == ZYDIS_MNEMONIC_SHL ? 0 :
+                              ins.mnemonic == ZYDIS_MNEMONIC_SHR ? 1 : 2;
+        write(ops[0], cars_shift(ctx, value, count, kind, ops[0].size));
+        break;
+    }
+    case ZYDIS_MNEMONIC_ROL:
+    case ZYDIS_MNEMONIC_ROR:
+    case ZYDIS_MNEMONIC_RCL:
+    case ZYDIS_MNEMONIC_RCR: {
+        const auto value = read(ops[0]);
+        const auto count = read(ops[1]);
+        const bool right = ins.mnemonic == ZYDIS_MNEMONIC_ROR || ins.mnemonic == ZYDIS_MNEMONIC_RCR;
+        const bool carry = ins.mnemonic == ZYDIS_MNEMONIC_RCL || ins.mnemonic == ZYDIS_MNEMONIC_RCR;
+        if (!(count & 31u)) break;
+        const auto result = cars_rotate(ctx, value, ops[0].size, count, right, carry);
+        write(ops[0], result);
+        break;
+    }
     case ZYDIS_MNEMONIC_XOR:
     case ZYDIS_MNEMONIC_AND:
     case ZYDIS_MNEMONIC_OR:
@@ -833,7 +857,14 @@ int main(int argc, char** argv) {
         }
         if (ctx.eax != 1 || ctx.ecx != 17 || ctx.cf != 1 || ctx.zf || ctx.eip_atual != 2)
             return 1;
-        std::cout << "[SELF-TEST] XCHG and DEC passed\n";
+        const std::uint8_t shift[]{0xd1, 0xe9}; // SHR ECX,1
+        ZydisDecodedInstruction ins;
+        ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
+        if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, shift, sizeof shift, &ins, ops)) ||
+            !step_decoded_x86(ctx, nullptr, ctx.eip_atual, ins, ops) ||
+            ctx.ecx != 8 || ctx.cf != 1 || ctx.of || ctx.zf || ctx.eip_atual != 4)
+            return 1;
+        std::cout << "[SELF-TEST] XCHG, DEC and SHR passed\n";
         return 0;
     }
 #endif
