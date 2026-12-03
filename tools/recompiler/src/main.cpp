@@ -18,6 +18,7 @@ int main(int argc,char** argv) {
                 std::vector<std::pair<cars::u32,cars::u64>> exclusions;
                 const auto blocks=cars::read_verified_blocks(pe,argv[7],audited?argv[10]:"",&observed_entries,
                                                              audited?&exclusions:nullptr,dynamic?argv[12]:"");
+                if (audited) observed_entries.insert(c.functions_va.begin(), c.functions_va.end());
                 a=cars::discover_verified_blocks(pe,blocks,observed_entries,audited?&exclusions:nullptr);
             }
             else {if(argc==8)c.coverage_seeds=cars::read_coverage(pe,argv[7]);a=cars::discover(pe,c);}
