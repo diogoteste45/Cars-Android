@@ -193,6 +193,11 @@ bool emit_x87_extra(std::ostream& out,const ZydisDecodedInstruction& ins,const Z
  const std::string m=ZydisMnemonicGetString(ins.mnemonic);
  auto st=[](const ZydisDecodedOperand& o)->int{return o.type==ZYDIS_OPERAND_TYPE_REGISTER && o.reg.value>=ZYDIS_REGISTER_ST0 && o.reg.value<=ZYDIS_REGISTER_ST7?int(o.reg.value-ZYDIS_REGISTER_ST0):-1;};
  const auto n=ins.operand_count_visible;
+ if(m=="ffree" && n==1 && st(ops[0])>=0){
+  out<<"  ctx.x87_used &= static_cast<std::uint8_t>(~(1u << ((ctx.x87_top + "
+     <<st(ops[0])<<"u) & 7u)));\n";
+  return true;
+ }
  if(m=="fxam"){out<<"  cars_x87_examine(ctx);\n";return true;}
  const std::string fi="|fiadd|fimul|fisub|fisubr|fidiv|fidivr|ficom|ficomp|";
  if(fi.find("|"+m+"|")!=std::string::npos&&n==1&&(ops[0].size==16||ops[0].size==32)){
