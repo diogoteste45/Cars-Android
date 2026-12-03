@@ -30,6 +30,12 @@ int main(){try{
     cars_diagnostic_address(&dispatch,0x4510)||!cars_diagnostic_address(&dispatch,0xffffffffu))
   throw std::runtime_error("diagnostic interval boundaries");
 #endif
+ dispatch.dynamic_ranges={{0x4500,0x4501}};
+ dispatch.dynamic_handler=[](X86Context& c,std::uint8_t*){c.eip_atual=c.indirect_target+1;};
+ X86Context probe;probe.dispatch=&dispatch;
+ x86_icall(probe,mem.base,0x4500);
+ if(probe.eip_atual!=0x4501||cars_resolve_handler(probe,0x4501))
+  throw std::runtime_error("dynamic dispatch interval");
  X86Context main;main.dispatch=&dispatch;main.fs_base=0x100000;main.esp=0x200ff0;main.eip_atual=main_entry;
  cars_store32(mem.base,main.fs_base+0x24,8);cars_store32(mem.base,0x101000+0x24,12);cars_store32(mem.base,main.esp,end);
  done=std::make_shared<Runtime::SyncObject>();done->tid=12;done->thread=true;done->event=true;done->manual=true;done->suspend=1;
