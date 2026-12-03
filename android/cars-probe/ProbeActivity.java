@@ -18,7 +18,7 @@ import java.util.ArrayDeque;
 
 public class ProbeActivity extends Activity {
     static { System.loadLibrary("cars_cars_probe"); }
-    private native String runProbe(String path,String log,Surface surface,String libraries,String driver,String mode,String diagnostics,String backend);
+    private native String runProbe(String path,String log,Surface surface,String libraries,String driver,String mode,String diagnostics,String backend,boolean ownInterpreter);
     private String prepareDriver(String mode) throws IOException {
         if("system".equals(mode))return "";
         if(!"gen8".equals(mode)&&!"r5".equals(mode)&&!"panvk".equals(mode))throw new IOException("Driver inválido");
@@ -262,7 +262,7 @@ public class ProbeActivity extends Activity {
                 }
                 for(String file:new String[]{"vulkan.jsonl","cars_d3d9.log","d3d9.log","app_process64_d3d9.log","terminate.log"})new File(diagnostics,file).delete();
                 String backend=getIntent().getStringExtra("backend");if(backend==null)backend="modern";
-                result=runProbe(getIntent().getStringExtra("game"),log.getAbsolutePath(),target,getApplicationInfo().nativeLibraryDir,prepareDriver(mode),mode,diagnostics.getAbsolutePath(),backend);
+                result=runProbe(getIntent().getStringExtra("game"),log.getAbsolutePath(),target,getApplicationInfo().nativeLibraryDir,prepareDriver(mode),mode,diagnostics.getAbsolutePath(),backend,BuildInput.OWN_INTERPRETER);
                 result+="\n"+summarize(log);
             }
             catch(Throwable e) {result="Falha ao executar sonda: "+e;}
