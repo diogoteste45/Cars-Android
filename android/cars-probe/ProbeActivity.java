@@ -253,6 +253,13 @@ public class ProbeActivity extends Activity {
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");
+                if (BuildInput.OWN_INTERPRETER) {
+                    try (InputStream in = getAssets().open("cars-dynamic.tsv");
+                         OutputStream out = new FileOutputStream(new File(diagnostics, "cars-dynamic.tsv"))) {
+                        byte[] chunk = new byte[8192];
+                        for (int n; (n = in.read(chunk)) != -1;) out.write(chunk, 0, n);
+                    }
+                }
                 for(String file:new String[]{"vulkan.jsonl","cars_d3d9.log","d3d9.log","app_process64_d3d9.log","terminate.log"})new File(diagnostics,file).delete();
                 String backend=getIntent().getStringExtra("backend");if(backend==null)backend="modern";
                 result=runProbe(getIntent().getStringExtra("game"),log.getAbsolutePath(),target,getApplicationInfo().nativeLibraryDir,prepareDriver(mode),mode,diagnostics.getAbsolutePath(),backend);
