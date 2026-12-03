@@ -19,6 +19,9 @@
 #include <fstream>
 #include <sstream>
 #include <unistd.h>
+#ifdef CARS_DYNAMIC_DIAGNOSTICS
+#include <Zydis/Zydis.h>
+#endif
 #ifndef __ANDROID__
 #include <cerrno>
 #include <signal.h>
@@ -379,6 +382,17 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
                     ctx.eip_atual += 2;
                     return;
                 }
+#ifdef CARS_DYNAMIC_DIAGNOSTICS
+                ZydisDecoder decoder;
+                ZydisDecodedInstruction instruction;
+                if (ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32)) &&
+                    ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, nullptr, memory + ip,
+                        std::min<std::uint64_t>(15, end - ip), &instruction))) {
+                    const auto message = std::string("dynamic instruction not implemented: ") +
+                        ZydisMnemonicGetString(instruction.mnemonic);
+                    x86_trap(ctx, ip, message.c_str());
+                }
+#endif
                 x86_trap(ctx, ip, "instruction outside the dynamic interpreter subset");
             };
         }
