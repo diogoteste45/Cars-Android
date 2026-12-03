@@ -137,6 +137,11 @@ def main():
             p.error('Biblioteca gráfica ausente: ' + str(source))
         shutil.copyfile(source, lib.parent / source.name)
     shutil.copytree(a.graphics_assets, payload / 'assets', dirs_exist_ok=True)
+    if (payload / 'assets/drivers/gen8/meta.json').is_file():
+        turnip_notice = payload / 'assets/licenses/Turnip-Mesa-NOTICE.txt'
+        turnip_notice.parent.mkdir(parents=True, exist_ok=True)
+        if not turnip_notice.exists():
+            turnip_notice.write_text("Turnip / Mesa\nThe bundled Turnip Gen8 V36 driver is a Freedreno Vulkan driver built from Mesa.\nThe prebuilt package identifies its author and version in drivers/gen8/meta.json.\nMesa uses the MIT license for most of its code; individual components can carry other notices.\nSource: https://gitlab.freedesktop.org/mesa/mesa\nLicense and copyright information: https://docs.mesa3d.org/license.html\n", encoding='utf-8')
     if a.private_game:
         shutil.copyfile(a.dynamic_generations, payload / 'assets/cars-dynamic.tsv')
     for name in ('avformat', 'avcodec', 'swscale', 'swresample', 'avutil'):
