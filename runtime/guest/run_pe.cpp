@@ -105,6 +105,52 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
         ctx.esp += 4u;
         return value;
     };
+    if (ins.meta.category == ZYDIS_CATEGORY_STRINGOP) {
+        if (ins.address_width != 32 ||
+            (ins.attributes & (ZYDIS_ATTRIB_HAS_SEGMENT_GS | ZYDIS_ATTRIB_HAS_SEGMENT_CS))) return false;
+        StringOp operation;
+        unsigned width;
+        switch (ins.mnemonic) {
+        case ZYDIS_MNEMONIC_MOVSB: operation = StringOp::movs; width = 1; break;
+        case ZYDIS_MNEMONIC_MOVSW: operation = StringOp::movs; width = 2; break;
+        case ZYDIS_MNEMONIC_MOVSD: operation = StringOp::movs; width = 4; break;
+        case ZYDIS_MNEMONIC_STOSB: operation = StringOp::stos; width = 1; break;
+        case ZYDIS_MNEMONIC_STOSW: operation = StringOp::stos; width = 2; break;
+        case ZYDIS_MNEMONIC_STOSD: operation = StringOp::stos; width = 4; break;
+        case ZYDIS_MNEMONIC_LODSB: operation = StringOp::lods; width = 1; break;
+        case ZYDIS_MNEMONIC_LODSW: operation = StringOp::lods; width = 2; break;
+        case ZYDIS_MNEMONIC_LODSD: operation = StringOp::lods; width = 4; break;
+        case ZYDIS_MNEMONIC_CMPSB: operation = StringOp::cmps; width = 1; break;
+        case ZYDIS_MNEMONIC_CMPSW: operation = StringOp::cmps; width = 2; break;
+        case ZYDIS_MNEMONIC_CMPSD: operation = StringOp::cmps; width = 4; break;
+        case ZYDIS_MNEMONIC_SCASB: operation = StringOp::scas; width = 1; break;
+        case ZYDIS_MNEMONIC_SCASW: operation = StringOp::scas; width = 2; break;
+        case ZYDIS_MNEMONIC_SCASD: operation = StringOp::scas; width = 4; break;
+        default: return false;
+        }
+        const bool repeat = (ins.attributes & (ZYDIS_ATTRIB_HAS_REP | ZYDIS_ATTRIB_HAS_REPE |
+                                               ZYDIS_ATTRIB_HAS_REPNE)) != 0;
+        if (repeat && !ctx.ecx) {
+            ctx.eip_atual = next;
+            return true;
+        }
+        const bool fs = (ins.attributes & ZYDIS_ATTRIB_HAS_SEGMENT_FS) != 0;
+        if (operation == StringOp::movs || operation == StringOp::lods || operation == StringOp::cmps)
+            check_memory(ctx.esi + (fs ? cars_fs_base(ctx) : 0u), width);
+        if (operation != StringOp::lods) check_memory(ctx.edi, width);
+        cars_string(ctx, memory, operation, width, RepMode::none, fs);
+        if (repeat) {
+            --ctx.ecx;
+            const bool compare = operation == StringOp::cmps || operation == StringOp::scas;
+            const bool unequal = (ins.attributes & ZYDIS_ATTRIB_HAS_REPNE) != 0;
+            if (ctx.ecx && (!compare || (unequal ? !ctx.zf : ctx.zf))) {
+                ctx.eip_atual = ip;
+                return true;
+            }
+        }
+        ctx.eip_atual = next;
+        return true;
+    }
     const auto conditional = [&](ZydisMnemonic mnemonic) -> bool {
         switch (mnemonic) {
         case ZYDIS_MNEMONIC_JB: case ZYDIS_MNEMONIC_CMOVB: case ZYDIS_MNEMONIC_SETB: return ctx.cf;
@@ -148,6 +194,35 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
         const auto previous = cars_atomic_update(ctx, memory, p, width / 8,
             [value](u32) { return value; });
         write(other, previous);
+        break;
+    }
+    case ZYDIS_MNEMONIC_MOVSS: case ZYDIS_MNEMONIC_MOVSD:
+    case ZYDIS_MNEMONIC_MOVAPS: case ZYDIS_MNEMONIC_MOVUPS:
+    case ZYDIS_MNEMONIC_MOVAPD: case ZYDIS_MNEMONIC_MOVUPD:
+    case ZYDIS_MNEMONIC_MOVDQA: case ZYDIS_MNEMONIC_MOVDQU: {
+        if (ins.operand_count_visible != 2) return false;
+        const auto xmm = [](const ZydisDecodedOperand& op) {
+            if (op.type != ZYDIS_OPERAND_TYPE_REGISTER || op.reg.value < ZYDIS_REGISTER_XMM0 ||
+                op.reg.value > ZYDIS_REGISTER_XMM7) return -1;
+            return static_cast<int>(op.reg.value - ZYDIS_REGISTER_XMM0);
+        };
+        const auto dest = xmm(ops[0]), src = xmm(ops[1]);
+        const unsigned width = ins.mnemonic == ZYDIS_MNEMONIC_MOVSS ? 4 :
+                               ins.mnemonic == ZYDIS_MNEMONIC_MOVSD ? 8 : 16;
+        const bool aligned = ins.mnemonic == ZYDIS_MNEMONIC_MOVAPS ||
+                             ins.mnemonic == ZYDIS_MNEMONIC_MOVAPD ||
+                             ins.mnemonic == ZYDIS_MNEMONIC_MOVDQA;
+        if (dest >= 0 && src >= 0) {
+            cars_vec_move(ctx.xmm[dest], ctx.xmm[src], width, 0, width < 16);
+        } else if (dest >= 0 && ops[1].type == ZYDIS_OPERAND_TYPE_MEMORY) {
+            const auto p = address(ops[1], true);
+            check_memory(p, width);
+            ctx.xmm[dest] = cars_vec_load(ctx, memory, p, width, aligned);
+        } else if (src >= 0 && ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY) {
+            const auto p = address(ops[0], true);
+            check_memory(p, width);
+            cars_vec_store(ctx, memory, p, ctx.xmm[src], width, 0, aligned);
+        } else return false;
         break;
     }
     case ZYDIS_MNEMONIC_MOV:
@@ -943,7 +1018,14 @@ int main(int argc, char** argv) {
             !step_decoded_x86(ctx, nullptr, ctx.eip_atual, ins, ops) || ctx.cf ||
             !ctx.zf || ctx.eip_atual != 11)
             return 1;
-        std::cout << "[SELF-TEST] XCHG, DEC, SHR, CMOVG and CLC passed\n";
+        const std::uint8_t movsd[]{0xf2, 0x0f, 0x10, 0xc1}; // MOVSD XMM0,XMM1
+        ctx.xmm[0] = {1, 2, 3, 4};
+        ctx.xmm[1] = {5, 6, 7, 8};
+        if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, movsd, sizeof movsd, &ins, ops)) ||
+            !step_decoded_x86(ctx, nullptr, ctx.eip_atual, ins, ops) ||
+            ctx.xmm[0] != CarsVec{5, 6, 3, 4} || ctx.eip_atual != 15)
+            return 1;
+        std::cout << "[SELF-TEST] XCHG, DEC, SHR, CMOVG, CLC and MOVSD passed\n";
         return 0;
     }
 #endif
