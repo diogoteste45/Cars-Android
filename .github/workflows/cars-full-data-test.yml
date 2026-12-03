@@ -1,5 +1,8 @@
-name: Cars full-data startup (measurement only)
+name: Cars original AOT and own interpreter
 on:
+  push:
+    branches: [cars-motor-gpu]
+    paths: [.github/workflows/cars-full-data-test.yml, runtime/guest/run_pe.cpp, tools/recompiler/src/codegen.cpp]
   workflow_dispatch:
 permissions:
   contents: read
@@ -8,9 +11,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   startup:
-    if: ${{ false }} # Legacy Unicorn reference disabled on this branch
+    if: github.ref == 'refs/heads/cars-motor-gpu'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,33 +22,7 @@ jobs:
       - name: Install build and measurement dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libsdl2-dev mesa-vulkan-drivers xvfb xauth imagemagick gdb p7zip-full pkg-config libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
-      - name: Build pinned Unicorn 2.1.4 x86 backend
-        run: |
-          set -euo pipefail
-          git clone --depth 1 --branch 2.1.4 https://github.com/unicorn-engine/unicorn.git "$RUNNER_TEMP/unicorn-src"
-          test "$(git -C "$RUNNER_TEMP/unicorn-src" rev-parse HEAD)" = 8028ec436f2d9376525352dd38ed9ed6b9f6be10
-          cmake -S "$RUNNER_TEMP/unicorn-src" -B "$RUNNER_TEMP/unicorn-build" -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=x86 -DUNICORN_BUILD_TESTS=OFF -DUNICORN_INSTALL=ON -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/unicorn-install" -DCMAKE_INSTALL_LIBDIR=lib
-          cmake --build "$RUNNER_TEMP/unicorn-build" --parallel 2
-          cmake --install "$RUNNER_TEMP/unicorn-build"
-      - name: Build measurement runner with general immediate-mode drawing
-        run: |
-          set -euo pipefail
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target codegen_fixture --parallel 2
-          mkdir -p "$RUNNER_TEMP/cars-fixture"
-          build/codegen_fixture "$RUNNER_TEMP/cars-fixture"
-          mkdir -p "$RUNNER_TEMP/dxvk"
-          curl -fsSL --retry 3 https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-native-3.1.1-steamrt-sniper.tar.gz -o "$RUNNER_TEMP/dxvk.tar.gz"
-          echo "506fa1ea5bb6ce9a89e11436f7ab5191bc0196e8a577e0cf0b16a45bbc9991b7  $RUNNER_TEMP/dxvk.tar.gz" | sha256sum -c
-          tar -xf "$RUNNER_TEMP/dxvk.tar.gz" -C "$RUNNER_TEMP/dxvk"
-          clang++ -std=c++20 -O1 -g1 -fno-omit-frame-pointer -DCARS_HAS_UNICORN=1 -DCARS_UNICORN_ONLY=1 -DCARS_REAL_D3D9=1 -DCARS_BINK_FFMPEG=1 -DCARS_HOST_SDL_AUDIO=1 \
-            -I"$RUNNER_TEMP/unicorn-install/include" -I"$RUNNER_TEMP/cars-fixture" -Iruntime/guest -Iruntime/graphics -Itools/recompiler/include \
-            -isystem "$RUNNER_TEMP/dxvk/usr/include/dxvk" $(sdl2-config --cflags) $(pkg-config --cflags libavformat libavcodec libavutil libswscale libswresample) \
-            runtime/guest/{run_pe,hle_win32,hle_d3d9,window_sdl2}.cpp \
-            runtime/graphics/dxvk_d3d9.cpp tools/recompiler/src/pe.cpp \
-            -L"$RUNNER_TEMP/unicorn-install/lib" -Wl,-rpath,"$RUNNER_TEMP/unicorn-install/lib" -lunicorn -pthread -ldl $(sdl2-config --libs) $(pkg-config --libs libavformat libavcodec libavutil libswscale libswresample) -o "$RUNNER_TEMP/cars-measure"
-          ldd "$RUNNER_TEMP/cars-measure" | grep -F "$RUNNER_TEMP/unicorn-install/lib/libunicorn"
+          sudo apt-get install -y clang libsdl2-dev mesa-vulkan-drivers xvfb xauth p7zip-full pkg-config libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
       - name: Download and validate user-supplied release archives
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,64 +42,47 @@ jobs:
           7z x -y Cars.7z -o"$RUNNER_TEMP/cars-game" > "$RUNNER_TEMP/cars-extract.log"
           7z x -y Data.7z.001 -o"$RUNNER_TEMP/cars-data" >> "$RUNNER_TEMP/cars-extract.log"
           echo "All four archive parts validated and extracted."
-      - name: Measure unmodified guest startup with full data
+      - name: Compile audited AOT and run original Cars
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/cars-game"
-          exe=$(find "$root" -type f -iname 'Cars.exe' -print -quit)
+          work="$RUNNER_TEMP/cars-aot"
+          mkdir -p "$work"/{audit,dxvk,gen}
+          base64 -d tests/poc/cars-audit-metadata.tar.gz.b64 | tar -xz -C "$work/audit"
+          exe=$(find "$RUNNER_TEMP/cars-game" -type f -iname Cars.exe -print -quit)
           test -n "$exe"
-          printf '%s  %s\n' 346830f5a837ba8e46657f5dc3625ed1555c8656f7ea3020123923c720f114e2 "$exe" | sha256sum -c --status
+          echo "346830f5a837ba8e46657f5dc3625ed1555c8656f7ea3020123923c720f114e2  $exe" | sha256sum -c --status
           game=$(dirname "$exe")
-          # The data archive may contain loose files rather than a Data directory.
-          # Locate the actual resource and preserve all paths relative to its parent.
-          mapfile -d '' matches < <(find "$RUNNER_TEMP/cars-data" -type f -iname 'igct.bnx' -print0)
-          if [[ "${#matches[@]}" != 1 ]]; then
-            echo "::error::Expected exactly one igct.bnx in the extracted data archive; found ${#matches[@]}"
-            find "$RUNNER_TEMP/cars-data" -maxdepth 2 -type d -printf '%P\n' | sed -n '1,40p'
-            exit 2
-          fi
-          source_data=$(dirname "${matches[0]}")
+          data=$(find "$RUNNER_TEMP/cars-data" -type f -iname igct.bnx -print -quit)
+          test -n "$data"
           destination=$(find "$game" -mindepth 1 -maxdepth 1 -type d -iname data -print -quit)
           destination="${destination:-$game/Data}"
           mkdir -p "$destination"
-          cp -a "$source_data/." "$destination/"
-          test -s "$(find "$destination" -maxdepth 1 -type f -iname igct.bnx -print -quit)"
-          echo "[LAYOUT] data/igct.bnx confirmed; extracted resource bytes=$(du -sb "$destination" | cut -f1)"
-          echo "Executable located; resource inventory:"
-          find "$root" -type f -iname '*.pak' | wc -l
-          find "$root" -type f -iname '*.bik' | wc -l
-          echo "Resource directories relative to executable:"
-          find "$game" -maxdepth 2 -type d -printf '%P\n' | head -40
-          echo "Archive top-level directories:"
-          find "$root" -maxdepth 2 -type d -printf '%P\n' | head -40
-          lib=$(find "$RUNNER_TEMP/dxvk/usr/lib" -name 'libdxvk_d3d9.so*' -print -quit)
+          cp -a "$(dirname "$data")/." "$destination/"
+          cmake -S . -B "$work/build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$work/build" --target carsrecomp --parallel 2
+          "$work/build/carsrecomp" --emit "$exe" configs/cars-bringup.toml "$work/report.json" "$work/gen" \
+            --seeds-coverage "$work/audit/coverage.tsv" --verified-only --writes-audit "$work/audit/writes.tsv" \
+            --dynamic-generations "$work/audit/dynamic.tsv"
+          curl -fsSL --retry 3 https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-native-3.1.1-steamrt-sniper.tar.gz -o "$work/dxvk.tar.gz"
+          echo "506fa1ea5bb6ce9a89e11436f7ab5191bc0196e8a577e0cf0b16a45bbc9991b7  $work/dxvk.tar.gz" | sha256sum -c
+          tar -xf "$work/dxvk.tar.gz" -C "$work/dxvk"
+          dx="$work/dxvk/usr"
+          clang++ -std=c++20 -O0 -DCARS_REAL_D3D9=1 -DCARS_BINK_FFMPEG=1 -DCARS_HOST_SDL_AUDIO=1 \
+            -I"$work/gen" -Iruntime/guest -Iruntime/graphics -Itools/recompiler/include -isystem "$dx/include/dxvk" \
+            $(sdl2-config --cflags) $(pkg-config --cflags libavformat libavcodec libavutil libswscale libswresample) \
+            runtime/guest/{run_pe,hle_win32,hle_d3d9,window_sdl2}.cpp runtime/graphics/dxvk_d3d9.cpp \
+            tools/recompiler/src/pe.cpp "$work"/gen/funcoes_*.cpp -pthread -ldl $(sdl2-config --libs) \
+            $(pkg-config --libs libavformat libavcodec libavutil libswscale libswresample) -o "$work/cars-aot"
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
-          test -n "$lib" && test -n "$icd"
           cd "$game"
-          overall=0
-          for fast in enabled; do
-            rc=0
-            mode=()
-            if [[ "$fast" == disabled ]]; then mode+=(CARS_DISABLE_FAST_HLE=1); fi
-            log="$RUNNER_TEMP/cars-run-$fast.log"
-            mkdir -p "$RUNNER_TEMP/cars-captures"
-            xvfb-run -a -s "-screen 0 1280x720x24" env VK_DRIVER_FILES="$icd" SDL_AUDIODRIVER=dummy CARS_TRACE=1 CARS_MEASURE_EXEC=1 CARS_MEASURE_SECONDS=360 "${mode[@]}" \
-              bash "$GITHUB_WORKSPACE/tools/cars_capture_session.sh" "$RUNNER_TEMP/cars-captures" "$log" \
-              gdb -nx -batch --return-child-result -ex 'set pagination off' -ex 'set print frame-arguments none' -ex 'handle SIGSEGV stop print nopass' -ex 'handle SIGBUS stop print nopass' -ex run -ex 'bt 24' -ex 'thread apply all bt 5' --args "$RUNNER_TEMP/cars-measure" "$exe" "$lib" || rc=$?
-            echo "[RESULT] fast_hle=$fast exit=$rc"
-            echo "[HOST-FAULT] Native debugger frames (no guest memory dump):"
-            grep -E '^(Thread |#[0-9]+ |Program received signal|.*received signal SIG|.*exited with code|\[CARS\] Snapshot Linux)' "$log" | tail -140 || true
-            echo "[FILES] last requested paths and results:"
-            grep -E '^\[FILE\]|^\[CARS\] GetFileAttributesA:' "$log" | tail -25 || true
-            grep -E '^\[MEASURE(-SECTION|-CROSSINGS)?\]|^\[MEM-FAULT\]|^\[FAULT-REGS\]|^\[STACK\]|^\[API-RESULT\]|^\[MISSING-IMPORT\]|^\[PROGRESS\]|^\[CARS\] (Entrada PE|Presents=)|^\[BINK\]|^\[DSOUND\]|^\[MEASURE-STOP\]|^\[ERRO\]' "$log" | tail -90 || true
-            if [[ "$rc" == 124 ]] && grep -q '^\[MEASURE-STOP\].*presents=[1-9][0-9]*' "$log"; then
-              echo "Measurement window completed with rendered frames; gameplay/menu not yet validated."
-              echo "### 6-minute measurement completed" >> "$GITHUB_STEP_SUMMARY"
-              grep -E '^\[MEASURE(-STOP|-SECTION|-CROSSINGS)?\]|^\[CARS\] Presents=' "$log" | tail -20 >> "$GITHUB_STEP_SUMMARY"
-            elif [[ "$rc" != 0 ]]; then overall="$rc"; fi
-          done
-          exit "$overall"
+          rc=0
+          timeout 120s xvfb-run -a env VK_DRIVER_FILES="$icd" SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=x11 \
+            CARS_GAME_DIR="$game" CARS_CPU_INTERPRETER=1 CARS_DYNAMIC_GENERATIONS="$work/audit/dynamic.tsv" \
+            "$work/cars-aot" "$exe" "$dx/lib/libdxvk_d3d9.so" > "$work/run.log" 2>&1 || rc=$?
+          grep -E '^\[ERRO\]|^\[CARS\] Presents=' "$work/run.log" | tail -8 || true
+          echo "Original Cars exit=$rc"
+          exit "$rc"
       - name: Remove all temporary game archives, extracted resources and raw logs
         if: always()
         run: |
-          rm -rf "$RUNNER_TEMP/cars-input" "$RUNNER_TEMP/cars-game" "$RUNNER_TEMP/cars-data" "$RUNNER_TEMP/cars-captures" "$RUNNER_TEMP/cars-archive-check.log" "$RUNNER_TEMP/cars-extract.log" "$RUNNER_TEMP/cars-run-enabled.log" "$RUNNER_TEMP/cars-run-disabled.log"
+          rm -rf "$RUNNER_TEMP/cars-aot" "$RUNNER_TEMP/cars-input" "$RUNNER_TEMP/cars-game" "$RUNNER_TEMP/cars-data" "$RUNNER_TEMP/cars-captures" "$RUNNER_TEMP/cars-archive-check.log" "$RUNNER_TEMP/cars-extract.log" "$RUNNER_TEMP/cars-run-enabled.log" "$RUNNER_TEMP/cars-run-disabled.log"
