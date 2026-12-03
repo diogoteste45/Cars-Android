@@ -1,8 +1,5 @@
 name: Cars full-data startup (measurement only)
 on:
-  push:
-    branches: [cars-motor-gpu]
-    paths: [.github/workflows/cars-full-data-test.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +8,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   startup:
-    if: github.repository == 'diogoteste45/Cars-Android' && github.ref == 'refs/heads/cars-motor-gpu'
+    if: ${{ false }} # Legacy Unicorn reference disabled on this branch
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
