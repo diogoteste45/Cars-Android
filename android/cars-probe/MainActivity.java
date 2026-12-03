@@ -44,14 +44,15 @@ public class MainActivity extends Activity {
         access.setOnClickListener(v->{try{startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName())));}catch(Exception e){startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));}});
         String gpu=gpuName();String lower=gpu.toLowerCase(java.util.Locale.ROOT);
         boolean mali=lower.contains("mali")||lower.contains("immortalis");
-        boolean adreno=!mali&&(lower.contains("adreno")||new File("/dev/kgsl-3d0").exists());
+        boolean redmi610="25062RN2DL".equalsIgnoreCase(android.os.Build.MODEL);
+        boolean adreno=!mali&&(redmi610||lower.contains("adreno")||new File("/dev/kgsl-3d0").exists());
         driverIds=adreno?new String[]{"gen8","system","r5"}:mali?new String[]{"system","panvk"}:new String[]{"system"};
         String[] labels=adreno?new String[]{"Turnip Gen8 V36 (experimental)","Vulkan do sistema","Turnip R5 (experimental)"}:mali?new String[]{"Vulkan do sistema","PanVK Kbase RC3 lowmem (experimental)"}:new String[]{"Vulkan do sistema"};
         TextView detected=new TextView(this);detected.setText("GPU: "+(gpu.isEmpty()?"não identificada":gpu));panel.addView(detected);
         drivers=new Spinner(this);
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels);
         drivers.setAdapter(adapter);panel.addView(drivers);
-        String saved=getPreferences(0).getString("driver",driverIds[0]);
+        String saved=getPreferences(0).getString(redmi610?"driver_v2":"driver",driverIds[0]);
         for(int i=0;i<driverIds.length;i++)if(driverIds[i].equals(saved))drivers.setSelection(i);
         TextView warning=new TextView(this);warning.setText("DXVK 3.1.1 exige Vulkan 1.3 e recursos adicionais. PanVK RC3 lowmem foi retestado no Mali-G615; outros modelos não foram validados neste app.");panel.addView(warning);
         final boolean legacyAvailable=new File(getApplicationInfo().nativeLibraryDir,"libdxvk_d3d9_legacy.so").isFile();
@@ -70,7 +71,11 @@ public class MainActivity extends Activity {
                 if(BuildInput.AOT&&!sha256(exe).equals(BuildInput.SHA256))throw new IOException("O Cars.exe não corresponde ao código AOT desta build. Recompile com a cópia correta.");
                 getPreferences(0).edit().putString("folder",dir.getAbsolutePath()).apply();
                 String driver=driverIds[drivers.getSelectedItemPosition()];
-                getPreferences(0).edit().putString("driver",driver).apply();
+                if(redmi610 && "system".equals(driver) && renderer.getSelectedItemPosition()==0){
+                    status.setText("Neste Redmi, o Vulkan do sistema é incompatível com o DXVK 3.1.1. Selecione Turnip Gen8 V36.");
+                    return;
+                }
+                getPreferences(0).edit().putString(redmi610?"driver_v2":"driver",driver).apply();
                 startActivity(new Intent(this,ProbeActivity.class).putExtra("game",exe.getCanonicalPath()).putExtra("driver",driver).putExtra("backend",renderer.getSelectedItemPosition()==1?"legacy":"modern"));
             }catch(Exception e){status.setText("Falha: "+e.getMessage());}
         });
