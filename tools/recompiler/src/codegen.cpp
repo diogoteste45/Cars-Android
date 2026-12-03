@@ -343,6 +343,8 @@ using CarsX87Value=long double;
 struct X86Context;
 using X86Handler = void (*)(X86Context&, std::uint8_t*);
 struct X86Dispatch {
+ X86Handler dynamic_handler{};
+ std::vector<std::pair<std::uint32_t,std::uint64_t>> dynamic_ranges;
 #if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
  std::vector<std::pair<std::uint32_t,std::uint64_t>> diagnostic_regions;
 #endif
@@ -361,12 +363,20 @@ struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Cont
 [[noreturn]] inline void x86_trap(X86Context& ctx,std::uint32_t eip,const char* text) {ctx.eip_atual=eip;throw std::runtime_error(std::string("Instrução x86 não implementada: ")+text+" em "+std::to_string(eip));}
 inline void cars_register(X86Dispatch& d,std::uint32_t address,X86Handler handler) {auto& p=d.pages[address>>12];if(!p)p=std::make_unique<X86Handler[]>(4096);p[address&4095]=handler;}
 inline X86Handler cars_lookup(X86Context& c,std::uint32_t address) {if(!c.dispatch)return nullptr;auto& p=c.dispatch->pages[address>>12];return p?p[address&4095]:nullptr;}
+inline X86Handler cars_resolve_handler(X86Context& c,std::uint32_t address) {
+ if(auto handler=cars_lookup(c,address))return handler;
+ if(!c.dispatch || !c.dispatch->dynamic_handler)return nullptr;
+ const auto& ranges=c.dispatch->dynamic_ranges;
+ const auto next=std::upper_bound(ranges.begin(),ranges.end(),address,
+  [](auto value,const auto& range){return value<range.first;});
+ return next!=ranges.begin()&&address<(next-1)->second?c.dispatch->dynamic_handler:nullptr;
+}
 inline std::uint32_t cars_fs_base(X86Context& ctx) {
  if(!ctx.fs_base) x86_trap(ctx,ctx.eip_atual,"TEB da thread convidada sem inicialização");
  return ctx.fs_base;
 }
 inline bool cars_in_exec(const X86Dispatch* d,std::uint32_t address){if(!d)return false;for(const auto& [lo,hi]:d->executable)if(address>=lo&&address<hi)return true;return false;}
-inline void x86_icall(X86Context& c,std::uint8_t* base,std::uint32_t address) {auto f=cars_lookup(c,address);if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}c.indirect_target=address;if(c.observe_icall)c.observe_icall(c,address);f(c,base);}
+inline void x86_icall(X86Context& c,std::uint8_t* base,std::uint32_t address) {auto f=cars_resolve_handler(c,address);if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}c.indirect_target=address;if(c.observe_icall)c.observe_icall(c,address);f(c,base);}
 #if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
 inline bool cars_diagnostic_address(const X86Dispatch* dispatch,std::uint32_t target) {
  if(!dispatch)return false;
@@ -383,7 +393,7 @@ inline void cars_yield_diagnostic(X86Context& c,std::uint8_t*) {c.eip_atual=c.in
 inline X86Handler cars_block_handler(X86Context& c,std::uint8_t* base,std::uint32_t address,unsigned kind){
  c.indirect_target=address;
  if(kind&&c.observe_edge)c.observe_edge(c,address,kind);
- auto f=cars_lookup(c,address);
+ auto f=cars_resolve_handler(c,address);
  if(!f){
 #if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
   if(cars_diagnostic_address(c.dispatch,address))return &cars_yield_diagnostic;
@@ -402,7 +412,7 @@ inline X86Handler cars_block_handler(X86Context& c,std::uint8_t* base,std::uint3
 inline void cars_dynamic_jump(X86Context& c,std::uint8_t* base,std::uint32_t address){
  c.indirect_target=address;
  if(!cars_in_exec(c.dispatch,address)){const auto msg=std::string("JMP fora de secao executavel, alvo=")+std::to_string(address);x86_trap(c,c.eip_atual,msg.c_str());}
- auto f=cars_lookup(c,address);
+ auto f=cars_resolve_handler(c,address);
  if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}
  if(c.observe_icall)c.observe_icall(c,address);
  f(c,base);
