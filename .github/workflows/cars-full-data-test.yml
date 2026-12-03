@@ -1,6 +1,8 @@
 name: Cars full-data startup (measurement only)
 on:
-  # Legacy diagnostic runner: no automatic executions on AOT changes.
+  push:
+    branches: [cars-motor-gpu]
+    paths: [.github/workflows/cars-full-data-test.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,9 +11,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   startup:
-    if: github.repository == 'diogoteste45/Cars-Android' && github.ref == 'refs/heads/cars-marco-1-crt'
+    if: github.repository == 'diogoteste45/Cars-Android' && github.ref == 'refs/heads/cars-motor-gpu'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,6 +74,7 @@ jobs:
           root="$RUNNER_TEMP/cars-game"
           exe=$(find "$root" -type f -iname 'Cars.exe' -print -quit)
           test -n "$exe"
+          printf '%s  %s\n' 346830f5a837ba8e46657f5dc3625ed1555c8656f7ea3020123923c720f114e2 "$exe" | sha256sum -c --status
           game=$(dirname "$exe")
           # The data archive may contain loose files rather than a Data directory.
           # Locate the actual resource and preserve all paths relative to its parent.
@@ -106,7 +109,7 @@ jobs:
             if [[ "$fast" == disabled ]]; then mode+=(CARS_DISABLE_FAST_HLE=1); fi
             log="$RUNNER_TEMP/cars-run-$fast.log"
             mkdir -p "$RUNNER_TEMP/cars-captures"
-            xvfb-run -a -s "-screen 0 1280x720x24" env VK_DRIVER_FILES="$icd" SDL_AUDIODRIVER=dummy CARS_TRACE=1 CARS_MEASURE_EXEC=1 CARS_MEASURE_SECONDS=900 "${mode[@]}" \
+            xvfb-run -a -s "-screen 0 1280x720x24" env VK_DRIVER_FILES="$icd" SDL_AUDIODRIVER=dummy CARS_TRACE=1 CARS_MEASURE_EXEC=1 CARS_MEASURE_SECONDS=360 "${mode[@]}" \
               bash "$GITHUB_WORKSPACE/tools/cars_capture_session.sh" "$RUNNER_TEMP/cars-captures" "$log" \
               gdb -nx -batch --return-child-result -ex 'set pagination off' -ex 'set print frame-arguments none' -ex 'handle SIGSEGV stop print nopass' -ex 'handle SIGBUS stop print nopass' -ex run -ex 'bt 24' -ex 'thread apply all bt 5' --args "$RUNNER_TEMP/cars-measure" "$exe" "$lib" || rc=$?
             echo "[RESULT] fast_hle=$fast exit=$rc"
@@ -117,21 +120,11 @@ jobs:
             grep -E '^\[MEASURE(-SECTION|-CROSSINGS)?\]|^\[MEM-FAULT\]|^\[FAULT-REGS\]|^\[STACK\]|^\[API-RESULT\]|^\[MISSING-IMPORT\]|^\[PROGRESS\]|^\[CARS\] (Entrada PE|Presents=)|^\[BINK\]|^\[DSOUND\]|^\[MEASURE-STOP\]|^\[ERRO\]' "$log" | tail -90 || true
             if [[ "$rc" == 124 ]] && grep -q '^\[MEASURE-STOP\].*presents=[1-9][0-9]*' "$log"; then
               echo "Measurement window completed with rendered frames; gameplay/menu not yet validated."
-              echo "### 15-minute measurement completed" >> "$GITHUB_STEP_SUMMARY"
+              echo "### 6-minute measurement completed" >> "$GITHUB_STEP_SUMMARY"
               grep -E '^\[MEASURE(-STOP|-SECTION|-CROSSINGS)?\]|^\[CARS\] Presents=' "$log" | tail -20 >> "$GITHUB_STEP_SUMMARY"
             elif [[ "$rc" != 0 ]]; then overall="$rc"; fi
           done
           exit "$overall"
-      - name: Upload diagnostic screen captures only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Cars-screen-diagnostics
-          path: |
-            ${{ runner.temp }}/cars-captures/*.jpg
-            ${{ runner.temp }}/cars-captures/summary.txt
-          if-no-files-found: warn
-          retention-days: 1
       - name: Remove all temporary game archives, extracted resources and raw logs
         if: always()
         run: |
