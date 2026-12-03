@@ -23,6 +23,8 @@ cleanup() {
 }
 trap cleanup EXIT
 deadline=$((SECONDS+240))
+menu_seen=0
+right_sent=0
 for ((attempt=0; SECONDS<deadline; ++attempt)); do
     sleep 4
     if ! kill -0 "$guest" 2>/dev/null; then
@@ -37,9 +39,22 @@ for ((attempt=0; SECONDS<deadline; ++attempt)); do
     fi
     if import -window root "$work/menu.png" 2>/dev/null &&
        tesseract "$work/menu.png" "$work/menu" 2>/dev/null; then
-        if grep -Eiq 'story mode|arcade mode' "$work/menu.txt" &&
+        if (( ! menu_seen )) && grep -Eiq 'story mode' "$work/menu.txt" &&
            grep -Eiq 'enter|main menu' "$work/menu.txt"; then
             echo "[VISUAL] Main menu confirmed"
+            menu_seen=1
+        fi
+        if (( menu_seen && ! right_sent )); then
+            window=$(xdotool search --onlyvisible --name '[Cc]ars' | head -1 || true)
+            if [[ -n "$window" ]] && xdotool windowfocus "$window" keydown Right; then
+                sleep .2
+                xdotool keyup Right
+                right_sent=1
+                echo "[INPUT] Right sent at the main menu"
+            fi
+        fi
+        if (( right_sent )) && grep -Eiq 'arcade mode' "$work/menu.txt"; then
+            echo "[VISUAL] Arcade Mode selected"
             exit 0
         fi
         if ((attempt%6==0)); then
@@ -51,5 +66,5 @@ for ((attempt=0; SECONDS<deadline; ++attempt)); do
         fi
     fi
 done
-echo "[VISUAL] Main menu not detected within the measurement window"
+echo "[VISUAL] Arcade Mode not detected within the measurement window"
 exit 124
