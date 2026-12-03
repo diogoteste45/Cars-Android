@@ -273,6 +273,13 @@ Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks, 
  if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))
   throw std::runtime_error("Zydis initialization failed");
  std::map<u32,u32> instruction_block;
+ std::map<u32,u64> instruction_end;
+ const auto overlaps = [&](u32 ip, u64 end) {
+  const auto next = instruction_end.upper_bound(ip);
+  return (next != instruction_end.begin() && std::prev(next)->second > ip &&
+          std::prev(next)->first != ip) ||
+         (next != instruction_end.end() && next->first < end);
+ };
  auto entries=observed_entries;
  for(const auto& [start,size]:blocks){
   auto bytes=pe.code_view(start).first(size);
@@ -284,6 +291,7 @@ Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks, 
    const u32 ip=start+off;
    fn.instructions.insert(ip);
    instruction_block.try_emplace(ip,start);
+   instruction_end.try_emplace(ip,u64(ip)+d.ins.length);
    const auto category=d.ins.meta.category;
    if(category==ZYDIS_CATEGORY_CALL || category==ZYDIS_CATEGORY_COND_BR ||
       category==ZYDIS_CATEGORY_UNCOND_BR){
@@ -325,9 +333,34 @@ Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks, 
   if(pe.entry_rva)entries.insert(pe.image_base+pe.entry_rva);
   for(auto address:pe.exports)entries.insert(address);
   std::deque<u32> pending(entries.begin(),entries.end());
+  std::size_t rejected_seeds = 0;
   while(!pending.empty()){
    const auto start=pending.front();pending.pop_front();
    if(instruction_block.contains(start))continue;
+   if (readonly_view(start).empty()) continue;
+   bool valid = true;
+   u64 probe = start;
+   for (unsigned count = 0; count < 8; ++count) {
+    if (probe > 0xffffffffull) { valid = false; break; }
+    const auto ip = static_cast<u32>(probe);
+    if (instruction_block.contains(ip)) break;
+    const auto bytes = readonly_view(ip);
+    Decoded d;
+    if (bytes.empty() || padding(bytes) ||
+        !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, bytes.data(), bytes.size(), &d.ins, d.ops)) ||
+        overlaps(ip, probe + d.ins.length) || d.ins.mnemonic == ZYDIS_MNEMONIC_UD2) {
+     valid = false;
+     break;
+    }
+    probe += d.ins.length;
+    if (d.ins.meta.category == ZYDIS_CATEGORY_RET ||
+        d.ins.meta.category == ZYDIS_CATEGORY_UNCOND_BR) break;
+   }
+   if (!valid) {
+    ++rejected_seeds;
+    a.warnings.push_back("Rejected read-only AOT seed: " + hex(start));
+    continue;
+   }
    Function fn;
    fn.sources.insert("readonly_recursive");
    for(u64 cursor=start;cursor<=0xffffffffull;){
@@ -337,6 +370,8 @@ Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks, 
     if(bytes.empty()||padding(bytes))break;
     Decoded d;
     if(!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&d.ins,d.ops)))break;
+    if(overlaps(ip,cursor+d.ins.length))break;
+    instruction_end.emplace(ip,cursor+d.ins.length);
     if(++a.instruction_count>5000000)throw std::runtime_error("Read-only AOT discovery exceeded instruction budget");
     fn.instructions.insert(ip);
     instruction_block.emplace(ip,start);
@@ -360,6 +395,7 @@ Analysis discover_verified_blocks(const Pe& pe,const std::map<u32,u32>& blocks, 
    }
    if(!fn.instructions.empty())a.functions.emplace(start,std::move(fn));
   }
+  a.warnings.push_back("Rejected read-only AOT seeds: " + std::to_string(rejected_seeds));
  }
  // Unicorn translation blocks overlap when a branch enters an instruction
  // previously reached by fallthrough. Reuse only decoded, audited suffixes.
