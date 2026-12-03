@@ -802,8 +802,17 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             const char* path = std::getenv("CARS_DYNAMIC_GENERATIONS");
             if (!path) throw std::runtime_error("CARS_CPU_INTERPRETER requires CARS_DYNAMIC_GENERATIONS");
             auto& ranges = table->dynamic_ranges;
-            for (const auto& section : rt.code_regions)
-                if (section.name == "fixed") ranges.emplace_back(section.first, section.end);
+            // AOT is resolved first. Any unverified executable-writable target
+            // can only run from the guest bytes through the dynamic interpreter.
+            for (const auto& section : pe.sections) {
+                constexpr u32 image_scn_mem_write = 0x80000000u;
+                if (!section.executable() ||
+                    (section.name != "fixed" && !(section.characteristics & image_scn_mem_write)))
+                    continue;
+                const auto first = pe.image_base + section.rva;
+                const auto end = std::uint64_t(first) + std::max(section.virtual_size, section.raw_size);
+                if (end > first) ranges.emplace_back(first, end);
+            }
             for (const auto& [start, end] : cars::read_dynamic_generation_ranges(path)) {
                 const auto belongs = std::any_of(rt.code_regions.begin(), rt.code_regions.end(),
                     [start, end](const auto& section) { return start >= section.first && end <= section.end; });
