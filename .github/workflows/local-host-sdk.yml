@@ -27,16 +27,11 @@ jobs:
           mkdir -p sdk/dxvk
           tar -xf dxvk.tar.gz -C sdk/dxvk
           sudo apt-get update
-          unicorn_runtime=$(apt-cache depends libunicorn-dev | awk '/Depends: libunicorn/{print $2; exit}')
-          test -n "$unicorn_runtime"
-          apt-get download libsdl2-dev libunicorn-dev "$unicorn_runtime"
-          mkdir -p sdk/unicorn
-          for package in libunicorn*.deb; do dpkg-deb -x "$package" sdk/unicorn; done
+          apt-get download libsdl2-dev
           dpkg-deb -x libsdl2-dev*.deb sdk/sdl
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target carsrecomp --parallel 2
           cp build/carsrecomp sdk/
-          cp tools/coverage_host.sh tools/compare_coverage_traces.py sdk/
           git rev-parse HEAD > sdk/COMMIT
           tar -czf host-sdk.tar.gz -C sdk .
       - uses: actions/upload-artifact@v4
