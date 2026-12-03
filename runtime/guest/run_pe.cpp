@@ -28,6 +28,137 @@
 #endif
 
 namespace {
+
+#ifdef CARS_DYNAMIC_DIAGNOSTICS
+// The runtime and AOT share the register context, memory and ALU helpers.
+bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
+                      const ZydisDecodedInstruction& ins, const ZydisDecodedOperand* ops) {
+    using u32 = std::uint32_t;
+    const auto next = ip + ins.length;
+    const auto trap = [&](const char* message) { x86_trap(ctx, ip, message); };
+    if (ins.attributes & ZYDIS_ATTRIB_HAS_LOCK) return false;
+    const auto reg = [&](ZydisRegister r) -> u32& {
+        switch (ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LEGACY_32, r)) {
+        case ZYDIS_REGISTER_EAX: return ctx.eax;
+        case ZYDIS_REGISTER_ECX: return ctx.ecx;
+        case ZYDIS_REGISTER_EDX: return ctx.edx;
+        case ZYDIS_REGISTER_EBX: return ctx.ebx;
+        case ZYDIS_REGISTER_ESP: return ctx.esp;
+        case ZYDIS_REGISTER_EBP: return ctx.ebp;
+        case ZYDIS_REGISTER_ESI: return ctx.esi;
+        case ZYDIS_REGISTER_EDI: return ctx.edi;
+        default: x86_trap(ctx, ip, "unsupported dynamic register");
+        }
+    };
+    const auto shift = [](ZydisRegister r) {
+        return r >= ZYDIS_REGISTER_AH && r <= ZYDIS_REGISTER_BH ? 8u : 0u;
+    };
+    const auto mask = [](unsigned width) { return u32((std::uint64_t{1} << width) - 1); };
+    const auto address = [&](const ZydisDecodedOperand& op, bool use_segment) {
+        u32 result = static_cast<u32>(op.mem.disp.value);
+        if (op.mem.base != ZYDIS_REGISTER_NONE) result += reg(op.mem.base);
+        if (op.mem.index != ZYDIS_REGISTER_NONE) result += reg(op.mem.index) * op.mem.scale;
+        if (ins.address_width == 16) result &= 0xffffu;
+        if (use_segment && op.mem.segment == ZYDIS_REGISTER_FS) result += cars_fs_base(ctx);
+        if (use_segment && op.mem.segment == ZYDIS_REGISTER_GS) trap("unsupported dynamic GS operand");
+        return result;
+    };
+    const auto check_memory = [&](u32 p, unsigned n) {
+        if (!cars::hle::g_rt->mapped(p, n)) trap("dynamic guest memory access outside mapped ranges");
+    };
+    const auto read = [&](const ZydisDecodedOperand& op) -> u32 {
+        if (op.type == ZYDIS_OPERAND_TYPE_IMMEDIATE)
+            return op.imm.is_signed ? static_cast<u32>(op.imm.value.s) : static_cast<u32>(op.imm.value.u);
+        if (op.size != 8 && op.size != 16 && op.size != 32) trap("unsupported dynamic operand width");
+        if (op.type == ZYDIS_OPERAND_TYPE_REGISTER) return (reg(op.reg.value) >> shift(op.reg.value)) & mask(op.size);
+        if (op.type == ZYDIS_OPERAND_TYPE_MEMORY) {
+            const auto p = address(op, true);
+            check_memory(p, op.size / 8);
+            return cars_load_n(memory, p, op.size / 8);
+        }
+        x86_trap(ctx, ip, "unsupported dynamic source operand");
+    };
+    const auto write = [&](const ZydisDecodedOperand& op, u32 value) {
+        if (op.size != 8 && op.size != 16 && op.size != 32) trap("unsupported dynamic operand width");
+        if (op.type == ZYDIS_OPERAND_TYPE_REGISTER) {
+            const auto offset = shift(op.reg.value);
+            auto& target = reg(op.reg.value);
+            target = (target & ~(mask(op.size) << offset)) | ((value & mask(op.size)) << offset);
+        } else if (op.type == ZYDIS_OPERAND_TYPE_MEMORY) {
+            const auto p = address(op, true);
+            check_memory(p, op.size / 8);
+            cars_store_n(memory, p, value, op.size / 8);
+        } else trap("unsupported dynamic destination operand");
+    };
+    const auto push = [&](u32 value) {
+        const auto stack = ctx.esp - 4u;
+        check_memory(stack, 4);
+        cars_store32(memory, stack, value);
+        ctx.esp = stack;
+    };
+    const auto pop = [&] {
+        check_memory(ctx.esp, 4);
+        const auto value = cars_load32(memory, ctx.esp);
+        ctx.esp += 4u;
+        return value;
+    };
+    switch (ins.mnemonic) {
+    case ZYDIS_MNEMONIC_MOV:
+    case ZYDIS_MNEMONIC_MOVZX:
+        write(ops[0], read(ops[1]));
+        break;
+    case ZYDIS_MNEMONIC_LEA:
+        if (ops[1].type != ZYDIS_OPERAND_TYPE_MEMORY) return false;
+        write(ops[0], address(ops[1], false));
+        break;
+    case ZYDIS_MNEMONIC_PUSH:
+        if (ins.operand_width != 32) return false;
+        push(read(ops[0]));
+        break;
+    case ZYDIS_MNEMONIC_POP:
+        if (ins.operand_width != 32 || ops[0].type != ZYDIS_OPERAND_TYPE_REGISTER) return false;
+        write(ops[0], pop());
+        break;
+    case ZYDIS_MNEMONIC_CALL:
+    case ZYDIS_MNEMONIC_JMP: {
+        if (ins.meta.branch_type == ZYDIS_BRANCH_TYPE_FAR || ins.operand_width != 32) return false;
+        auto target = read(ops[0]);
+        if (ops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[0].imm.is_relative) target += next;
+        if (ins.mnemonic == ZYDIS_MNEMONIC_CALL) push(next);
+        ctx.eip_atual = target;
+        return true;
+    }
+    case ZYDIS_MNEMONIC_RET:
+        if (ins.meta.branch_type == ZYDIS_BRANCH_TYPE_FAR || ins.operand_width != 32) return false;
+        ctx.eip_atual = pop();
+        if (ins.operand_count_visible == 1) ctx.esp += read(ops[0]);
+        return true;
+    case ZYDIS_MNEMONIC_ADD:
+    case ZYDIS_MNEMONIC_SUB:
+    case ZYDIS_MNEMONIC_CMP: {
+        const auto left = read(ops[0]), right = read(ops[1]);
+        const auto result = cars_arit_n(ctx, left, right, ops[0].size, ins.mnemonic != ZYDIS_MNEMONIC_ADD);
+        if (ins.mnemonic != ZYDIS_MNEMONIC_CMP) write(ops[0], result);
+        break;
+    }
+    case ZYDIS_MNEMONIC_XOR:
+    case ZYDIS_MNEMONIC_AND:
+    case ZYDIS_MNEMONIC_OR:
+    case ZYDIS_MNEMONIC_TEST: {
+        const auto left = read(ops[0]), right = read(ops[1]);
+        const auto value = ins.mnemonic == ZYDIS_MNEMONIC_XOR ? left ^ right :
+                           ins.mnemonic == ZYDIS_MNEMONIC_OR ? left | right : left & right;
+        const auto result = cars_logic_n(ctx, value, ops[0].size);
+        if (ins.mnemonic != ZYDIS_MNEMONIC_TEST) write(ops[0], result);
+        break;
+    }
+    default:
+        return false;
+    }
+    ctx.eip_atual = next;
+    return true;
+}
+#endif
 #ifndef __ANDROID__
 thread_local const X86Context* active_guest = nullptr;
 void signal_snapshot(int number, siginfo_t* info, void*) {
@@ -394,9 +525,11 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
 #ifdef CARS_DYNAMIC_DIAGNOSTICS
                 ZydisDecoder decoder;
                 ZydisDecodedInstruction instruction;
+                ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
                 if (ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32)) &&
-                    ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, nullptr, memory + ip,
-                        std::min<std::uint64_t>(15, end - ip), &instruction))) {
+                    ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, memory + ip,
+                        std::min<std::uint64_t>(15, end - ip), &instruction, operands))) {
+                    if (step_decoded_x86(ctx, memory, ip, instruction, operands)) return;
                     const auto message = std::string("dynamic instruction not implemented: ") +
                         ZydisMnemonicGetString(instruction.mnemonic);
                     x86_trap(ctx, ip, message.c_str());
