@@ -23,6 +23,8 @@ def main():
     p.add_argument('--aot', action='store_true', default=True, help='Compatibility flag; AOT is always enabled')
     p.add_argument('--private-game', action='store_true', help='Local AOT only; never upload output')
     p.add_argument('--config', type=Path)
+    p.add_argument('--writes-audit', type=Path)
+    p.add_argument('--dynamic-generations', type=Path)
     p.add_argument('--coverage', type=Path, help='Verified static block TSV; required for a private game AOT build')
     p.add_argument('--legacy-dxvk', type=Path, help='Optional locally built Android ABI-compatible DXVK 1.9.2b .so')
     p.add_argument('--legacy-license', type=Path, help='License for the optional legacy backend')
@@ -43,8 +45,13 @@ def main():
     if a.private_game:
         if not a.aot or not a.config or not a.coverage:
             p.error('Private game requires --aot --config --coverage (verified static blocks)')
-        if not a.coverage.is_file():
-            p.error('Verified coverage TSV missing')
+        for label, report in (('coverage', a.coverage), ('writes-audit', a.writes_audit),
+                              ('dynamic-generations', a.dynamic_generations)):
+            if not report or not report.is_file():
+                p.error('Missing audit report: --' + label)
+        expected = '346830f5a837ba8e46657f5dc3625ed1555c8656f7ea3020123923c720f114e2'
+        if hashlib.sha256(exe.read_bytes()).hexdigest() != expected:
+            p.error('Cars.exe SHA-256 does not match the audited executable')
         if exe == root or root in exe.parents:
             p.error('Original executable must be outside repository')
         if __import__('os').environ.get('GITHUB_ACTIONS') == 'true':
@@ -59,6 +66,9 @@ def main():
     if gen.exists():
         shutil.rmtree(gen)
     extra = ['--seeds-coverage', a.coverage.resolve(), '--verified-only'] if a.coverage else []
+    if a.private_game:
+        extra += ['--writes-audit', a.writes_audit.resolve(),
+                  '--dynamic-generations', a.dynamic_generations.resolve()]
     run(a.recompiler.resolve(), '--emit', exe, config, out / 'report.json', gen, *extra)
     ndk = a.ndk.resolve()
     # Discover the actual host tools, including community ARM64-host NDKs.
