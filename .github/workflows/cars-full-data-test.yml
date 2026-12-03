@@ -72,9 +72,12 @@ jobs:
           tar -xf "$work/dxvk.tar.gz" -C "$work/dxvk"
           dx="$work/dxvk/usr"
           export work
-          printf '%s\0' "$work"/gen/funcoes_*.cpp | xargs -0 -P 2 -n 1 bash -c '
+          if ! printf '%s\0' "$work"/gen/funcoes_*.cpp | xargs -0 -P 2 -n 1 bash -c '
             clang++ -std=c++20 -O0 -c "$1" -o "$1.o"
-          ' _
+          ' _ > "$work/generated-compile.log" 2>&1; then
+            echo "::error::Generated AOT compile failed; source diagnostics retained only in the temporary workspace."
+            exit 1
+          fi
           clang++ -std=c++20 -O0 -DCARS_DYNAMIC_DIAGNOSTICS=1 -DCARS_REAL_D3D9=1 -DCARS_BINK_FFMPEG=1 -DCARS_HOST_SDL_AUDIO=1 \
             -I"$work/gen" -Iruntime/guest -Iruntime/graphics -Itools/recompiler/include -isystem "$dx/include/dxvk" \
             $(sdl2-config --cflags) $(pkg-config --cflags libavformat libavcodec libavutil libswscale libswresample) \
