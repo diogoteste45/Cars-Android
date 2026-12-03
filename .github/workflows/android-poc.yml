@@ -1,4 +1,4 @@
-name: APK PoC Android ARM64
+name: APK Motor Android ARM64
 on:
   push:
     paths:
