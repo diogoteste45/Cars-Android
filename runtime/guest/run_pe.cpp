@@ -297,6 +297,48 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
         ctx.eip_atual = pop();
         if (ins.operand_count_visible == 1) ctx.esp += read(ops[0]);
         return true;
+    case ZYDIS_MNEMONIC_MUL: case ZYDIS_MNEMONIC_IMUL:
+    case ZYDIS_MNEMONIC_DIV: case ZYDIS_MNEMONIC_IDIV: {
+        const unsigned count = ins.operand_count_visible;
+        const auto width = ops[0].size;
+        if (width != 8 && width != 16 && width != 32) return false;
+        if (count == 1) {
+            cars_muldiv(ctx, read(ops[0]), width,
+                ins.mnemonic == ZYDIS_MNEMONIC_IMUL || ins.mnemonic == ZYDIS_MNEMONIC_IDIV,
+                ins.mnemonic == ZYDIS_MNEMONIC_DIV || ins.mnemonic == ZYDIS_MNEMONIC_IDIV);
+        } else if (ins.mnemonic == ZYDIS_MNEMONIC_IMUL && (count == 2 || count == 3) &&
+                   ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+            const auto left = read(ops[count - 2]);
+            const auto right = read(ops[count - 1]);
+            write(ops[0], cars_imul_width(ctx, left, right, width));
+        } else return false;
+        break;
+    }
+    case ZYDIS_MNEMONIC_NEG:
+        write(ops[0], cars_arit_n(ctx, 0, read(ops[0]), ops[0].size, true));
+        break;
+    case ZYDIS_MNEMONIC_NOT:
+        write(ops[0], ~read(ops[0]));
+        break;
+    case ZYDIS_MNEMONIC_CDQ:
+        ctx.edx = (ctx.eax & 0x80000000u) ? 0xffffffffu : 0;
+        break;
+    case ZYDIS_MNEMONIC_MOVSX: {
+        const auto width = ops[1].size;
+        if (width != 8 && width != 16) return false;
+        const auto sign = 1u << (width - 1);
+        const auto value = read(ops[1]);
+        write(ops[0], (value ^ sign) - sign);
+        break;
+    }
+    case ZYDIS_MNEMONIC_LEAVE: {
+        if (ins.operand_width != 32) return false;
+        check_memory(ctx.ebp, 4);
+        const auto previous = cars_load32(memory, ctx.ebp);
+        ctx.esp = ctx.ebp + 4u;
+        ctx.ebp = previous;
+        break;
+    }
     case ZYDIS_MNEMONIC_INC:
     case ZYDIS_MNEMONIC_DEC: {
         const auto carry = ctx.cf;
@@ -954,6 +996,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             throw;
         }
         catch (const std::exception&) {
+            if (table->dynamic_handler) std::cerr << "[CARS] Presents=" << rt.presents << " status=trap\n";
 #if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
             if(!cars_diagnostic_address(ctx.dispatch,ctx.eip_atual))
 #endif
@@ -1025,7 +1068,12 @@ int main(int argc, char** argv) {
             !step_decoded_x86(ctx, nullptr, ctx.eip_atual, ins, ops) ||
             ctx.xmm[0] != CarsVec{5, 6, 3, 4} || ctx.eip_atual != 15)
             return 1;
-        std::cout << "[SELF-TEST] XCHG, DEC, SHR, CMOVG, CLC and MOVSD passed\n";
+        const std::uint8_t imul[]{0x6b, 0xc1, 0xfe}; // IMUL EAX,ECX,-2
+        if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, imul, sizeof imul, &ins, ops)) ||
+            !step_decoded_x86(ctx, nullptr, ctx.eip_atual, ins, ops) ||
+            ctx.eax != static_cast<std::uint32_t>(-12) || ctx.cf || ctx.of || ctx.eip_atual != 18)
+            return 1;
+        std::cout << "[SELF-TEST] XCHG, DEC, SHR, CMOVG, CLC, MOVSD and IMUL passed\n";
         return 0;
     }
 #endif
