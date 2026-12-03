@@ -2,7 +2,7 @@ name: APK Cars AOT ARM64 (DXVK Native)
 on:
   workflow_dispatch:
   push:
-    branches: [cars-marco-1-crt]
+    branches: [cars-marco-1-crt, cars-motor-gpu]
     paths:
       - android/cars-probe/**
       - runtime/guest/**
@@ -155,7 +155,7 @@ jobs:
           name: Cars-Android-Graphics-SDK-ARM64
           path: graphics-sdk-arm64.tar.gz
           if-no-files-found: error
-      - name: Compile and audit synthetic static ARM64 APK (no Unicorn)
+      - name: Compile and audit synthetic ARM64 APK with own interpreter
         run: |
           legacy=()
           if [ "${{ steps.legacy.outcome }}" = success ]; then
