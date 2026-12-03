@@ -2,7 +2,7 @@ name: Cars original AOT and own interpreter
 on:
   push:
     branches: [cars-motor-gpu]
-    paths: [.github/workflows/cars-full-data-test.yml, runtime/guest/run_pe.cpp, tools/recompiler/src/**, configs/cars-bringup.toml]
+    paths: [.github/workflows/cars-full-data-test.yml, runtime/guest/run_pe.cpp, tools/recompiler/src/**, configs/cars-bringup.toml, tools/cars_verify_menu.sh]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
       - name: Install build and measurement dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libzydis-dev libsdl2-dev mesa-vulkan-drivers xvfb xauth p7zip-full pkg-config libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
+          sudo apt-get install -y clang libzydis-dev libsdl2-dev mesa-vulkan-drivers xvfb xauth imagemagick tesseract-ocr p7zip-full pkg-config libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
       - name: Download and validate user-supplied release archives
         env:
           GH_TOKEN: ${{ github.token }}
@@ -86,11 +86,12 @@ jobs:
             $(pkg-config --libs libavformat libavcodec libavutil libswscale libswresample) -o "$work/cars-aot"
           "$work/cars-aot" --test-own-interpreter
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          visual_check="$GITHUB_WORKSPACE/tools/cars_verify_menu.sh"
           cd "$game"
           rc=0
-          timeout 180s xvfb-run -a env VK_DRIVER_FILES="$icd" SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=x11 \
+          timeout 210s xvfb-run -a env VK_DRIVER_FILES="$icd" SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=x11 \
             CARS_GAME_DIR="$game" CARS_CPU_INTERPRETER=1 CARS_DYNAMIC_GENERATIONS="$work/audit/dynamic.tsv" \
-            "$work/cars-aot" "$exe" "$dx/lib/libdxvk_d3d9.so" > "$work/run.log" 2>&1 || rc=$?
+            bash "$visual_check" "$work/cars-aot" "$exe" "$dx/lib/libdxvk_d3d9.so" "$work" || rc=$?
           grep -E '^\[ERRO\]|^\[CARS\] Presents=' "$work/run.log" | tail -8 || true
           echo "Original Cars exit=$rc"
           exit "$rc"
