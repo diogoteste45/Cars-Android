@@ -373,6 +373,15 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
                 const auto next = std::upper_bound(intervals.begin(), intervals.end(), ip,
                     [](auto address, const auto& range) { return address < range.first; });
                 const auto end = (next - 1)->second;
+                if (std::uint64_t(ip) + 5 <= end && memory[ip] == 0xe8) {
+                    const auto next_ip = ip + 5u;
+                    const auto target = next_ip + cars_load32(memory, ip + 1u);
+                    const auto stack = ctx.esp - 4u;
+                    cars_store32(memory, stack, next_ip);
+                    ctx.esp = stack;
+                    ctx.eip_atual = target;
+                    return;
+                }
                 if (memory[ip] == 0x90) {
                     ++ctx.eip_atual;
                     return;
