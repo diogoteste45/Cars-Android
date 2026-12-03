@@ -150,7 +150,18 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             if(const int reason=requested_stop.load()){std::cerr<<"[STOP] cancelled before start reason="<<reason<<"\n";return env->NewStringUTF("Execution cancelled before start");}
             setenv("CARS_TRACE","1",1);
             unsetenv("CARS_CPU_UNICORN");
+            unsetenv("CARS_CPU_INTERPRETER");
+            unsetenv("CARS_DYNAMIC_GENERATIONS");
+#ifdef CARS_DYNAMIC_DIAGNOSTICS
+            const auto audit = dir + "/cars-dynamic.tsv";
+            if (access(audit.c_str(), R_OK) != 0) throw std::runtime_error("Dynamic audit file unavailable");
+            if (setenv("CARS_DYNAMIC_GENERATIONS", audit.c_str(), 1) != 0 ||
+                setenv("CARS_CPU_INTERPRETER", "1", 1) != 0)
+                throw std::runtime_error("Could not configure dynamic interpreter");
+            std::cerr << "[CPU] ARM64 AOT + direct-context x86 interpreter\n";
+#else
             std::cerr<<"[CPU] Static ARM64 AOT; no CPU emulator fallback\n";
+#endif
             const auto graphics=utf(env,backend);
             if(graphics!="modern"&&graphics!="legacy")throw std::runtime_error("Invalid graphics backend");
             for(const char* k:{"CARS_VERIFY","CARS_VERIFY_TRIANGLE","CARS_VERIFY_INDEXED_QUAD","CARS_EXPECT_FRAMES","CARS_EXPECT_MUL"})unsetenv(k);
