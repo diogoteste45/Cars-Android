@@ -158,6 +158,17 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
         if (ops[1].type != ZYDIS_OPERAND_TYPE_MEMORY) return false;
         write(ops[0], address(ops[1], false));
         break;
+    case ZYDIS_MNEMONIC_CLC: ctx.cf = 0; break;
+    case ZYDIS_MNEMONIC_STC: ctx.cf = 1; break;
+    case ZYDIS_MNEMONIC_CMC: ctx.cf = !ctx.cf; break;
+    case ZYDIS_MNEMONIC_CLD: ctx.df = 0; break;
+    case ZYDIS_MNEMONIC_STD: ctx.df = 1; break;
+    case ZYDIS_MNEMONIC_LAHF:
+        ctx.eax = (ctx.eax & 0xffff00ffu) | ((cars_flags(ctx) & 0xd7u) << 8);
+        break;
+    case ZYDIS_MNEMONIC_SAHF:
+        cars_set_status_flags(ctx, ctx.eax >> 8);
+        break;
     case ZYDIS_MNEMONIC_PUSHF:
     case ZYDIS_MNEMONIC_PUSHFD: {
         const unsigned bytes = ins.mnemonic == ZYDIS_MNEMONIC_PUSHFD ? 4 : 2;
@@ -295,10 +306,14 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
         write(ops[0], conditional(ins.mnemonic) ? 1u : 0u);
         break;
     case ZYDIS_MNEMONIC_ADD:
+    case ZYDIS_MNEMONIC_ADC:
     case ZYDIS_MNEMONIC_SUB:
+    case ZYDIS_MNEMONIC_SBB:
     case ZYDIS_MNEMONIC_CMP: {
         const auto left = read(ops[0]), right = read(ops[1]);
-        const auto result = cars_arit_n(ctx, left, right, ops[0].size, ins.mnemonic != ZYDIS_MNEMONIC_ADD);
+        const bool sub = ins.mnemonic != ZYDIS_MNEMONIC_ADD && ins.mnemonic != ZYDIS_MNEMONIC_ADC;
+        const bool carry = ins.mnemonic == ZYDIS_MNEMONIC_ADC || ins.mnemonic == ZYDIS_MNEMONIC_SBB;
+        const auto result = cars_arit_n(ctx, left, right, ops[0].size, sub, carry);
         if (ins.mnemonic != ZYDIS_MNEMONIC_CMP) write(ops[0], result);
         break;
     }
@@ -923,7 +938,12 @@ int main(int argc, char** argv) {
         if (!step_decoded_x86(ctx, nullptr, ctx.eip_atual, ins, ops) ||
             ctx.eax != 8 || !ctx.zf || ctx.eip_atual != 10)
             return 1;
-        std::cout << "[SELF-TEST] XCHG, DEC, SHR and CMOVG passed\n";
+        const std::uint8_t clc = 0xf8;
+        if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, &clc, 1, &ins, ops)) ||
+            !step_decoded_x86(ctx, nullptr, ctx.eip_atual, ins, ops) || ctx.cf ||
+            !ctx.zf || ctx.eip_atual != 11)
+            return 1;
+        std::cout << "[SELF-TEST] XCHG, DEC, SHR, CMOVG and CLC passed\n";
         return 0;
     }
 #endif
