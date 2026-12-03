@@ -37,7 +37,8 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
     const auto next = ip + ins.length;
     const auto trap = [&](const char* message) { x86_trap(ctx, ip, message); };
     const bool locked = (ins.attributes & ZYDIS_ATTRIB_HAS_LOCK) != 0;
-    if (locked && ins.mnemonic != ZYDIS_MNEMONIC_INC && ins.mnemonic != ZYDIS_MNEMONIC_DEC)
+    if (locked && ins.mnemonic != ZYDIS_MNEMONIC_INC && ins.mnemonic != ZYDIS_MNEMONIC_DEC &&
+        ins.mnemonic != ZYDIS_MNEMONIC_XCHG)
         return false;
     const auto reg = [&](ZydisRegister r) -> u32& {
         switch (ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LEGACY_32, r)) {
@@ -105,6 +106,27 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
         return value;
     };
     switch (ins.mnemonic) {
+    case ZYDIS_MNEMONIC_XCHG: {
+        const auto width = ops[0].size;
+        if (width != ops[1].size || (width != 8 && width != 16 && width != 32)) return false;
+        if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+            const auto left = read(ops[0]);
+            const auto right = read(ops[1]);
+            write(ops[0], right);
+            write(ops[1], left);
+            break;
+        }
+        const auto& mem = ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY ? ops[0] : ops[1];
+        const auto& other = ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY ? ops[1] : ops[0];
+        if (mem.type != ZYDIS_OPERAND_TYPE_MEMORY || other.type != ZYDIS_OPERAND_TYPE_REGISTER) return false;
+        const auto p = address(mem, true);
+        check_memory(p, width / 8);
+        const auto value = read(other);
+        const auto previous = cars_atomic_update(ctx, memory, p, width / 8,
+            [value](u32) { return value; });
+        write(other, previous);
+        break;
+    }
     case ZYDIS_MNEMONIC_MOV:
     case ZYDIS_MNEMONIC_MOVZX:
         write(ops[0], read(ops[1]));
@@ -762,6 +784,28 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
 
 #if !defined(__ANDROID__) && !defined(CARS_RUNNER_NO_MAIN)
 int main(int argc, char** argv) {
+#ifdef CARS_DYNAMIC_DIAGNOSTICS
+    if (argc == 2 && std::string_view(argv[1]) == "--test-own-interpreter") {
+        ZydisDecoder decoder;
+        if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32)))
+            return 1;
+        X86Context ctx{};
+        ctx.eax = 17;
+        ctx.ecx = 2;
+        ctx.cf = 1;
+        const std::uint8_t instructions[]{0x91, 0x48}; // XCHG EAX,ECX; DEC EAX
+        for (const auto byte : instructions) {
+            ZydisDecodedInstruction ins;
+            ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
+            if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, &byte, 1, &ins, ops)) ||
+                !step_decoded_x86(ctx, nullptr, ctx.eip_atual, ins, ops)) return 1;
+        }
+        if (ctx.eax != 1 || ctx.ecx != 17 || ctx.cf != 1 || ctx.zf || ctx.eip_atual != 2)
+            return 1;
+        std::cout << "[SELF-TEST] XCHG and DEC passed\n";
+        return 0;
+    }
+#endif
     const bool lenient = argc == 4 && std::string_view(argv[3]) == "--lenient-imports";
     if (lenient) {
         const auto actions = std::getenv("GITHUB_ACTIONS");
