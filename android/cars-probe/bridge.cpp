@@ -141,7 +141,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_requestStop(JNIEnv*,jobject,
     lifecycle_cv.notify_all();
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject,jstring input,jstring logfile,jobject surface,jstring libdir,jstring driverdir,jstring mode,jstring diagdir,jstring backend) {
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject,jstring input,jstring logfile,jobject surface,jstring libdir,jstring driverdir,jstring mode,jstring diagdir,jstring backend,jboolean own_interpreter) {
     std::lock_guard guard(runtime_mutex);
     try{
         auto path=utf(env,input),dir=utf(env,diagdir),libs=utf(env,libdir),driver=utf(env,driverdir),selection=utf(env,mode);
@@ -152,16 +152,20 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             unsetenv("CARS_CPU_UNICORN");
             unsetenv("CARS_CPU_INTERPRETER");
             unsetenv("CARS_DYNAMIC_GENERATIONS");
+            if (own_interpreter) {
 #ifdef CARS_DYNAMIC_DIAGNOSTICS
-            const auto audit = dir + "/cars-dynamic.tsv";
-            if (access(audit.c_str(), R_OK) != 0) throw std::runtime_error("Dynamic audit file unavailable");
-            if (setenv("CARS_DYNAMIC_GENERATIONS", audit.c_str(), 1) != 0 ||
-                setenv("CARS_CPU_INTERPRETER", "1", 1) != 0)
-                throw std::runtime_error("Could not configure dynamic interpreter");
-            std::cerr << "[CPU] ARM64 AOT + direct-context x86 interpreter\n";
+                const auto audit = dir + "/cars-dynamic.tsv";
+                if (access(audit.c_str(), R_OK) != 0) throw std::runtime_error("Dynamic audit file unavailable");
+                if (setenv("CARS_DYNAMIC_GENERATIONS", audit.c_str(), 1) != 0 ||
+                    setenv("CARS_CPU_INTERPRETER", "1", 1) != 0)
+                    throw std::runtime_error("Could not configure dynamic interpreter");
+                std::cerr << "[CPU] ARM64 AOT + direct-context x86 interpreter\n";
 #else
-            std::cerr<<"[CPU] Static ARM64 AOT; no CPU emulator fallback\n";
+                throw std::runtime_error("Dynamic interpreter is unavailable in this build");
 #endif
+            } else {
+                std::cerr<<"[CPU] Static ARM64 AOT\n";
+            }
             const auto graphics=utf(env,backend);
             if(graphics!="modern"&&graphics!="legacy")throw std::runtime_error("Invalid graphics backend");
             for(const char* k:{"CARS_VERIFY","CARS_VERIFY_TRIANGLE","CARS_VERIFY_INDEXED_QUAD","CARS_EXPECT_FRAMES","CARS_EXPECT_MUL"})unsetenv(k);
