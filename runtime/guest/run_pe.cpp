@@ -233,6 +233,10 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
         if (ops[1].type != ZYDIS_OPERAND_TYPE_MEMORY) return false;
         write(ops[0], address(ops[1], false));
         break;
+    case ZYDIS_MNEMONIC_FPREM:
+    case ZYDIS_MNEMONIC_FPREM1:
+        cars_x87_remainder(ctx, ins.mnemonic == ZYDIS_MNEMONIC_FPREM1);
+        break;
     case ZYDIS_MNEMONIC_CLC: ctx.cf = 0; break;
     case ZYDIS_MNEMONIC_STC: ctx.cf = 1; break;
     case ZYDIS_MNEMONIC_CMC: ctx.cf = !ctx.cf; break;
@@ -1073,7 +1077,20 @@ int main(int argc, char** argv) {
             !step_decoded_x86(ctx, nullptr, ctx.eip_atual, ins, ops) ||
             ctx.eax != static_cast<std::uint32_t>(-12) || ctx.cf || ctx.of || ctx.eip_atual != 18)
             return 1;
-        std::cout << "[SELF-TEST] XCHG, DEC, SHR, CMOVG, CLC, MOVSD and IMUL passed\n";
+        const std::uint8_t fprem[]{0xd9, 0xf8};
+        cars_x87_set(ctx, 0, cars_x87_from_double(-17.0));
+        cars_x87_set(ctx, 1, cars_x87_from_double(3.0));
+        if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, fprem, sizeof fprem, &ins, ops)) ||
+            !step_decoded_x86(ctx, nullptr, ctx.eip_atual, ins, ops) ||
+            cars_x87_to_double(cars_x87_get(ctx, 0)) != -2.0 ||
+            (ctx.x87_status & 0x4700u) != 0x0300u || ctx.eip_atual != 20)
+            return 1;
+        cars_x87_set(ctx, 0, cars_x87_from_double(10.5));
+        cars_x87_remainder(ctx, true);
+        if (cars_x87_to_double(cars_x87_get(ctx, 0)) != -1.5 ||
+            (ctx.x87_status & 0x4700u) != 0x0100u)
+            return 1;
+        std::cout << "[SELF-TEST] XCHG, DEC, SHR, CMOVG, CLC, MOVSD, IMUL and FPREM passed\n";
         return 0;
     }
 #endif
