@@ -343,6 +343,45 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         }
         const bool mixed = !table->diagnostic_regions.empty();
 #endif
+        if (!emulate && std::getenv("CARS_CPU_INTERPRETER")) {
+            const char* path = std::getenv("CARS_DYNAMIC_GENERATIONS");
+            if (!path) throw std::runtime_error("CARS_CPU_INTERPRETER requires CARS_DYNAMIC_GENERATIONS");
+            auto& ranges = table->dynamic_ranges;
+            for (const auto& section : rt.code_regions)
+                if (section.name == "fixed") ranges.emplace_back(section.first, section.end);
+            for (const auto& [start, end] : cars::read_dynamic_generation_ranges(path)) {
+                const auto belongs = std::any_of(rt.code_regions.begin(), rt.code_regions.end(),
+                    [start, end](const auto& section) { return start >= section.first && end <= section.end; });
+                if (belongs) ranges.emplace_back(start, end);
+            }
+            if (ranges.empty()) throw std::runtime_error("No dynamic guest ranges");
+            std::sort(ranges.begin(), ranges.end());
+            auto output = ranges.begin();
+            for (const auto& range : ranges) {
+                if (output != ranges.begin() && range.first <= (output - 1)->second)
+                    (output - 1)->second = std::max((output - 1)->second, range.second);
+                else *output++ = range;
+            }
+            ranges.erase(output, ranges.end());
+            table->dynamic_handler = [](X86Context& ctx, std::uint8_t* memory) {
+                const auto ip = ctx.indirect_target;
+                ctx.eip_atual = ip;
+                const auto& intervals = ctx.dispatch->dynamic_ranges;
+                const auto next = std::upper_bound(intervals.begin(), intervals.end(), ip,
+                    [](auto address, const auto& range) { return address < range.first; });
+                const auto end = (next - 1)->second;
+                if (memory[ip] == 0x90) {
+                    ++ctx.eip_atual;
+                    return;
+                }
+                if (std::uint64_t(ip) + 2 <= end && memory[ip] == 0xd9 && memory[ip + 1] == 0xfa) {
+                    cars_x87_sqrt(ctx);
+                    ctx.eip_atual += 2;
+                    return;
+                }
+                x86_trap(ctx, ip, "instruction outside the dynamic interpreter subset");
+            };
+        }
         rt.table = table.get();
         rt.unicorn_execution=emulate;
 
