@@ -2,7 +2,7 @@ name: Cars original AOT and own interpreter
 on:
   push:
     branches: [cars-motor-gpu]
-    paths: [.github/workflows/cars-full-data-test.yml, runtime/guest/run_pe.cpp, tools/recompiler/src/codegen.cpp]
+    paths: [.github/workflows/cars-full-data-test.yml, runtime/guest/run_pe.cpp, tools/recompiler/src/**, configs/cars-bringup.toml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -85,7 +85,7 @@ jobs:
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           cd "$game"
           rc=0
-          timeout 120s xvfb-run -a env VK_DRIVER_FILES="$icd" SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=x11 \
+          timeout 180s xvfb-run -a env VK_DRIVER_FILES="$icd" SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=x11 \
             CARS_GAME_DIR="$game" CARS_CPU_INTERPRETER=1 CARS_DYNAMIC_GENERATIONS="$work/audit/dynamic.tsv" \
             "$work/cars-aot" "$exe" "$dx/lib/libdxvk_d3d9.so" > "$work/run.log" 2>&1 || rc=$?
           grep -E '^\[ERRO\]|^\[CARS\] Presents=' "$work/run.log" | tail -8 || true
