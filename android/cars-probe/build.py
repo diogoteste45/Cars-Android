@@ -98,6 +98,7 @@ def main():
         '-DCARS_GENERATED_DIR=' + str(gen), '-DCMAKE_BUILD_TYPE=Release',
         '-DCARS_DXVK_SOURCE=' + str(a.dxvk_source.resolve()),
         '-DCARS_FFMPEG_DIR=' + str(ffmpeg.resolve()),
+        '-DCARS_OWN_INTERPRETER=' + ('ON' if a.private_game else 'OFF'),
         '-DCARS_AOT_ONLY=ON', '-DCARS_ENABLE_UNICORN=OFF', '-DCARS_UNICORN_ONLY=OFF', '-DCARS_UNICORN_SOURCE=')
     run('cmake', '--build', out / 'native', '--parallel', a.jobs)
     classes, payload = out / 'classes', out / 'payload'
@@ -111,7 +112,8 @@ def main():
     source = out / 'BuildInput.java'
     source.write_text('package org.contatg.carsrecomp.carsprobe; final class BuildInput {'
                       'static final String SHA256="' + digest + '";'
-                      'static final boolean AOT=' + str(a.aot).lower() + ';}', encoding='utf-8')
+                      'static final boolean AOT=' + str(a.aot).lower() + ';'
+                      'static final boolean OWN_INTERPRETER=' + str(a.private_game).lower() + ';}', encoding='utf-8')
     java_sources = [*sorted((root / 'android/cars-probe').glob('*.java')), source]
     jar = a.android_jar.resolve()
     if a.ecj:
@@ -135,6 +137,8 @@ def main():
             p.error('Biblioteca gráfica ausente: ' + str(source))
         shutil.copyfile(source, lib.parent / source.name)
     shutil.copytree(a.graphics_assets, payload / 'assets', dirs_exist_ok=True)
+    if a.private_game:
+        shutil.copyfile(a.dynamic_generations, payload / 'assets/cars-dynamic.tsv')
     for name in ('avformat', 'avcodec', 'swscale', 'swresample', 'avutil'):
         source = ffmpeg / 'lib' / ('lib' + name + '.so')
         shutil.copyfile(source, lib.parent / source.name)
