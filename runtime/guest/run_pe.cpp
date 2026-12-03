@@ -105,6 +105,29 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
         ctx.esp += 4u;
         return value;
     };
+    const auto conditional = [&](ZydisMnemonic mnemonic) -> bool {
+        switch (mnemonic) {
+        case ZYDIS_MNEMONIC_JB: case ZYDIS_MNEMONIC_CMOVB: case ZYDIS_MNEMONIC_SETB: return ctx.cf;
+        case ZYDIS_MNEMONIC_JNB: case ZYDIS_MNEMONIC_CMOVNB: case ZYDIS_MNEMONIC_SETNB: return !ctx.cf;
+        case ZYDIS_MNEMONIC_JBE: case ZYDIS_MNEMONIC_CMOVBE: case ZYDIS_MNEMONIC_SETBE: return ctx.cf || ctx.zf;
+        case ZYDIS_MNEMONIC_JNBE: case ZYDIS_MNEMONIC_CMOVNBE: case ZYDIS_MNEMONIC_SETNBE: return !ctx.cf && !ctx.zf;
+        case ZYDIS_MNEMONIC_JZ: case ZYDIS_MNEMONIC_CMOVZ: case ZYDIS_MNEMONIC_SETZ: return ctx.zf;
+        case ZYDIS_MNEMONIC_JNZ: case ZYDIS_MNEMONIC_CMOVNZ: case ZYDIS_MNEMONIC_SETNZ: return !ctx.zf;
+        case ZYDIS_MNEMONIC_JO: case ZYDIS_MNEMONIC_CMOVO: case ZYDIS_MNEMONIC_SETO: return ctx.of;
+        case ZYDIS_MNEMONIC_JNO: case ZYDIS_MNEMONIC_CMOVNO: case ZYDIS_MNEMONIC_SETNO: return !ctx.of;
+        case ZYDIS_MNEMONIC_JS: case ZYDIS_MNEMONIC_CMOVS: case ZYDIS_MNEMONIC_SETS: return ctx.sf;
+        case ZYDIS_MNEMONIC_JNS: case ZYDIS_MNEMONIC_CMOVNS: case ZYDIS_MNEMONIC_SETNS: return !ctx.sf;
+        case ZYDIS_MNEMONIC_JP: case ZYDIS_MNEMONIC_CMOVP: case ZYDIS_MNEMONIC_SETP: return ctx.pf;
+        case ZYDIS_MNEMONIC_JNP: case ZYDIS_MNEMONIC_CMOVNP: case ZYDIS_MNEMONIC_SETNP: return !ctx.pf;
+        case ZYDIS_MNEMONIC_JL: case ZYDIS_MNEMONIC_CMOVL: case ZYDIS_MNEMONIC_SETL: return ctx.sf != ctx.of;
+        case ZYDIS_MNEMONIC_JNL: case ZYDIS_MNEMONIC_CMOVNL: case ZYDIS_MNEMONIC_SETNL: return ctx.sf == ctx.of;
+        case ZYDIS_MNEMONIC_JLE: case ZYDIS_MNEMONIC_CMOVLE: case ZYDIS_MNEMONIC_SETLE: return ctx.zf || ctx.sf != ctx.of;
+        case ZYDIS_MNEMONIC_JNLE: case ZYDIS_MNEMONIC_CMOVNLE: case ZYDIS_MNEMONIC_SETNLE: return !ctx.zf && ctx.sf == ctx.of;
+        case ZYDIS_MNEMONIC_JCXZ: return (ctx.ecx & 0xffffu) == 0;
+        case ZYDIS_MNEMONIC_JECXZ: return ctx.ecx == 0;
+        default: return false;
+        }
+    };
     switch (ins.mnemonic) {
     case ZYDIS_MNEMONIC_XCHG: {
         const auto width = ops[0].size;
@@ -209,42 +232,68 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
         }
         break;
     }
-    case ZYDIS_MNEMONIC_JB: case ZYDIS_MNEMONIC_JNB:
-    case ZYDIS_MNEMONIC_JBE: case ZYDIS_MNEMONIC_JNBE:
-    case ZYDIS_MNEMONIC_JZ: case ZYDIS_MNEMONIC_JNZ:
-    case ZYDIS_MNEMONIC_JO: case ZYDIS_MNEMONIC_JNO:
-    case ZYDIS_MNEMONIC_JS: case ZYDIS_MNEMONIC_JNS:
-    case ZYDIS_MNEMONIC_JP: case ZYDIS_MNEMONIC_JNP:
-    case ZYDIS_MNEMONIC_JL: case ZYDIS_MNEMONIC_JNL:
-    case ZYDIS_MNEMONIC_JLE: case ZYDIS_MNEMONIC_JNLE:
-    case ZYDIS_MNEMONIC_JCXZ: case ZYDIS_MNEMONIC_JECXZ: {
+    case ZYDIS_MNEMONIC_JB:
+    case ZYDIS_MNEMONIC_JNB:
+    case ZYDIS_MNEMONIC_JBE:
+    case ZYDIS_MNEMONIC_JNBE:
+    case ZYDIS_MNEMONIC_JZ:
+    case ZYDIS_MNEMONIC_JNZ:
+    case ZYDIS_MNEMONIC_JO:
+    case ZYDIS_MNEMONIC_JNO:
+    case ZYDIS_MNEMONIC_JS:
+    case ZYDIS_MNEMONIC_JNS:
+    case ZYDIS_MNEMONIC_JP:
+    case ZYDIS_MNEMONIC_JNP:
+    case ZYDIS_MNEMONIC_JL:
+    case ZYDIS_MNEMONIC_JNL:
+    case ZYDIS_MNEMONIC_JLE:
+    case ZYDIS_MNEMONIC_JNLE:
+    case ZYDIS_MNEMONIC_JCXZ:
+    case ZYDIS_MNEMONIC_JECXZ:
         if (ins.operand_width != 32 || ops[0].type != ZYDIS_OPERAND_TYPE_IMMEDIATE ||
             !ops[0].imm.is_relative) return false;
-        bool taken = false;
-        switch (ins.mnemonic) {
-        case ZYDIS_MNEMONIC_JB: taken = ctx.cf; break;
-        case ZYDIS_MNEMONIC_JNB: taken = !ctx.cf; break;
-        case ZYDIS_MNEMONIC_JBE: taken = ctx.cf || ctx.zf; break;
-        case ZYDIS_MNEMONIC_JNBE: taken = !ctx.cf && !ctx.zf; break;
-        case ZYDIS_MNEMONIC_JZ: taken = ctx.zf; break;
-        case ZYDIS_MNEMONIC_JNZ: taken = !ctx.zf; break;
-        case ZYDIS_MNEMONIC_JO: taken = ctx.of; break;
-        case ZYDIS_MNEMONIC_JNO: taken = !ctx.of; break;
-        case ZYDIS_MNEMONIC_JS: taken = ctx.sf; break;
-        case ZYDIS_MNEMONIC_JNS: taken = !ctx.sf; break;
-        case ZYDIS_MNEMONIC_JP: taken = ctx.pf; break;
-        case ZYDIS_MNEMONIC_JNP: taken = !ctx.pf; break;
-        case ZYDIS_MNEMONIC_JL: taken = ctx.sf != ctx.of; break;
-        case ZYDIS_MNEMONIC_JNL: taken = ctx.sf == ctx.of; break;
-        case ZYDIS_MNEMONIC_JLE: taken = ctx.zf || ctx.sf != ctx.of; break;
-        case ZYDIS_MNEMONIC_JNLE: taken = !ctx.zf && ctx.sf == ctx.of; break;
-        case ZYDIS_MNEMONIC_JCXZ: taken = (ctx.ecx & 0xffffu) == 0; break;
-        case ZYDIS_MNEMONIC_JECXZ: taken = ctx.ecx == 0; break;
-        default: return false;
-        }
-        ctx.eip_atual = taken ? next + read(ops[0]) : next;
+        ctx.eip_atual = conditional(ins.mnemonic) ? next + read(ops[0]) : next;
         return true;
+    case ZYDIS_MNEMONIC_CMOVB:
+    case ZYDIS_MNEMONIC_CMOVNB:
+    case ZYDIS_MNEMONIC_CMOVBE:
+    case ZYDIS_MNEMONIC_CMOVNBE:
+    case ZYDIS_MNEMONIC_CMOVZ:
+    case ZYDIS_MNEMONIC_CMOVNZ:
+    case ZYDIS_MNEMONIC_CMOVO:
+    case ZYDIS_MNEMONIC_CMOVNO:
+    case ZYDIS_MNEMONIC_CMOVS:
+    case ZYDIS_MNEMONIC_CMOVNS:
+    case ZYDIS_MNEMONIC_CMOVP:
+    case ZYDIS_MNEMONIC_CMOVNP:
+    case ZYDIS_MNEMONIC_CMOVL:
+    case ZYDIS_MNEMONIC_CMOVNL:
+    case ZYDIS_MNEMONIC_CMOVLE:
+    case ZYDIS_MNEMONIC_CMOVNLE:
+    {
+        if (ops[0].size != 16 && ops[0].size != 32) return false;
+        const auto source = read(ops[1]); // A memory operand is read even if the move is not taken.
+        if (conditional(ins.mnemonic)) write(ops[0], source);
+        break;
     }
+    case ZYDIS_MNEMONIC_SETB:
+    case ZYDIS_MNEMONIC_SETNB:
+    case ZYDIS_MNEMONIC_SETBE:
+    case ZYDIS_MNEMONIC_SETNBE:
+    case ZYDIS_MNEMONIC_SETZ:
+    case ZYDIS_MNEMONIC_SETNZ:
+    case ZYDIS_MNEMONIC_SETO:
+    case ZYDIS_MNEMONIC_SETNO:
+    case ZYDIS_MNEMONIC_SETS:
+    case ZYDIS_MNEMONIC_SETNS:
+    case ZYDIS_MNEMONIC_SETP:
+    case ZYDIS_MNEMONIC_SETNP:
+    case ZYDIS_MNEMONIC_SETL:
+    case ZYDIS_MNEMONIC_SETNL:
+    case ZYDIS_MNEMONIC_SETLE:
+    case ZYDIS_MNEMONIC_SETNLE:
+        write(ops[0], conditional(ins.mnemonic) ? 1u : 0u);
+        break;
     case ZYDIS_MNEMONIC_ADD:
     case ZYDIS_MNEMONIC_SUB:
     case ZYDIS_MNEMONIC_CMP: {
@@ -864,7 +913,17 @@ int main(int argc, char** argv) {
             !step_decoded_x86(ctx, nullptr, ctx.eip_atual, ins, ops) ||
             ctx.ecx != 8 || ctx.cf != 1 || ctx.of || ctx.zf || ctx.eip_atual != 4)
             return 1;
-        std::cout << "[SELF-TEST] XCHG, DEC and SHR passed\n";
+        const std::uint8_t cmov[]{0x0f, 0x4f, 0xc1}; // CMOVG EAX, ECX
+        if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, cmov, sizeof cmov, &ins, ops)) ||
+            !step_decoded_x86(ctx, nullptr, ctx.eip_atual, ins, ops) ||
+            ctx.eax != 8 || ctx.ecx != 8 || ctx.cf != 1 || ctx.eip_atual != 7)
+            return 1;
+        ctx.zf = 1;
+        ctx.ecx = 6;
+        if (!step_decoded_x86(ctx, nullptr, ctx.eip_atual, ins, ops) ||
+            ctx.eax != 8 || !ctx.zf || ctx.eip_atual != 10)
+            return 1;
+        std::cout << "[SELF-TEST] XCHG, DEC, SHR and CMOVG passed\n";
         return 0;
     }
 #endif
