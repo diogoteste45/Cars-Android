@@ -926,7 +926,9 @@ inline void cars_x87_remainder(X86Context& c, bool nearest) {
  if(invalid_encoding(numerator)||invalid_encoding(divisor)){indefinite();return;}
  if(a_nan||b_nan){
   if((a_nan&&!(numerator.sig&quiet))||(b_nan&&!(divisor.sig&quiet))) cars_x87_raise(c,1);
-  auto result=(!b_nan||(a_nan&&numerator.sig>=divisor.sig))?numerator:divisor;
+  const bool prefer_numerator=numerator.sig>divisor.sig||
+    (numerator.sig==divisor.sig&&numerator.exp<=divisor.exp);
+  auto result=(!b_nan||(a_nan&&prefer_numerator))?numerator:divisor;
   cars_x87_set(c,0,cars_x87_from_raw(result.sig|quiet,result.exp));
   return;
  }
