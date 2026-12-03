@@ -98,7 +98,7 @@ def main():
         '-DCARS_GENERATED_DIR=' + str(gen), '-DCMAKE_BUILD_TYPE=Release',
         '-DCARS_DXVK_SOURCE=' + str(a.dxvk_source.resolve()),
         '-DCARS_FFMPEG_DIR=' + str(ffmpeg.resolve()),
-        '-DCARS_OWN_INTERPRETER=' + ('ON' if a.private_game else 'OFF'),
+        '-DCARS_OWN_INTERPRETER=ON',
         '-DCARS_AOT_ONLY=ON', '-DCARS_ENABLE_UNICORN=OFF', '-DCARS_UNICORN_ONLY=OFF', '-DCARS_UNICORN_SOURCE=')
     run('cmake', '--build', out / 'native', '--parallel', a.jobs)
     classes, payload = out / 'classes', out / 'payload'
