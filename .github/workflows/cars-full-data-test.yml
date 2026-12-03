@@ -58,6 +58,10 @@ jobs:
           destination="${destination:-$game/Data}"
           mkdir -p "$destination"
           cp -a "$(dirname "$data")/." "$destination/"
+          if [[ "$destination" != "$game/data" ]]; then
+            ln -s -- "$(basename "$destination")" "$game/data"
+          fi
+          test -d "$game/data"
           cmake -S . -B "$work/build" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$work/build" --target carsrecomp --parallel 2
           "$work/build/carsrecomp" --emit "$exe" configs/cars-bringup.toml "$work/report.json" "$work/gen" \
