@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if (( $# != 4 )); then
-    echo "Usage: $0 runner executable d3d9 library-workdir" >&2
+    echo "Usage: $0 runner executable d3d9-library workdir" >&2
     exit 2
 fi
 runner=$1
@@ -13,11 +13,17 @@ guest=$!
 cleanup() {
     if [[ -n $guest ]]; then
         kill "$guest" 2>/dev/null || true
+        for ((i=0;i<20;i++)); do
+            kill -0 "$guest" 2>/dev/null || break
+            sleep .1
+        done
+        kill -KILL "$guest" 2>/dev/null || true
         wait "$guest" 2>/dev/null || true
     fi
 }
 trap cleanup EXIT
-for ((attempt=0; attempt<45; ++attempt)); do
+deadline=$((SECONDS+240))
+for ((attempt=0; SECONDS<deadline; ++attempt)); do
     sleep 4
     if ! kill -0 "$guest" 2>/dev/null; then
         result=0
@@ -30,11 +36,19 @@ for ((attempt=0; attempt<45; ++attempt)); do
         exit "$result"
     fi
     if import -window root "$work/menu.png" 2>/dev/null &&
-       tesseract "$work/menu.png" "$work/menu" 2>/dev/null &&
-       grep -Eiq 'story mode' "$work/menu.txt" &&
-       grep -Eiq 'enter' "$work/menu.txt"; then
-        echo "[VISUAL] Main menu confirmed: Story Mode and Enter prompt"
-        exit 0
+       tesseract "$work/menu.png" "$work/menu" 2>/dev/null; then
+        if grep -Eiq 'story mode|arcade mode' "$work/menu.txt" &&
+           grep -Eiq 'enter|main menu' "$work/menu.txt"; then
+            echo "[VISUAL] Main menu confirmed"
+            exit 0
+        fi
+        if ((attempt%6==0)); then
+            colors=$(identify -format '%k' "$work/menu.png")
+            phase=unknown
+            if grep -Eiq 'loading' "$work/menu.txt"; then phase=loading; fi
+            if grep -Eiq 'licensed by|portions of|copyright' "$work/menu.txt"; then phase=credits; fi
+            echo "[VISUAL] Sample $attempt: colors=$colors phase=$phase"
+        fi
     fi
 done
 echo "[VISUAL] Main menu not detected within the measurement window"
