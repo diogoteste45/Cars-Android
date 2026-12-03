@@ -198,6 +198,7 @@ bool emit_x87_extra(std::ostream& out,const ZydisDecodedInstruction& ins,const Z
      <<st(ops[0])<<"u) & 7u)));\n";
   return true;
  }
+ if(m=="fprem"||m=="fprem1"){out<<"  cars_x87_remainder(ctx,"<<(m=="fprem1"?"true":"false")<<");\n";return true;}
  if(m=="fxam"){out<<"  cars_x87_examine(ctx);\n";return true;}
  const std::string fi="|fiadd|fimul|fisub|fisubr|fidiv|fidivr|ficom|ficomp|";
  if(fi.find("|"+m+"|")!=std::string::npos&&n==1&&(ops[0].size==16||ops[0].size==32)){
@@ -905,6 +906,91 @@ inline void cars_x87_sqrt(X86Context& c) {
 #else
  x86_trap(c,c.eip_atual,"FSQRT x87 de 80 bits indisponível");
 #endif
+}
+// Integer reduction on the ext80 significands keeps FPREM independent of host precision.
+inline void cars_x87_remainder(X86Context& c, bool nearest) {
+ auto numerator=cars_x87_raw(cars_x87_get(c,0));
+ auto divisor=cars_x87_raw(cars_x87_get(c,1));
+ constexpr std::uint64_t integer=1ull<<63, quiet=1ull<<62;
+ const auto sign=std::uint16_t(numerator.exp&0x8000u);
+ const auto a_exp=numerator.exp&0x7fffu, b_exp=divisor.exp&0x7fffu;
+ const auto invalid_encoding=[=](CarsExt80Raw raw) {
+  return (raw.exp&0x7fffu) && !(raw.sig&integer);
+ };
+ const bool a_nan=a_exp==0x7fffu && numerator.sig!=integer;
+ const bool b_nan=b_exp==0x7fffu && divisor.sig!=integer;
+ const auto indefinite=[&] {
+  cars_x87_raise(c,1);
+  cars_x87_set(c,0,cars_x87_from_raw(integer|quiet,0xffffu));
+ };
+ if(invalid_encoding(numerator)||invalid_encoding(divisor)){indefinite();return;}
+ if(a_nan||b_nan){
+  if((a_nan&&!(numerator.sig&quiet))||(b_nan&&!(divisor.sig&quiet))) cars_x87_raise(c,1);
+  auto result=(!b_nan||(a_nan&&numerator.sig>=divisor.sig))?numerator:divisor;
+  cars_x87_set(c,0,cars_x87_from_raw(result.sig|quiet,result.exp));
+  return;
+ }
+ if(a_exp==0x7fffu||!divisor.sig){indefinite();return;}
+ const auto denormal=[=](CarsExt80Raw raw) {
+  return !(raw.exp&0x7fffu)&&raw.sig&&!(raw.sig&integer);
+ };
+ if(denormal(numerator)||denormal(divisor)) cars_x87_raise(c,2);
+ const auto set_conditions=[&](unsigned quotient) {
+  c.x87_status=std::uint16_t((c.x87_status&~0x4700u)|
+    ((quotient&4u)?0x0100u:0u)|((quotient&2u)?0x4000u:0u)|((quotient&1u)?0x0200u:0u));
+ };
+ if(!numerator.sig||b_exp==0x7fffu){set_conditions(0);return;}
+ const auto normalize=[](CarsExt80Raw& raw)->int {
+  const unsigned zeros=std::countl_zero(raw.sig);
+  raw.sig<<=zeros;
+  return int(std::max<unsigned>(raw.exp&0x7fffu,1))-int(zeros);
+ };
+ const int ea=normalize(numerator), eb=normalize(divisor), difference=ea-eb;
+ unsigned quotient=0;
+ auto remainder=numerator.sig;
+ auto exponent=ea;
+ auto result_sign=sign;
+ if(difference>=0){
+  const bool partial=difference>=64;
+  const int digits=partial?32+(difference%32):difference;
+  exponent=ea-digits;
+  if(remainder>=divisor.sig){remainder-=divisor.sig;quotient=1;}
+  for(int bit=0;bit<digits;++bit){
+   quotient=(quotient<<1)&7u;
+   if(remainder>=divisor.sig-remainder){remainder-=divisor.sig-remainder;quotient|=1;}
+   else remainder+=remainder;
+  }
+  if(partial) c.x87_status|=0x0400u;
+  else {
+   if(nearest && (remainder>divisor.sig-remainder ||
+      (remainder==divisor.sig-remainder&&(quotient&1u)))){
+    remainder=divisor.sig-remainder;
+    result_sign^=0x8000u;
+    ++quotient;
+   }
+   set_conditions(quotient);
+  }
+ }else{
+  if(nearest&&difference==-1&&numerator.sig>divisor.sig){
+   remainder=divisor.sig-(numerator.sig-divisor.sig);
+   result_sign^=0x8000u;
+   quotient=1;
+  }
+  set_conditions(quotient);
+ }
+ if(!remainder){
+  cars_x87_set(c,0,cars_x87_from_raw(0,result_sign));
+  return;
+ }
+ const unsigned zeros=std::countl_zero(remainder);
+ remainder<<=zeros;
+ exponent-=int(zeros);
+ if(exponent<=0){
+  const auto shift=1-exponent;
+  remainder=shift<64?remainder>>shift:0;
+  exponent=0;
+ }
+ cars_x87_set(c,0,cars_x87_from_raw(remainder,std::uint16_t(result_sign|exponent)));
 }
 inline void cars_x87_compare(X86Context& c,CarsX87Value right,bool unordered=false) {
  CarsX87Host host(c);
