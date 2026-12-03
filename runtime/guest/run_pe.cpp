@@ -133,6 +133,51 @@ bool step_decoded_x86(X86Context& ctx, std::uint8_t* memory, std::uint32_t ip,
         ctx.eip_atual = pop();
         if (ins.operand_count_visible == 1) ctx.esp += read(ops[0]);
         return true;
+    case ZYDIS_MNEMONIC_INC:
+    case ZYDIS_MNEMONIC_DEC: {
+        const auto carry = ctx.cf;
+        const auto value = read(ops[0]);
+        const auto result = cars_arit_n(ctx, value, 1, ops[0].size, ins.mnemonic == ZYDIS_MNEMONIC_DEC);
+        ctx.cf = carry;
+        write(ops[0], result);
+        break;
+    }
+    case ZYDIS_MNEMONIC_JB: case ZYDIS_MNEMONIC_JNB:
+    case ZYDIS_MNEMONIC_JBE: case ZYDIS_MNEMONIC_JNBE:
+    case ZYDIS_MNEMONIC_JZ: case ZYDIS_MNEMONIC_JNZ:
+    case ZYDIS_MNEMONIC_JO: case ZYDIS_MNEMONIC_JNO:
+    case ZYDIS_MNEMONIC_JS: case ZYDIS_MNEMONIC_JNS:
+    case ZYDIS_MNEMONIC_JP: case ZYDIS_MNEMONIC_JNP:
+    case ZYDIS_MNEMONIC_JL: case ZYDIS_MNEMONIC_JNL:
+    case ZYDIS_MNEMONIC_JLE: case ZYDIS_MNEMONIC_JNLE:
+    case ZYDIS_MNEMONIC_JCXZ: case ZYDIS_MNEMONIC_JECXZ: {
+        if (ins.operand_width != 32 || ops[0].type != ZYDIS_OPERAND_TYPE_IMMEDIATE ||
+            !ops[0].imm.is_relative) return false;
+        bool taken = false;
+        switch (ins.mnemonic) {
+        case ZYDIS_MNEMONIC_JB: taken = ctx.cf; break;
+        case ZYDIS_MNEMONIC_JNB: taken = !ctx.cf; break;
+        case ZYDIS_MNEMONIC_JBE: taken = ctx.cf || ctx.zf; break;
+        case ZYDIS_MNEMONIC_JNBE: taken = !ctx.cf && !ctx.zf; break;
+        case ZYDIS_MNEMONIC_JZ: taken = ctx.zf; break;
+        case ZYDIS_MNEMONIC_JNZ: taken = !ctx.zf; break;
+        case ZYDIS_MNEMONIC_JO: taken = ctx.of; break;
+        case ZYDIS_MNEMONIC_JNO: taken = !ctx.of; break;
+        case ZYDIS_MNEMONIC_JS: taken = ctx.sf; break;
+        case ZYDIS_MNEMONIC_JNS: taken = !ctx.sf; break;
+        case ZYDIS_MNEMONIC_JP: taken = ctx.pf; break;
+        case ZYDIS_MNEMONIC_JNP: taken = !ctx.pf; break;
+        case ZYDIS_MNEMONIC_JL: taken = ctx.sf != ctx.of; break;
+        case ZYDIS_MNEMONIC_JNL: taken = ctx.sf == ctx.of; break;
+        case ZYDIS_MNEMONIC_JLE: taken = ctx.zf || ctx.sf != ctx.of; break;
+        case ZYDIS_MNEMONIC_JNLE: taken = !ctx.zf && ctx.sf == ctx.of; break;
+        case ZYDIS_MNEMONIC_JCXZ: taken = (ctx.ecx & 0xffffu) == 0; break;
+        case ZYDIS_MNEMONIC_JECXZ: taken = ctx.ecx == 0; break;
+        default: return false;
+        }
+        ctx.eip_atual = taken ? next + read(ops[0]) : next;
+        return true;
+    }
     case ZYDIS_MNEMONIC_ADD:
     case ZYDIS_MNEMONIC_SUB:
     case ZYDIS_MNEMONIC_CMP: {
