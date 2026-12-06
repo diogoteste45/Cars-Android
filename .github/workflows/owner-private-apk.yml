@@ -1,0 +1,112 @@
+name: Owner Cars build - private release only
+on:
+  push:
+    branches: [owner-private-apk-runner]
+    paths: ['.github/workflows/owner-private-apk.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: owner-private-cars-build
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'diogoteste45/Cars-Android' && github.ref == 'refs/heads/owner-private-apk-runner' && github.actor == 'diogoteste45'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      SOURCE_SHA: a13e63e6aa97aa2d68bc79f25d71d5ca781ec088
+      GRAPHICS_RUN: '47673248652'
+      PRIVATE_REPO: diogoteste45/Cars-recomp
+      NDK_REV: '28.2.13676358'
+    steps:
+      - name: Verify private release access
+        env:
+          GH_TOKEN: ${{ secrets.CARS_PRIVATE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo 'Configure CARS_PRIVATE_TOKEN with Contents read/write on Cars-recomp only'; exit 1; }
+          test "$(gh api "repos/$PRIVATE_REPO" --jq .private 2>/dev/null)" = true || { echo 'Private destination unavailable'; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          submodules: recursive
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - name: Install Android dependencies
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config glslang-tools ccache
+      - name: Download verified open-source graphics SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GRAPHICS_RUN" --jq .head_sha)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GRAPHICS_RUN" --jq .conclusion)" = success
+          gh run download "$GRAPHICS_RUN" --repo "$GITHUB_REPOSITORY" --name Cars-Android-Graphics-SDK-ARM64 --dir "$RUNNER_TEMP/sdk"
+          tar -xzf "$RUNNER_TEMP/sdk/graphics-sdk-arm64.tar.gz" -C "$RUNNER_TEMP/sdk"
+      - name: Retrieve private inputs without public logs
+        env:
+          GH_TOKEN: ${{ secrets.CARS_PRIVATE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          p="$RUNNER_TEMP/private-input"
+          mkdir -p "$p"
+          if ! (
+            test "$(gh api "repos/$PRIVATE_REPO" --jq .private)" = true
+            gh release download build-input-v1 --repo "$PRIVATE_REPO" --pattern 'Cars.exe' --pattern 'Cars-insumos-build-atual.zip' --dir "$p"
+            cd "$p"
+            echo '346830f5a837ba8e46657f5dc3625ed1555c8656f7ea3020123923c720f114e2  Cars.exe' | sha256sum -c
+            unzip -j Cars-insumos-build-atual.zip coverage.tsv cars.toml
+            test -s coverage.tsv && test -s cars.toml
+          ) >"$p/input.log" 2>&1; then echo 'Private input download or verification failed'; exit 1; fi
+      - name: Build owner APK without exposing generated code or logs
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$GITHUB_REPOSITORY" = diogoteste45/Cars-Android
+          test "$GITHUB_REF" = refs/heads/owner-private-apk-runner
+          p="$RUNNER_TEMP/private-input"
+          sdk="$RUNNER_TEMP/sdk/graphics-sdk"
+          legacy=()
+          if test -f "$sdk/payload/lib/arm64-v8a/libdxvk_d3d9_legacy.so"; then
+            legacy=(--legacy-dxvk "$sdk/payload/lib/arm64-v8a/libdxvk_d3d9_legacy.so" --legacy-license "$sdk/assets/LICENSE-DXVK-LEGACY.txt")
+          fi
+          # The owner's expressly authorized public runner is used only as compute.
+          # The public source's normal CI guard stays unchanged in Git.
+          if ! env -u GITHUB_ACTIONS bash source/tools/build-apk-local.sh --exe "$p/Cars.exe" --coverage "$p/coverage.tsv" --config "$p/cars.toml" --out "$RUNNER_TEMP/cars-build" --ndk "$ANDROID_HOME/ndk/$NDK_REV" --build-tools "$ANDROID_HOME/build-tools/35.0.0" --android-jar "$ANDROID_HOME/platforms/android-35/android.jar" --graphics-sdk "$sdk" "${legacy[@]}" >"$p/build.log" 2>&1; then
+            echo 'Private build failed; no game output or compiler log published'
+            exit 1
+          fi
+          if ! "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$RUNNER_TEMP/cars-build/apk/CarsRecomp-AOT-ARM64.apk" >"$p/sign.log" 2>&1; then
+            echo 'APK signature verification failed'; exit 1
+          fi
+      - name: Transfer APK exclusively to private release
+        env:
+          GH_TOKEN: ${{ secrets.CARS_PRIVATE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          p="$RUNNER_TEMP/private-input"
+          if ! (
+            test "$(gh api "repos/$PRIVATE_REPO" --jq .private)" = true
+            cp "$RUNNER_TEMP/cars-build/apk/CarsRecomp-AOT-ARM64.apk" "$p/Cars-ARM64-$SOURCE_SHA.apk"
+            gh release upload build-input-v1 "$p/Cars-ARM64-$SOURCE_SHA.apk" --repo "$PRIVATE_REPO"
+          ) >"$p/upload.log" 2>&1; then echo 'Private release transfer failed; no public artifact created'; exit 1; fi
+          echo 'Signed APK transferred to private release'
+      - name: Remove all private working files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/private-input" "$RUNNER_TEMP/cars-build"
