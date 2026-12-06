@@ -1,6 +1,12 @@
 name: APK Cars AOT ARM64 (DXVK Native)
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [cars-marco-1-crt, restore-v060-scheduler]
+    paths:
+      - android/cars-probe/**
+      - runtime/guest/**
+      - .github/workflows/cars-local-apk.yml
   push:
     branches: [cars-marco-1-crt]
     paths:

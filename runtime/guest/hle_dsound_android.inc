@@ -15,6 +15,8 @@ struct SoundObject {
     SoundFormat fmt;
     std::vector<std::uint8_t> pcm;
     double frame=0;
+    std::uint64_t locks_since_report=0,unlocks_since_report=0,bytes_written=0,identical_bytes=0,wraps=0;
+    std::chrono::steady_clock::time_point last_unlock{},last_report{};
     int volume=0,pan=0;
     float left=1,right=1;
     void gains(){
@@ -33,6 +35,7 @@ struct SoundState {
     bool audio_initialized=false;
 #endif
     std::atomic<bool> failed{false};
+    std::atomic<std::uint64_t> missed_callbacks{0};
     u32 factory_vt=0,buffer_vt=0,listener_vt=0,rate=48000;
     // DS3DLISTENER: position, velocity, front, top, distance, rolloff, doppler.
     std::array<float,15> listener_params{0,0,0,0,0,0,0,0,1,0,1,0,1,1,1};
@@ -51,7 +54,7 @@ struct SoundState {
         auto* out=static_cast<int16_t*>(output);
         std::fill_n(out,size_t(count)*2,0);
         std::unique_lock guard(self.mutex,std::try_to_lock);
-        if(!guard.owns_lock()||self.failed.load())return;
+        if(!guard.owns_lock()||self.failed.load()){self.missed_callbacks.fetch_add(1,std::memory_order_relaxed);return;}
         // Gather active voices once per callback instead of visiting every
         // loaded but stopped sample for every output frame.
         std::array<SoundObject*,1024> active{};size_t voices=0;
@@ -67,6 +70,7 @@ struct SoundState {
                 const auto frames=o.pcm.size()/o.fmt.align();
                 if(o.frame>=frames){
                     if(!o.loop){o.playing=false;o.frame=0;continue;}
+                    o.wraps+=static_cast<std::uint64_t>(o.frame/frames);
                     o.frame=std::fmod(o.frame,double(frames));
                 }
                 const auto pos=size_t(o.frame)*o.fmt.align();
@@ -229,6 +233,7 @@ void ds_duplicate(X86Context& c,std::uint8_t* b){
     size_t used=0;for(auto& [id,v]:ds_state().objects){(void)id;used+=v.pcm.size();}
     if(used+it->second.pcm.size()>96*1024*1024)return ret(c,b,ds_oom,3);
     SoundObject o=it->second;o.refs=1;o.playing=false;o.locked=false;o.frame=0;o.shadow=0;
+    o.locks_since_report=o.unlocks_since_report=o.bytes_written=o.identical_bytes=o.wraps=0;o.last_unlock={};o.last_report={};
     auto obj=ds_make(std::move(o));if(!obj)return ret(c,b,ds_oom,3);
     cars_store32(b,out,obj);ret(c,b,0,3);
 }
@@ -253,6 +258,17 @@ void ds_position(X86Context& c,std::uint8_t* b){
     if(rt().checkpoint_thread)rt().checkpoint_thread(c);
     std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);auto p=arg(c,b,1),w=arg(c,b,2);
     if((p&&!valid_buffer(p,4))||(w&&!valid_buffer(w,4)))return ret(c,b,ds_invalid,3);
+    if(rt().trace&&o.playing&&!o.primary&&o.loop){
+        const auto now=std::chrono::steady_clock::now();
+        if(now-o.last_report>=std::chrono::seconds(1)){
+            const auto age=o.last_unlock==std::chrono::steady_clock::time_point{}?-1:std::chrono::duration_cast<std::chrono::milliseconds>(now-o.last_unlock).count();
+            std::cerr<<"[DSOUND-STREAM] buffer="<<arg(c,b,0)<<" play="<<ds_cursor(o)<<" write="<<ds_write_cursor(o)
+                     <<" locks_since_report="<<o.locks_since_report<<" unlocks_since_report="<<o.unlocks_since_report
+                     <<" last_unlock_age_ms="<<age<<" bytes_written="<<o.bytes_written<<" identical_bytes="<<o.identical_bytes
+                     <<" wraps="<<o.wraps<<" missed_callbacks="<<ds_state().missed_callbacks.load(std::memory_order_relaxed)<<"\n";
+            o.last_report=now;o.locks_since_report=o.unlocks_since_report=0;
+        }
+    }
     if(p)cars_store32(b,p,ds_cursor(o));if(w)cars_store32(b,w,ds_write_cursor(o));ret(c,b,0,3);
 }
 void ds_get_format(X86Context& c,std::uint8_t* b){
@@ -293,11 +309,16 @@ void ds_lock(X86Context& c,std::uint8_t* b){
     if(second)std::memcpy(b+o.shadow,o.pcm.data(),second);
     cars_store32(b,p1,o.shadow+off);cars_store32(b,n1,first);
     if(p2)cars_store32(b,p2,second?o.shadow:0);if(n2)cars_store32(b,n2,second);
-    o.locked=true;o.lock_offset=off;o.lock_first=first;o.lock_second=second;ret(c,b,0,8);
+    o.locked=true;o.lock_offset=off;o.lock_first=first;o.lock_second=second;++o.locks_since_report;ret(c,b,0,8);
 }
 void ds_unlock(X86Context& c,std::uint8_t* b){
     std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);u32 p=arg(c,b,1),n=arg(c,b,2),p2=arg(c,b,3),n2=arg(c,b,4);
     if(!o.locked||p!=o.shadow+o.lock_offset||n>o.lock_first||n2>o.lock_second||(n2&&p2!=o.shadow))return ret(c,b,ds_invalid,5);
+    if(rt().trace){
+        for(u32 i=0;i<n;++i)o.identical_bytes+=o.pcm[o.lock_offset+i]==b[p+i];
+        for(u32 i=0;i<n2;++i)o.identical_bytes+=o.pcm[i]==b[p2+i];
+    }
+    o.bytes_written+=std::uint64_t(n)+n2;++o.unlocks_since_report;o.last_unlock=std::chrono::steady_clock::now();
     std::memcpy(o.pcm.data()+o.lock_offset,b+p,n);if(n2)std::memcpy(o.pcm.data(),b+p2,n2);
     o.locked=false;ds_free_shadow(o);ret(c,b,0,5);
 }

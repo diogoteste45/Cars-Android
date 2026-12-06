@@ -165,6 +165,7 @@ struct Runtime {
     std::mutex sync_mutex;
     std::condition_variable sync_cv;
     std::map<u32,std::shared_ptr<SyncObject>> sync_handles;
+    std::map<u32,std::uint64_t> wait_trace_counts;
     std::map<std::string,std::weak_ptr<SyncObject>> sync_names;
     u32 next_sync_handle=0x78000000;
     std::filesystem::path game_root;
