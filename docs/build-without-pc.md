@@ -1,0 +1,9 @@
+# Build sem PC
+Use the extracted open-source Cars-Android-Graphics-SDK-ARM64 artifact from a successful Actions run (graphics-sdk/). Never use Actions for the real game. In Termux, install proot-distro and an ARM64 Ubuntu, then apt install git cmake ninja-build g++ ccache python3 openjdk-17-jdk unzip. Codespaces uses the same Ubuntu packages and official x86-64 NDK/SDK; its workspace is remote, so use it only if the owner explicitly permits private game data on that remote machine. The script does not transmit game files. On ARM64, Google's standard Linux NDK/build-tools are x86-64 host binaries: supply a compatible native ARM64-host r28 NDK, native aapt2/zipalign and Java d8/apksigner wrappers. Optional --native-toolchain and --ecj are forwarded. These ARM64 dependencies are not bundled or verified on Redmi; do not claim plug-and-play.
+
+```bash
+git clone --branch cars-marco-1-crt --recurse-submodules https://github.com/diogoteste45/Cars-Android.git
+cd Cars-Android
+bash tools/build-apk-local.sh --exe "$HOME/private/Cars.exe" --coverage "$HOME/private/coverage.tsv" --config "$HOME/private/cars.toml" --out "$HOME/cars-build" --ndk "$NDK" --build-tools "$BUILD_TOOLS" --android-jar "$ANDROID_JAR" --graphics-sdk "$HOME/graphics-sdk"
+```
+A verified block coverage file is still required (the coarse instruction census is not coverage). Real PE hash checked before generation. Default 2MB translation units, one job, ccache, O1 on generated units, runtime O2, linker one thread. If a single generated function exceeds the unit cap, build fails explicitly; no silent dropping. Install the APK from output/apk on device; keep original game data outside Git. Public CI invokes exactly this wrapper with --synthetic; no real-game upload. Redmi test: menu 30 seconds, start race, return menu, export LOG ZIP. No physical-device validation yet.

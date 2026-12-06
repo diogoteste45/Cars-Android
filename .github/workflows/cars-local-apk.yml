@@ -6,6 +6,8 @@ on:
     paths:
       - android/cars-probe/**
       - runtime/guest/**
+      - tools/build-apk-local.sh
+      - tools/recompiler/**
       - .github/workflows/cars-local-apk.yml
   push:
     branches: [cars-marco-1-crt]
@@ -45,7 +47,7 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config glslang-tools
+          sudo apt-get install -y ninja-build pkg-config glslang-tools ccache
           python3 -m pip install --user "meson==1.9.1"
       - name: Generate synthetic fixture
         run: |
@@ -167,11 +169,11 @@ jobs:
           if [ "${{ steps.legacy.outcome }}" = success ]; then
             legacy=(--legacy-dxvk "$PWD/apk-work/payload/lib/arm64-v8a/libdxvk_d3d9_legacy.so" --legacy-license "$PWD/apk-work/assets/LICENSE-DXVK-LEGACY.txt")
           fi
-          python3 android/cars-probe/build.py --aot --ffmpeg-dir "$PWD/apk-work/ffmpeg" --exe "$RUNNER_TEMP/fixture.exe" --recompiler "$PWD/build/carsrecomp" --ndk "$ANDROID_HOME/ndk/28.2.13676358" --build-tools "$ANDROID_HOME/build-tools/35.0.0" --android-jar "$ANDROID_HOME/platforms/android-35/android.jar" --out "$RUNNER_TEMP/cars-aot-fixture" --dxvk-source "$PWD/apk-work/dxvk" --graphics-payload "$PWD/apk-work/payload" --graphics-assets "$PWD/apk-work/assets" --jobs 2 "${legacy[@]}"
+          bash tools/build-apk-local.sh --synthetic --ndk "$ANDROID_HOME/ndk/28.2.13676358" --build-tools "$ANDROID_HOME/build-tools/35.0.0" --android-jar "$ANDROID_HOME/platforms/android-35/android.jar" --out "$RUNNER_TEMP/cars-aot-fixture" --graphics-sdk "$PWD/graphics-sdk" "${legacy[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: Cars-AOT-SYNTHETIC-FIXTURE-ONLY
-          path: ${{ runner.temp }}/cars-aot-fixture/CarsRecomp-AOT-ARM64.apk
+          path: ${{ runner.temp }}/cars-aot-fixture/apk/CarsRecomp-AOT-ARM64.apk
           if-no-files-found: error
       - name: Require legacy backend for the dual-renderer milestone
         if: always()

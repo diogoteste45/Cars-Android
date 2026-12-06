@@ -30,6 +30,8 @@ def main():
     p.add_argument('--graphics-payload', type=Path, required=True)
     p.add_argument('--graphics-assets', type=Path, required=True)
     p.add_argument('--jobs', type=int, default=2)
+    p.add_argument('--low-memory', action='store_true')
+    p.add_argument('--ccache', type=Path, help='Native compiler launcher')
     p.add_argument('--ffmpeg-dir', type=Path, help='Native Android ARM64 FFmpeg prefix (LGPL)')
     p.add_argument('--native-toolchain', type=Path, help='Optional compatible ARM64-host Android CMake toolchain')
     a = p.parse_args()
@@ -43,6 +45,8 @@ def main():
     if a.private_game:
         if not a.aot or not a.config or not a.coverage:
             p.error('Private game requires --aot --config --coverage (verified static blocks)')
+        if hashlib.sha256(exe.read_bytes()).hexdigest() != '346830f5a837ba8e46657f5dc3625ed1555c8656f7ea3020123923c720f114e2':
+            p.error('Cars.exe SHA256 does not match the verified coverage input')
         if not a.coverage.is_file():
             p.error('Verified coverage TSV missing')
         if exe == root or root in exe.parents:
@@ -82,13 +86,16 @@ def main():
     ffmpeg = a.ffmpeg_dir or (a.graphics_payload.resolve().parent / 'ffmpeg')
     if not (ffmpeg / 'include/libavformat/avformat.h').is_file():
         p.error('Native Bink backend required: provide --ffmpeg-dir or the new graphics SDK')
+    launch = ['-DCMAKE_C_COMPILER_LAUNCHER='+str(a.ccache.resolve()),
+              '-DCMAKE_CXX_COMPILER_LAUNCHER='+str(a.ccache.resolve())] if a.ccache else []
     run('cmake', '-S', root / 'android/cars-probe', '-B', out / 'native',
         '-DCMAKE_TOOLCHAIN_FILE=' + str(a.native_toolchain.resolve() if a.native_toolchain else ndk / 'build/cmake/android.toolchain.cmake'),
         '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-30', '-DANDROID_STL=c++_static',
         '-DCARS_GENERATED_DIR=' + str(gen), '-DCMAKE_BUILD_TYPE=Release',
         '-DCARS_DXVK_SOURCE=' + str(a.dxvk_source.resolve()),
         '-DCARS_FFMPEG_DIR=' + str(ffmpeg.resolve()),
-        '-DCARS_AOT_ONLY=ON', '-DCARS_ENABLE_UNICORN=OFF', '-DCARS_UNICORN_ONLY=OFF', '-DCARS_UNICORN_SOURCE=')
+        '-DCARS_AOT_ONLY=ON', '-DCARS_ENABLE_UNICORN=OFF', '-DCARS_UNICORN_ONLY=OFF', '-DCARS_UNICORN_SOURCE=',
+        '-DCARS_LOW_MEMORY='+('ON' if a.low_memory else 'OFF'), *launch)
     run('cmake', '--build', out / 'native', '--parallel', a.jobs)
     classes, payload = out / 'classes', out / 'payload'
     if classes.exists():

@@ -1,5 +1,6 @@
 #include "cars/codegen.hpp"
 #include "cars/direct_forms.hpp"
+#include <cstdlib>
 #include <Zydis/Zydis.h>
 #include <algorithm>
 #include <fstream>
@@ -1603,7 +1604,12 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
  std::map<u32,bool> emitted;
  std::ofstream unit;
  std::size_t index=0, written=0;
- constexpr std::size_t limit=20'000'000;
+ std::size_t limit=20'000'000;
+ if(const char* raw=std::getenv("CARS_AOT_UNIT_BYTES")){
+  std::size_t end=0;auto n=std::stoull(raw,&end);
+  if(raw[end]||n<65536||n>20000000)throw std::runtime_error("CARS_AOT_UNIT_BYTES must be 65536..20000000");
+  limit=static_cast<std::size_t>(n);
+ }
  constexpr std::string_view prologue="#include \"cars_runtime.hpp\"\n#define T(a,m) x86_trap(ctx,a,#m)\n"
  "#if defined(__clang__)\n#define CARS_BLOCK_TRANSFER(f,target) [[clang::musttail]] return f(ctx,base)\n"
  "#else\n#define CARS_BLOCK_TRANSFER(f,target) do { (void)f; ctx.eip_atual=target; return; } while(false)\n#endif\n";

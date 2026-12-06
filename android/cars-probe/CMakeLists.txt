@@ -39,6 +39,11 @@ target_include_directories(cars_cars_probe PRIVATE "${CARS_GENERATED_DIR}"
 target_include_directories(cars_cars_probe SYSTEM PRIVATE "${CARS_DXVK_SOURCE}/include/native/windows" "${CARS_DXVK_SOURCE}/include/native/directx")
 target_compile_definitions(cars_cars_probe PRIVATE CARS_REAL_D3D9=1 CARS_ANDROID_AUDIO=1)
 target_compile_options(cars_cars_probe PRIVATE -O2 -g0)
+option(CARS_LOW_MEMORY "Reduce generated-unit optimizer and linker memory" OFF)
+if(CARS_LOW_MEMORY)
+  set_source_files_properties(${generated} PROPERTIES COMPILE_OPTIONS "-O1")
+  target_link_options(cars_cars_probe PRIVATE "-Wl,--threads=1")
+endif()
 target_link_libraries(cars_cars_probe PRIVATE log android dl aaudio)
 set_target_properties(cars_cars_probe PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
