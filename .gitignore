@@ -7,3 +7,14 @@
 *.pdb
 *.obj
 *.user
+
+# Proprietary generated code and local game data must never be tracked.
+/gen/
+/generated/
+/work/
+/game/
+/GAME/
+funcoes_*.cpp
+cars_runtime.hpp
+instrucoes_nao_suportadas.txt
+saltos_indiretos.tsv

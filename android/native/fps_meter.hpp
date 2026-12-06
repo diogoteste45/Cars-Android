@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <jni.h>
 
-namespace dfd::android {
+namespace cars::android {
 class FpsMeter {
 public:
     FpsMeter(JNIEnv* env, jobject callback) : env_(env), callback_(callback) {

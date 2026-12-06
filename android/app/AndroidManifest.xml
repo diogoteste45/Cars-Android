@@ -1,22 +1,22 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.contatg.dfdrecomp.vulkanindexado"
+    package="org.contatg.carsrecomp.vulkanindexado"
     android:versionCode="8" android:versionName="0.8-indexado">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
-    <application android:label="DFDRecomp Quad Indexado" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+    <application android:label="Cars Android Quad Indexado" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:extractNativeLibs="true" android:enableOnBackInvokedCallback="false">
-        <activity android:name="org.contatg.dfdrecomp.DriverLauncher" android:exported="true" android:screenOrientation="landscape">
+        <activity android:name="org.contatg.carsrecomp.DriverLauncher" android:exported="true" android:screenOrientation="landscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name="org.contatg.dfdrecomp.MainActivity" android:exported="false"
+        <activity android:name="org.contatg.carsrecomp.MainActivity" android:exported="false"
             android:process=":turnip_gen8" android:screenOrientation="landscape" />
-        <activity android:name="org.contatg.dfdrecomp.R5Renderer" android:exported="false"
+        <activity android:name="org.contatg.carsrecomp.R5Renderer" android:exported="false"
             android:process=":turnip_r5" android:screenOrientation="landscape" />
-        <activity android:name="org.contatg.dfdrecomp.SystemRenderer" android:exported="false"
+        <activity android:name="org.contatg.carsrecomp.SystemRenderer" android:exported="false"
             android:process=":vulkan" android:screenOrientation="landscape" />
-        <activity android:name="org.contatg.dfdrecomp.SoftwareRenderer" android:exported="false"
+        <activity android:name="org.contatg.carsrecomp.SoftwareRenderer" android:exported="false"
             android:process=":cpu" android:screenOrientation="landscape" />
     </application>
 </manifest>

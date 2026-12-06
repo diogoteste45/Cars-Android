@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace dfd::graphics {
+namespace cars::graphics {
 struct DxvkD3d9::Impl {
     void* library = nullptr;
     IDirect3D9* d3d9 = nullptr;
@@ -48,7 +48,7 @@ DxvkD3d9::DxvkD3d9(const char* library_path) : impl_(std::make_unique<Impl>()) {
     impl_->create = create;
 
     impl_->last_error = reinterpret_cast<decltype(impl_->last_error)>(
-        dlsym(impl_->library, "dfd_dxvk_last_error"));
+        dlsym(impl_->library, "cars_dxvk_last_error"));
     impl_->d3d9 = impl_->create_checked(D3D_SDK_VERSION);
 }
 

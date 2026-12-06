@@ -1,4 +1,4 @@
-package org.contatg.dfdrecomp;
+package org.contatg.carsrecomp;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -70,7 +70,7 @@ public final class DriverLauncher extends Activity {
             Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("application/zip")
-                .putExtra(Intent.EXTRA_TITLE, "DFDRecomp-diagnostico.zip");
+                .putExtra(Intent.EXTRA_TITLE, "CarsRecomp-diagnostico.zip");
             startActivityForResult(create, SAVE_LOG);
         });
         layout.addView(export);
@@ -198,7 +198,7 @@ public final class DriverLauncher extends Activity {
                 new AlertDialog.Builder(this).setTitle("Diagnóstico Vulkan").setView(scroll)
                     .setPositiveButton("Fechar", null).show();
             });
-        }, "dfd-leitura-diagnostico").start();
+        }, "cars-leitura-diagnostico").start();
     }
 
     private void exportAttempts(ZipOutputStream zip) throws IOException {
@@ -257,6 +257,6 @@ public final class DriverLauncher extends Activity {
             } catch (Exception error) {
                 runOnUiThread(() -> status.setText(summary + "\nFalha ao salvar diagnóstico."));
             }
-        }, "dfd-diagnostico").start();
+        }, "cars-diagnostico").start();
     }
 }

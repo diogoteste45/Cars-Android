@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - '.github/workflows/d3d9-poc.yml'
+      - 'tools/recompiler/src/codegen.cpp'
       - 'runtime/**'
       - 'tools/bringup.*'
       - 'tools/recompiler/src/report.cpp'
@@ -71,71 +72,103 @@ jobs:
           cmake --build build --parallel 2
           ctest --test-dir build --output-on-failure
           mkdir -p build-poc
-          python3 tests/poc/make_pe.py build-poc/dfd_d3d9_poc.exe
-          ./build/dfdrecomp --emit build-poc/dfd_d3d9_poc.exe configs/example.toml build-poc/rel.json build-poc/gen
+          python3 tests/poc/make_pe.py build-poc/cars_d3d9_poc.exe
+          ./build/carsrecomp --emit build-poc/cars_d3d9_poc.exe configs/example.toml build-poc/rel.json build-poc/gen
           cat build-poc/gen/instrucoes_nao_suportadas.txt
           test "$(wc -l < build-poc/gen/instrucoes_nao_suportadas.txt)" -eq 1
       - name: Compilar runner e validar quadro
         shell: bash
         run: |
-          cmake -S runtime -B build-rt -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDFD_BUILD_POC_RUN=ON \
-            -DDFD_GENERATED_DIR="$PWD/build-poc/gen" -DDFD_DXVK_NATIVE_INCLUDE_DIRS="$PWD/dxvk-poc/usr/include/dxvk"
+          cmake -S runtime -B build-rt -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCARS_BUILD_POC_RUN=ON \
+            -DCARS_GENERATED_DIR="$PWD/build-poc/gen" -DCARS_DXVK_NATIVE_INCLUDE_DIRS="$PWD/dxvk-poc/usr/include/dxvk"
           cmake --build build-rt --parallel 2
           lib=$(find "$PWD/dxvk-poc/usr/lib" -name 'libdxvk_d3d9.so*' -print -quit)
           test -n "$lib"
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -n "$icd"
-          xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_VERIFY=1 DFD_EXPECT_MUL=2 \
-            ./build-rt/dfd_poc_run build-poc/dfd_d3d9_poc.exe "$lib" 2>&1 | tee build-poc/dxvk.log
+          xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_VERIFY=1 CARS_EXPECT_MUL=2 \
+            ./build-rt/cars_poc_run build-poc/cars_d3d9_poc.exe "$lib" 2>&1 | tee build-poc/dxvk.log
           grep -F 'Presents=120 verificados=120 saída=0' build-poc/dxvk.log
-          python3 tests/poc/make_pe.py --mul 3 --frames 2 build-poc/dfd_d3d9_alt.exe
-          if xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_VERIFY=1 DFD_EXPECT_MUL=3 \
-            ./build-rt/dfd_poc_run build-poc/dfd_d3d9_alt.exe "$lib" > build-poc/controle.log 2>&1; then
+          python3 tests/poc/make_pe.py --mul 3 --frames 2 build-poc/cars_d3d9_alt.exe
+          if xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_VERIFY=1 CARS_EXPECT_MUL=3 \
+            ./build-rt/cars_poc_run build-poc/cars_d3d9_alt.exe "$lib" > build-poc/controle.log 2>&1; then
             exit 1
           fi
           grep -F 'pixel/cor divergem do esperado no frame 1' build-poc/controle.log
+      - name: Adiar falha de import até a chamada
+        run: |
+          lib=$(find "$PWD/dxvk-poc/usr/lib" -name 'libdxvk_d3d9.so*' -print -quit)
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          python3 - <<'PY'
+          from pathlib import Path
+          original = Path("build-poc/cars_d3d9_poc.exe").read_bytes()
+          assert original.count(b"Direct3DCreate9\0") == 1
+          Path("build-poc/import-ausente.exe").write_bytes(
+              original.replace(b"Direct3DCreate9\0", b"AusenteD3DTeste\0"))
+          PY
+          rc=0
+          xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_TRACE=1 \
+            ./build-rt/cars_poc_run build-poc/import-ausente.exe "$lib" > build-poc/import-ausente.log 2>&1 || rc=$?
+          cat build-poc/import-ausente.log
+          test "$rc" -eq 2
+          grep -F '[CARS] Entrada PE 0x401000, imports sem HLE=1' build-poc/import-ausente.log
+          grep -F 'Import sem HLE chamado: d3d9.dll!AusenteD3DTeste' build-poc/import-ausente.log
+          python3 - <<'PY'
+          from pathlib import Path
+          original = Path("build-poc/cars_d3d9_poc.exe").read_bytes()
+          assert original.count(b"ExitProcess\0") == 1
+          Path("build-poc/import-exploratorio.exe").write_bytes(
+              original.replace(b"ExitProcess\0", b"MissingApi\0\0"))
+          PY
+          rc=0
+          xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_TRACE=1 \
+            ./build-rt/cars_poc_run build-poc/import-exploratorio.exe "$lib" --lenient-imports \
+            > build-poc/import-exploratorio.log 2>&1 || rc=$?
+          tail -12 build-poc/import-exploratorio.log
+          grep -F 'KERNEL32.dll!MissingApi' build-poc/import-exploratorio.log
+          test "$rc" -eq 0 || test "$rc" -eq 2
       - name: Recompilar e validar triângulo
         shell: bash
         run: |
           python3 tests/poc/make_pe.py --triangle --frames 3 build-poc/triangulo.exe
-          ./build/dfdrecomp --emit build-poc/triangulo.exe configs/example.toml build-poc/triangulo.json build-poc/gen-tri
+          ./build/carsrecomp --emit build-poc/triangulo.exe configs/example.toml build-poc/triangulo.json build-poc/gen-tri
           cat build-poc/gen-tri/instrucoes_nao_suportadas.txt
           test "$(wc -l < build-poc/gen-tri/instrucoes_nao_suportadas.txt)" -eq 1
-          cmake -S runtime -B build-rt -DDFD_GENERATED_DIR="$PWD/build-poc/gen-tri"
+          cmake -S runtime -B build-rt -DCARS_GENERATED_DIR="$PWD/build-poc/gen-tri"
           cmake --build build-rt --parallel 2
           lib=$(find "$PWD/dxvk-poc/usr/lib" -name 'libdxvk_d3d9.so*' -print -quit)
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
-          xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_VERIFY=1 DFD_VERIFY_TRIANGLE=1 DFD_EXPECT_MUL=2 \
-            ./build-rt/dfd_poc_run build-poc/triangulo.exe "$lib" 2>&1 | tee build-poc/triangulo.log
+          xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_VERIFY=1 CARS_VERIFY_TRIANGLE=1 CARS_EXPECT_MUL=2 \
+            ./build-rt/cars_poc_run build-poc/triangulo.exe "$lib" 2>&1 | tee build-poc/triangulo.log
           grep -F 'triângulo: fundo=0x0000FF interior=0x00FF00' build-poc/triangulo.log
           grep -F 'Presents=3 verificados=3 saída=0' build-poc/triangulo.log
       - name: Recompilar o quad MSVC e verificar pixels pelo DXVK
         shell: bash
         run: |
-          ./build/dfdrecomp --emit quad-msvc/quad.exe configs/example.toml build-poc/quad.json build-poc/gen-quad
+          ./build/carsrecomp --emit quad-msvc/quad.exe configs/example.toml build-poc/quad.json build-poc/gen-quad
           cp build-poc/gen-quad/instrucoes_nao_suportadas.txt build-poc/quad-instrucoes.txt
           cat build-poc/quad-instrucoes.txt
           test "$(wc -l < build-poc/quad-instrucoes.txt)" -eq 1
-          cmake -S runtime -B build-rt -DDFD_GENERATED_DIR="$PWD/build-poc/gen-quad"
+          cmake -S runtime -B build-rt -DCARS_GENERATED_DIR="$PWD/build-poc/gen-quad"
           cmake --build build-rt --parallel 2
           lib=$(find "$PWD/dxvk-poc/usr/lib" -name 'libdxvk_d3d9.so*' -print -quit)
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
-          xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_VERIFY=1 DFD_VERIFY_TRIANGLE=1 DFD_EXPECT_MUL=2 DFD_EXPECT_FRAMES=90 \
-            ./build-rt/dfd_poc_run quad-msvc/quad.exe "$lib" 2>&1 | tee build-poc/quad.log
+          xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_VERIFY=1 CARS_VERIFY_TRIANGLE=1 CARS_EXPECT_MUL=2 CARS_EXPECT_FRAMES=90 \
+            ./build-rt/cars_poc_run quad-msvc/quad.exe "$lib" 2>&1 | tee build-poc/quad.log
           grep -F 'Presents=90 verificados=90 saída=0' build-poc/quad.log
       - name: Recompilar e conferir o quad indexado
         shell: bash
         run: |
-          ./build/dfdrecomp --emit quad-msvc/quad-indexado.exe configs/example.toml build-poc/quad-indexado.json build-poc/gen-indexado
+          ./build/carsrecomp --emit quad-msvc/quad-indexado.exe configs/example.toml build-poc/quad-indexado.json build-poc/gen-indexado
           cp build-poc/gen-indexado/instrucoes_nao_suportadas.txt build-poc/quad-indexado-instrucoes.txt
           cat build-poc/quad-indexado-instrucoes.txt
           test "$(wc -l < build-poc/quad-indexado-instrucoes.txt)" -eq 1
-          cmake -S runtime -B build-rt -DDFD_GENERATED_DIR="$PWD/build-poc/gen-indexado"
+          cmake -S runtime -B build-rt -DCARS_GENERATED_DIR="$PWD/build-poc/gen-indexado"
           cmake --build build-rt --parallel 2
           lib=$(find "$PWD/dxvk-poc/usr/lib" -name 'libdxvk_d3d9.so*' -print -quit)
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
-          xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_VERIFY=1 DFD_VERIFY_INDEXED_QUAD=1 DFD_EXPECT_MUL=2 DFD_EXPECT_FRAMES=90 \
-            ./build-rt/dfd_poc_run quad-msvc/quad-indexado.exe "$lib" 2>&1 | tee build-poc/quad-indexado.log
+          xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_VERIFY=1 CARS_VERIFY_INDEXED_QUAD=1 CARS_EXPECT_MUL=2 CARS_EXPECT_FRAMES=90 \
+            ./build-rt/cars_poc_run quad-msvc/quad-indexado.exe "$lib" 2>&1 | tee build-poc/quad-indexado.log
           grep -F 'offset=20 tipo=UINT16 count=6 tamanho=128' build-poc/quad-indexado.log
           grep -F 'offset=0 tipo=UINT16 count=6 tamanho=128' build-poc/quad-indexado.log
           grep -F 'Presents=90 verificados=90 saída=0' build-poc/quad-indexado.log
@@ -144,7 +177,7 @@ jobs:
         run: |
           lib=$(find "$PWD/dxvk-poc/usr/lib" -name 'libdxvk_d3d9.so*' -print -quit)
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
-          xvfb-run -a env VK_DRIVER_FILES="$icd" DFD_VERIFY=1 DFD_VERIFY_TRIANGLE=1 DFD_EXPECT_MUL=2 DFD_EXPECT_FRAMES=3 \
+          xvfb-run -a env VK_DRIVER_FILES="$icd" CARS_VERIFY=1 CARS_VERIFY_TRIANGLE=1 CARS_EXPECT_MUL=2 CARS_EXPECT_FRAMES=3 \
             bash tools/bringup.sh build-poc/triangulo.exe --out build-poc/bringup-fixture.zip \
               --run --dxvk-library "$lib" --dxvk-includes "$PWD/dxvk-poc/usr/include/dxvk"
           python3 - <<'PY'

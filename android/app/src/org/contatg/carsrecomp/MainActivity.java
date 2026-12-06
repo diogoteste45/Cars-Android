@@ -1,4 +1,4 @@
-package org.contatg.dfdrecomp;
+package org.contatg.carsrecomp;
 
 import android.app.Activity;
 import android.content.Intent;
@@ -46,7 +46,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         layout.setOrientation(LinearLayout.VERTICAL);
         status = new TextView(this);
         status.setPadding(24, 14, 24, 14);
-        status.setText("DFDRecomp · preparando " + DRIVERS[selectedRenderer()]);
+        status.setText("CarsRecomp · preparando " + DRIVERS[selectedRenderer()]);
         status.setTextIsSelectable(true);
         layout.addView(status);
         fps = new TextView(this);
@@ -90,7 +90,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         WORKER.execute(() -> {
             String message;
             try {
-                System.loadLibrary(selection == SOFTWARE_RENDERER ? "dfd_software" : "dfd_android");
+                System.loadLibrary(selection == SOFTWARE_RENDERER ? "cars_software" : "cars_android");
                 File fixture = new File(getCacheDir(), (selection == SOFTWARE_RENDERER ? "triangulo-" : "quad-indexado-") + selection + ".exe");
                 copyAsset(selection == SOFTWARE_RENDERER ? "triangulo.exe" : "quad-indexado.exe", fixture);
                 String driver = "";

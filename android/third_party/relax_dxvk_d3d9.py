@@ -14,7 +14,7 @@ def replace(file, before, after):
 
 
 features = "dxvk_device_info.cpp"
-replace(features, "    #define ENABLE_FEATURE(version", """    const bool relaxDfd = env::getEnvVar("DFD_DXVK_RELAX") == "1";
+replace(features, "    #define ENABLE_FEATURE(version", """    const bool relaxCars = env::getEnvVar("CARS_DXVK_RELAX") == "1";
     #define ENABLE_FEATURE(version""")
 for group, name in [
     ("core.features", "multiViewport"),
@@ -22,13 +22,13 @@ for group, name in [
     ("vk12", "storageBuffer8BitAccess"),
 ]:
     replace(features, f"ENABLE_FEATURE({group}, {name}, true)",
-            f"ENABLE_FEATURE({group}, {name}, !relaxDfd)")
+            f"ENABLE_FEATURE({group}, {name}, !relaxCars)")
 for number in (5, 6):
     replace(features, f"ENABLE_EXT_FEATURE(khrMaintenance{number}, maintenance{number}, true)",
-            f"ENABLE_EXT_FEATURE(khrMaintenance{number}, maintenance{number}, !relaxDfd)")
+            f"ENABLE_EXT_FEATURE(khrMaintenance{number}, maintenance{number}, !relaxCars)")
 
 replace(features, "    std::optional<std::string> firstMissing;", """    std::optional<std::string> firstMissing;
-    if (env::getEnvVar("DFD_DXVK_RELAX") == "1") {
+    if (env::getEnvVar("CARS_DXVK_RELAX") == "1") {
       for (const auto& f : getFeatureList()) {
         std::string_view name = f.readableName;
         if (!*f.featureEnabled && (name == "multiViewport" || name == "storageBuffer16BitAccess"
@@ -214,14 +214,14 @@ logger = root / "src/util/log/log.cpp"
 header = logger.with_suffix(".h")
 for path, before, after in [
     (header, "    bool              m_initialized = false;", """    bool              m_initialized = false;
-    std::string       m_dfdLogDirectory;"""),
+    std::string       m_carsLogDirectory;"""),
     (logger, "      if (!std::exchange(m_initialized, true)) {", """      const auto directory = env::getEnvVar("DXVK_LOG_PATH");
-      if (!m_initialized || m_dfdLogDirectory != directory) {
+      if (!m_initialized || m_carsLogDirectory != directory) {
         m_initialized = true;
-        m_dfdLogDirectory = directory;
+        m_carsLogDirectory = directory;
         m_fileStream = std::ofstream();"""),
     (logger, '    std::string exeName = env::getExeBaseName();', """#ifdef __ANDROID__
-    return path + "dfd_" + base;
+    return path + "cars_" + base;
 #endif
     std::string exeName = env::getExeBaseName();"""),
 ]:
@@ -242,7 +242,7 @@ replace("dxvk_cmdlist.cpp", """  : m_device        (device),
 replace("dxvk_context.cpp", """    drawGeneric<true>(count, draws);
   }""", """#ifdef __ANDROID__
     if (!m_device->features().khrMaintenance5.maintenance5 &&
-        env::getEnvVar("DFD_VERIFY_INDEXED_QUAD") == "1") {
+        env::getEnvVar("CARS_VERIFY_INDEXED_QUAD") == "1") {
       if (!m_state.vi.indexBuffer.defined())
         throw DxvkError("DrawIndexed: sem index buffer Vulkan");
       const auto slice = m_state.vi.indexBuffer.getSliceInfo();

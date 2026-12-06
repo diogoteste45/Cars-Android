@@ -22,8 +22,8 @@ index bbfaee0..9c187e9 100644
      Direct3DCreate9On12;
      Direct3DCreate9On12Ex;
 +    dxvk_android_set_window;
-+    dfd_dxvk_last_error;
-+    dfd_dxvk_set_terminate_log;
++    cars_dxvk_last_error;
++    cars_dxvk_set_terminate_log;
  
    local:
      *;
@@ -50,48 +50,48 @@ index 3fe778a..038ed15 100644
    D3D9GlobalAnnotationList D3D9GlobalAnnotationList::s_instance;
  
 +#ifdef __ANDROID__
-+  static thread_local std::string dfdInitError;
-+  static std::terminate_handler dfdPreviousTerminate = nullptr;
-+  static int dfdTerminateFd = -1;
++  static thread_local std::string carsInitError;
++  static std::terminate_handler carsPreviousTerminate = nullptr;
++  static int carsTerminateFd = -1;
 +
-+  static void dfdTerminate() noexcept {
++  static void carsTerminate() noexcept {
 +    const char* message = "Excecao desconhecida no DXVK";
 +    try {
 +      if (auto pending = std::current_exception())
 +        std::rethrow_exception(pending);
 +    } catch (const DxvkError& error) {
 +      message = error.message().c_str();
-+      if (dfdTerminateFd >= 0) {
-+        (void)write(dfdTerminateFd, message, error.message().size());
-+        (void)fsync(dfdTerminateFd);
++      if (carsTerminateFd >= 0) {
++        (void)write(carsTerminateFd, message, error.message().size());
++        (void)fsync(carsTerminateFd);
 +      }
 +      std::abort();
 +    }
 +    catch (...) { }
-+    if (dfdTerminateFd >= 0) {
-+      (void)write(dfdTerminateFd, message, std::char_traits<char>::length(message));
-+      (void)fsync(dfdTerminateFd);
++    if (carsTerminateFd >= 0) {
++      (void)write(carsTerminateFd, message, std::char_traits<char>::length(message));
++      (void)fsync(carsTerminateFd);
 +    }
 +    std::abort();
 +  }
 +
-+  extern "C" DLLEXPORT const char* dfd_dxvk_last_error() {
-+    return dfdInitError.c_str();
++  extern "C" DLLEXPORT const char* cars_dxvk_last_error() {
++    return carsInitError.c_str();
 +  }
 +
-+  extern "C" DLLEXPORT void dfd_dxvk_set_terminate_log(const char* path) {
-+    if (dfdPreviousTerminate) {
-+      std::set_terminate(dfdPreviousTerminate);
-+      dfdPreviousTerminate = nullptr;
++  extern "C" DLLEXPORT void cars_dxvk_set_terminate_log(const char* path) {
++    if (carsPreviousTerminate) {
++      std::set_terminate(carsPreviousTerminate);
++      carsPreviousTerminate = nullptr;
 +    }
-+    if (dfdTerminateFd >= 0) {
-+      close(dfdTerminateFd);
-+      dfdTerminateFd = -1;
++    if (carsTerminateFd >= 0) {
++      close(carsTerminateFd);
++      carsTerminateFd = -1;
 +    }
 +    if (path) {
-+      dfdTerminateFd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
-+      if (dfdTerminateFd >= 0)
-+        dfdPreviousTerminate = std::set_terminate(dfdTerminate);
++      carsTerminateFd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
++      if (carsTerminateFd >= 0)
++        carsPreviousTerminate = std::set_terminate(carsTerminate);
 +    }
 +  }
 +#endif
@@ -107,20 +107,20 @@ index 3fe778a..038ed15 100644
 -    return D3D_OK;
 +#ifdef __ANDROID__
 +    *ppDirect3D9Ex = nullptr;
-+    dfdInitError.clear();
++    carsInitError.clear();
 +    try {
 +#endif
 +      *ppDirect3D9Ex = ref(new D3D9InterfaceEx(Extended, pOverrideList, OverrideCount));
 +      return D3D_OK;
 +#ifdef __ANDROID__
 +    } catch (const DxvkError& error) {
-+      dfdInitError = error.message();
++      carsInitError = error.message();
 +    } catch (const std::exception& error) {
-+      dfdInitError = error.what();
++      carsInitError = error.what();
 +    } catch (...) {
-+      dfdInitError = "Exceção desconhecida em Direct3DCreate9";
++      carsInitError = "Exceção desconhecida em Direct3DCreate9";
 +    }
-+    Logger::err(dfdInitError);
++    Logger::err(carsInitError);
 +    return D3DERR_NOTAVAILABLE;
 +#endif
    }

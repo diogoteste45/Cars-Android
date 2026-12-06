@@ -1,0 +1,130 @@
+name: Native golden CPU vectors
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate or use the exact versioned x86-64 vectors
+        env:
+          REGENERATE: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[native-golden]') }}
+        run: |
+          if [ "$REGENERATE" = true ] || [ ! -f tests/golden/alu.jsonl.gz ] || [ ! -f tests/golden/sse.jsonl.gz ] || [ ! -f tests/golden/x87.jsonl.gz ]; then
+            python3 tests/native_vectors.py generate tests/golden
+          else
+            sha256sum tests/golden/*.jsonl.gz
+          fi
+      - name: Independent direct hardware FPTAN probe
+        run: |
+          g++ -std=c++20 -O2 tests/fptan_hardware_probe.cpp -o /tmp/fptan-hardware-probe
+          /tmp/fptan-hardware-probe
+      - name: Capture fresh x86-64 reference from the exact committed x87 inputs
+        run: python3 tests/x87_audit.py capture tests/golden/x87.jsonl.gz tests/golden/x87-live.jsonl.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-golden-vectors
+          path: tests/golden/*.jsonl.gz
+          if-no-files-found: error
+  replay:
+    needs: generate
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        family: [alu, sse, x87]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-golden-vectors
+          path: tests/golden
+      - run: cmake -S . -B build -DCARS_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --target codegen_run --parallel 2
+      - if: ${{ matrix.family != 'x87' }}
+        run: python3 tests/native_vectors.py replay tests/golden --runner build/codegen_run --family ${{ matrix.family }}
+      - name: Audit every x87 bit against committed and fresh hardware vectors
+        if: ${{ !cancelled() && matrix.family == 'x87' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          live=tests/golden/x87-live.jsonl.gz
+          if [ "$(uname -m)" = x86_64 ]; then
+            live=build/x87-same-host.jsonl.gz
+            python3 tests/x87_audit.py capture tests/golden/x87.jsonl.gz "$live"
+          fi
+          python3 tests/x87_audit.py compare tests/golden/x87.jsonl.gz "$live" build/codegen_run build/x87-full-audit.jsonl
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && matrix.family == 'x87' }}
+        with:
+          name: x87-full-audit-${{ matrix.os }}
+          path: build/x87-full-audit.jsonl
+          if-no-files-found: error
+  mmx-capture:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - run: cmake -S . -B build -DCARS_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --target mmx_native_diff --parallel 2
+      - run: build/mmx_native_diff --capture build/mmx-vectors.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mmx-native-vectors
+          path: build/mmx-vectors.txt
+          if-no-files-found: error
+  mmx-replay:
+    needs: mmx-capture
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mmx-native-vectors
+          path: vectors
+      - run: cmake -S . -B build -DCARS_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --target mmx_native_diff --parallel 2
+      - run: build/mmx_native_diff --replay vectors/mmx-vectors.txt
+  version:
+    needs: generate
+    if: github.event_name == 'push' && github.repository == 'diogoteste45/Cars-Android' && github.ref == 'refs/heads/cars-marco-1-crt' && contains(github.event.head_commit.message, '[native-golden]')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-golden-vectors
+          path: tests/golden
+      - name: Version native vectors without rewriting concurrent changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+          git add tests/golden/alu.jsonl.gz tests/golden/sse.jsonl.gz tests/golden/x87.jsonl.gz
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Version hardware-generated synthetic CPU golden vectors'
+          git push origin HEAD:refs/heads/cars-marco-1-crt

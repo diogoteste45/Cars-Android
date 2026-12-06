@@ -4,7 +4,7 @@
 
 struct IDirect3D9;
 
-namespace dfd::graphics {
+namespace cars::graphics {
 
 // As referências COM criadas pelo chamador devem ser liberadas antes do backend.
 class DxvkD3d9 {

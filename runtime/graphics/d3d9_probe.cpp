@@ -6,12 +6,12 @@
 
 int main(int argc, char** argv) {
     if (argc != 2) {
-        std::cerr << "Uso: dfd_dxvk_probe <caminho para a biblioteca D3D9 do DXVK Native>\n";
+        std::cerr << "Uso: cars_dxvk_probe <caminho para a biblioteca D3D9 do DXVK Native>\n";
         return 2;
     }
 
     try {
-        const dfd::graphics::DxvkD3d9 backend(argv[1]);
+        const cars::graphics::DxvkD3d9 backend(argv[1]);
         auto& d3d = backend.native();
         const UINT count = d3d.GetAdapterCount();
         if (!count) {

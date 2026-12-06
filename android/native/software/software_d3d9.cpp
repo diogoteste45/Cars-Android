@@ -5,15 +5,29 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
+#include <new>
 #include <stdexcept>
 #include <vector>
 
-namespace dfd::software {
+namespace cars::software {
 namespace {
 constexpr HRESULT invalid = static_cast<HRESULT>(std::int32_t{-1});
 constexpr DWORD vertex_format = D3DFVF_XYZRHW | D3DFVF_DIFFUSE;
 thread_local Present present_frame = nullptr;
 thread_local void* present_context = nullptr;
+
+// Advertise only implemented features of this diagnostic software backend.
+D3DCAPS9 software_caps(){
+    D3DCAPS9 c{};
+    c.DeviceType=D3DDEVTYPE_HAL;
+    c.AdapterOrdinal=0;
+    c.NumberOfAdaptersInGroup=1;
+    c.NumSimultaneousRTs=1;
+    c.MaxPrimitiveCount=1;
+    c.MaxVertexIndex=2;
+    return c;
+}
 
 struct Vertex { float x, y, z, rhw; std::uint32_t color; };
 static_assert(sizeof(Vertex) == 20);
@@ -53,6 +67,10 @@ struct Device final : IDirect3DDevice9 {
     ULONG AddRef() override { return ++refs; }
     ULONG Release() override { const auto n = --refs; if (!n) delete this; return n; }
 
+    HRESULT GetDeviceCaps(D3DCAPS9* out) override {
+        if(!out)return D3DERR_INVALIDCALL;
+        *out=software_caps();return S_OK;
+    }
     HRESULT Clear(DWORD count, const D3DRECT*, DWORD flags, D3DCOLOR color, float, DWORD) override {
         if (count || flags != D3DCLEAR_TARGET) return invalid;
         std::fill(back->pixels.begin(), back->pixels.end(), color);
@@ -137,13 +155,83 @@ struct Factory final : IDirect3D9 {
     HRESULT QueryInterface(const void*, void**) override { return invalid; }
     ULONG AddRef() override { return ++refs; }
     ULONG Release() override { const auto n = --refs; if (!n) delete this; return n; }
+    UINT GetAdapterCount() override { return 1; } // one actual software adapter
+    HRESULT GetAdapterIdentifier(UINT adapter,DWORD flags,D3DADAPTER_IDENTIFIER9* out) override {
+        if(adapter||!out||(flags&~2u))return D3DERR_INVALIDCALL;
+        *out={};
+        std::strcpy(out->Driver,"cars-software");
+        std::strcpy(out->Description,"Cars diagnostic software rasterizer");
+        std::strcpy(out->DeviceName,"CarsSoftware0");
+        // Software adapter: no physical GPU PCI IDs or WHQL certification.
+        return S_OK;
+    }
+    // Logical display modes of the software surface, not Android GPU modes.
+    static constexpr D3DDISPLAYMODE modes[]={{640,480,60,D3DFMT_X8R8G8B8},{800,600,60,D3DFMT_X8R8G8B8},{1024,768,60,D3DFMT_X8R8G8B8},{1280,720,60,D3DFMT_X8R8G8B8}};
+    UINT GetAdapterModeCount(UINT adapter,D3DFORMAT format) override {
+        return !adapter&&format==D3DFMT_X8R8G8B8?sizeof(modes)/sizeof(modes[0]):0;
+    }
+    HRESULT EnumAdapterModes(UINT adapter,D3DFORMAT format,UINT index,D3DDISPLAYMODE* out) override {
+        if(!out||index>=GetAdapterModeCount(adapter,format))return D3DERR_INVALIDCALL;
+        *out=modes[index];return S_OK;
+    }
+    HRESULT GetAdapterDisplayMode(UINT adapter,D3DDISPLAYMODE* out) override {
+        if(adapter||!out)return D3DERR_INVALIDCALL;
+        *out=modes[0];return S_OK;
+    }
+    HRESULT CheckDeviceType(UINT adapter,D3DDEVTYPE type,D3DFORMAT display,D3DFORMAT back,BOOL windowed) override {
+        if(adapter)return D3DERR_INVALIDCALL;
+        return type==D3DDEVTYPE_HAL&&display==D3DFMT_X8R8G8B8&&(back==display||(windowed&&back==D3DFMT_UNKNOWN))?S_OK:D3DERR_NOTAVAILABLE;
+    }
+    HRESULT CheckDeviceFormat(UINT adapter,D3DDEVTYPE type,D3DFORMAT display,DWORD usage,D3DRESOURCETYPE resource,D3DFORMAT check) override {
+        if(adapter)return D3DERR_INVALIDCALL;
+        // Only plain XRGB surfaces are actually implemented.
+        return type==D3DDEVTYPE_HAL&&display==D3DFMT_X8R8G8B8&&resource==D3DRTYPE_SURFACE&&check==display&&usage==0?S_OK:D3DERR_NOTAVAILABLE;
+    }
+    HRESULT CheckDeviceMultiSampleType(UINT adapter,D3DDEVTYPE type,D3DFORMAT format,BOOL windowed,D3DMULTISAMPLE_TYPE sample,DWORD* levels) override {
+        if(adapter)return D3DERR_INVALIDCALL;
+        if(type!=D3DDEVTYPE_HAL||format!=D3DFMT_X8R8G8B8||sample!=D3DMULTISAMPLE_NONE)return D3DERR_NOTAVAILABLE;
+        if(levels)*levels=1;return S_OK;
+    }
+    HRESULT CheckDepthStencilMatch(UINT adapter,D3DDEVTYPE,D3DFORMAT,D3DFORMAT,D3DFORMAT) override {
+        return adapter?D3DERR_INVALIDCALL:D3DERR_NOTAVAILABLE;
+    }
+    HRESULT CheckDeviceFormatConversion(UINT adapter,D3DDEVTYPE type,D3DFORMAT src,D3DFORMAT dst) override {
+        if(adapter)return D3DERR_INVALIDCALL;
+        // StretchRect/format conversion is not implemented.
+        (void)type;(void)src;(void)dst;return D3DERR_NOTAVAILABLE;
+    }
+    HRESULT GetDeviceCaps(UINT adapter,D3DDEVTYPE type,D3DCAPS9* out) override {
+        if(adapter||!out)return D3DERR_INVALIDCALL;
+        if(type!=D3DDEVTYPE_HAL)return D3DERR_NOTAVAILABLE;
+        *out=software_caps();return S_OK;
+    }
     HRESULT CreateDevice(UINT adapter, D3DDEVTYPE type, HWND, DWORD,
                          D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out) override {
-        if (adapter || type != D3DDEVTYPE_HAL || !pp->Windowed ||
-            pp->BackBufferFormat != D3DFMT_X8R8G8B8 || pp->MultiSampleType != D3DMULTISAMPLE_NONE ||
-            !pp->BackBufferWidth || !pp->BackBufferHeight ||
-            pp->BackBufferWidth > 2048 || pp->BackBufferHeight > 2048) return invalid;
-        *out = new Device(pp->BackBufferWidth, pp->BackBufferHeight);
+        auto reject=[](const char* reason,HRESULT hr){
+            std::fprintf(stderr,"[SOFTWARE D3D9] CreateDevice rejected: %s\n",reason);return hr;
+        };
+        if(!out)return reject("null output",D3DERR_INVALIDCALL);
+        *out=nullptr;
+        if(!pp||adapter)return reject("invalid parameters or adapter",D3DERR_INVALIDCALL);
+        if(type!=D3DDEVTYPE_HAL)return reject("device type",D3DERR_NOTAVAILABLE);
+        if(pp->EnableAutoDepthStencil)return reject("automatic depth/stencil is not implemented",D3DERR_NOTAVAILABLE);
+        if(pp->Windowed&&pp->BackBufferFormat==D3DFMT_UNKNOWN)pp->BackBufferFormat=D3DFMT_X8R8G8B8;
+        if(pp->BackBufferFormat!=D3DFMT_X8R8G8B8)return reject("backbuffer format",D3DERR_NOTAVAILABLE);
+        if(pp->MultiSampleType!=D3DMULTISAMPLE_NONE||pp->MultiSampleQuality)return reject("multisampling",D3DERR_NOTAVAILABLE);
+        if(pp->SwapEffect!=D3DSWAPEFFECT_DISCARD||pp->BackBufferCount>1)return reject("swap effect or backbuffer count",D3DERR_NOTAVAILABLE);
+        if(!pp->BackBufferWidth||!pp->BackBufferHeight||pp->BackBufferWidth>2048||pp->BackBufferHeight>2048)
+            return reject("backbuffer dimensions",D3DERR_INVALIDCALL);
+        // Android owns the surface. Fullscreen is a logical guest mode; the
+        // identical XRGB buffer is presented to that surface without a host mode switch.
+        if(!pp->Windowed){
+            bool supported=false;
+            for(const auto& mode:modes)if(mode.Width==pp->BackBufferWidth&&mode.Height==pp->BackBufferHeight&&(!pp->FullScreen_RefreshRateInHz||mode.RefreshRate==pp->FullScreen_RefreshRateInHz))supported=true;
+            if(!supported)return reject("fullscreen display mode",D3DERR_NOTAVAILABLE);
+        }
+        try{*out=new Device(pp->BackBufferWidth,pp->BackBufferHeight);}
+        catch(const std::bad_alloc&){return reject("out of memory",static_cast<HRESULT>(0x8007000eu));}
+        pp->BackBufferCount=1;
+        std::fprintf(stderr,"[SOFTWARE D3D9] Created logical %s XRGB backbuffer %ux%u\n",pp->Windowed?"windowed":"fullscreen",pp->BackBufferWidth,pp->BackBufferHeight);
         return S_OK;
     }
 };
@@ -155,7 +243,7 @@ void set_present(Present present, void* context) {
 }
 }
 
-namespace dfd::graphics {
+namespace cars::graphics {
 // Implementação local desta interface para reaproveitar o runner PE32.
 struct DxvkD3d9::Impl {};
 DxvkD3d9::DxvkD3d9(const char*) : impl_(std::make_unique<Impl>()) {}

@@ -38,13 +38,13 @@ jobs:
           python3 tests/poc/make_pe.py --triangle --frames 90 "$pe"
           rm -f "$pe.text.bin"
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target dfdrecomp --parallel 2
-          ./build/dfdrecomp --emit "$pe" configs/example.toml cpu-work/rel.json cpu-work/gen
+          cmake --build build --target carsrecomp --parallel 2
+          ./build/carsrecomp --emit "$pe" configs/example.toml cpu-work/rel.json cpu-work/gen
           test "$(wc -l < cpu-work/gen/instrucoes_nao_suportadas.txt)" -eq 1
           cmake -S android/native/software -B cpu-work/host -DCMAKE_BUILD_TYPE=Release \
-            -DDFD_GENERATED_DIR="$PWD/cpu-work/gen"
+            -DCARS_GENERATED_DIR="$PWD/cpu-work/gen"
           cmake --build cpu-work/host --parallel 2
-          cpu-work/host/dfd_software "$pe"
+          cpu-work/host/cars_software "$pe"
       - name: Compilar renderizador CPU ARM64
         shell: bash
         run: |
@@ -52,11 +52,11 @@ jobs:
           cmake -S android/native/software -B cpu-work/native -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
-            -DDFD_GENERATED_DIR="$PWD/cpu-work/gen"
+            -DCARS_GENERATED_DIR="$PWD/cpu-work/gen"
           cmake --build cpu-work/native --parallel 2
-          cp cpu-work/native/libdfd_software.so cpu-work/payload/lib/arm64-v8a/
+          cp cpu-work/native/libcars_software.so cpu-work/payload/lib/arm64-v8a/
           "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded \
-            cpu-work/payload/lib/arm64-v8a/libdfd_software.so
+            cpu-work/payload/lib/arm64-v8a/libcars_software.so
       - name: Empacotar, assinar e verificar APK CPU
         shell: bash
         run: |
@@ -72,25 +72,25 @@ jobs:
           "$bt/zipalign" -P 16 -f 4 cpu-work/unsigned.apk cpu-work/aligned.apk
           keytool -genkeypair -keystore cpu-work/debug.jks -storepass android -keypass android \
             -alias androiddebugkey -dname 'CN=Android Debug' -keyalg RSA -keysize 2048 -validity 10000
-          apk=cpu-work/DFDRecomp-CPU-ARM64.apk
+          apk=cpu-work/CarsRecomp-CPU-ARM64.apk
           "$bt/apksigner" sign --ks cpu-work/debug.jks --ks-pass pass:android --key-pass pass:android \
             --out "$apk" cpu-work/aligned.apk
           "$bt/apksigner" verify --verbose "$apk"
           "$bt/aapt2" dump xmltree "$apk" --file AndroidManifest.xml > cpu-work/manifest.txt
-          grep -F 'org.contatg.dfdrecomp.SoftwareRenderer' cpu-work/manifest.txt
+          grep -F 'org.contatg.carsrecomp.SoftwareRenderer' cpu-work/manifest.txt
           if grep -E 'DriverLauncher|SystemRenderer|:turnip|:vulkan' cpu-work/manifest.txt; then
             exit 1
           fi
-          test "$(unzip -Z1 "$apk" 'lib/*' | grep '\.so$')" = 'lib/arm64-v8a/libdfd_software.so'
+          test "$(unzip -Z1 "$apk" 'lib/*' | grep '\.so$')" = 'lib/arm64-v8a/libcars_software.so'
           ndk="$ANDROID_HOME/ndk/28.2.13676358"
           "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d \
-            cpu-work/payload/lib/arm64-v8a/libdfd_software.so > cpu-work/dependencias.txt
+            cpu-work/payload/lib/arm64-v8a/libcars_software.so > cpu-work/dependencias.txt
           if grep -iE 'vulkan|dxvk|adrenotools' cpu-work/dependencias.txt; then
             exit 1
           fi
           unzip -t "$apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: DFDRecomp-CPU-ARM64
-          path: cpu-work/DFDRecomp-CPU-ARM64.apk
+          name: CarsRecomp-CPU-ARM64
+          path: cpu-work/CarsRecomp-CPU-ARM64.apk
           if-no-files-found: error

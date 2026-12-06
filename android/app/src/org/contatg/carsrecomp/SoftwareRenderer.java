@@ -1,4 +1,4 @@
-package org.contatg.dfdrecomp;
+package org.contatg.carsrecomp;
 
 public final class SoftwareRenderer extends MainActivity {
     @Override protected int selectedRenderer() {

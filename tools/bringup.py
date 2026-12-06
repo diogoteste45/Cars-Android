@@ -1,7 +1,7 @@
 """Medições locais do Marco 0, sem incluir o PE ou os fontes gerados no ZIP."""
 
 import argparse
-from collections import Counter, defaultdict
+from collections import deque, Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -21,16 +21,24 @@ def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("--config", type=Path, default=ROOT / "configs/example.toml")
-    parser.add_argument("--dfdrecomp", type=Path, default=ROOT / "build/dfdrecomp")
+    parser.add_argument("--carsrecomp", type=Path, default=ROOT / "build/carsrecomp")
     parser.add_argument("--out", type=Path, default=Path("cars-bringup.zip"))
     parser.add_argument("--timeout", type=int, default=300, help="Segundos por comando")
     parser.add_argument("--emit-only", action="store_true", help="Gera e mede o C++ sem compilar")
     parser.add_argument("--jobs", type=int, default=1, help="Unidades compiladas em paralelo")
     parser.add_argument("--compile-budget", type=int, help="Limite total da compilação em segundos")
     parser.add_argument("--run", action="store_true", help="Executa o PE localmente se não houver traps")
+    parser.add_argument("--probe-startup", action="store_true",
+                        help="Com --run, permite a sondagem mesmo com traps no inventário")
+    parser.add_argument("--lenient-imports", action="store_true",
+                        help="Sondagem diagnóstica de imports sem HLE, exclusiva do CI")
     parser.add_argument("--dxvk-library", type=Path)
     parser.add_argument("--dxvk-includes", help="Diretórios de headers do DXVK separados por ;")
     args = parser.parse_args()
+    if args.lenient_imports and (not args.probe_startup or os.environ.get("GITHUB_ACTIONS") != "true"):
+        parser.error("--lenient-imports exige --probe-startup no CI")
+    if args.probe_startup and not args.run:
+        parser.error('--probe-startup exige --run')
     if args.emit_only and args.run:
         parser.error('--emit-only é incompatível com --run')
     if args.compile_budget is not None and args.compile_budget < 1:
@@ -46,7 +54,7 @@ def arguments():
     return args
 
 
-def command(argv, log, timeout, *, cwd=ROOT, env=None):
+def command(argv, log, timeout, *, cwd=ROOT, env=None, capture_guest=False):
     with log.open("ab") as stream:
         stream.write(("$ " + " ".join(map(str, argv)) + "\n").encode())
         stream.flush()
@@ -57,7 +65,16 @@ def command(argv, log, timeout, *, cwd=ROOT, env=None):
                 try:
                     return process.wait(timeout=timeout)
                 except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    if capture_guest:
+                        try:
+                            os.kill(process.pid, signal.SIGUSR1)
+                            process.wait(timeout=1)
+                        except (ProcessLookupError, subprocess.TimeoutExpired):
+                            pass
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
                     process.wait()
                     stream.write(f"Limite de {timeout} s excedido.\n".encode())
                     return 124
@@ -161,7 +178,7 @@ def analyse(args, work, output):
         if not timer:
             raise OSError("GNU time ausente no PATH. No Termux: pkg install time")
         emit = command([timer, "-f", "tempo_segundos=%e\nrss_maximo_kib=%M",
-                        "-o", timing, args.dfdrecomp.resolve(), "--emit", args.exe.resolve(),
+                        "-o", timing, args.carsrecomp.resolve(), "--emit", args.exe.resolve(),
                         args.config.resolve(), report_file, generated], output / "emit.log", args.timeout)
         summary.append(f"--emit: código {emit}")
         if timing.is_file():
@@ -178,6 +195,9 @@ def analyse(args, work, output):
         trap_file = generated / "instrucoes_nao_suportadas.txt"
         if trap_file.is_file():
             shutil.copyfile(trap_file, output / trap_file.name)
+        jump_file = generated / "saltos_indiretos.tsv"
+        if jump_file.is_file():
+            shutil.copyfile(jump_file, output / jump_file.name)
         traps = trap_report(trap_file, output / "traps-por-mnemonico.tsv", report)
         summary.append(f"Ocorrências com trap: {traps if traps is not None else 'indisponível'}")
 
@@ -189,15 +209,16 @@ def analyse(args, work, output):
         summary.append("Particionamento: " + ("múltiplas unidades" if len(sources) > 1 else
                                               "unidade única observada" if sources else "indisponível"))
         print(f'--emit: código {emit}, {len(sources)} unidade(s), {cpp_total} bytes', flush=True)
+        separate_compile = not (args.emit_only or args.probe_startup)
         deadline = time.monotonic() + args.compile_budget if args.compile_budget else None
         def compile_unit(item):
             index, source = item
             unit_log = work / f"compilacao-{index}.log"
             remaining = max(0, int(deadline - time.monotonic())) if deadline is not None else args.timeout
-            if not args.emit_only and emit == 0 and remaining:
+            if separate_compile and emit == 0 and remaining:
                 print(f"Compilando {source.name} ({index + 1}/{len(sources)})", flush=True)
             result = command([os.environ.get("CXX", "c++"), "-std=c++20", "-O0", "-c", source,
-                              "-o", work / f"unidade-{index}.o"], unit_log, min(remaining, args.timeout)) if emit == 0 and not args.emit_only and remaining else None
+                              "-o", work / f"unidade-{index}.o"], unit_log, min(remaining, args.timeout)) if emit == 0 and separate_compile and remaining else None
             return source.name, source.stat().st_size, result
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             units = list(pool.map(compile_unit, enumerate(sources)))
@@ -213,22 +234,31 @@ def analyse(args, work, output):
         summary.append(f"Host da compilação: {os.uname().machine}")
         if args.emit_only:
             summary.append("Compilação C++: fora desta medição (--emit-only)")
+        elif args.probe_startup:
+            summary.append("Compilação C++: integrada ao build do runner para evitar recompilar as unidades.")
         else:
             summary.append(f"Compilação C++ sem link: {successful}/{len(units)} unidade(s)")
-        if emit or traps is None or not units or (not args.emit_only and successful != len(units)):
+        if emit or traps is None or not units or (separate_compile and successful != len(units)):
             status = 1
 
-        if args.run and status == 0 and traps == 0:
+        if args.run and status == 0 and (traps == 0 or args.probe_startup):
             build = work / "runtime"
             config = command(["cmake", "-S", ROOT / "runtime", "-B", build,
-                              "-DDFD_BUILD_POC_RUN=ON", f"-DDFD_GENERATED_DIR={generated}",
-                              f"-DDFD_DXVK_NATIVE_INCLUDE_DIRS={args.dxvk_includes}"], execute_log, args.timeout)
-            result = config or command(["cmake", "--build", build, "--target", "dfd_poc_run", "--parallel", "2"],
+                              "-DCARS_BUILD_POC_RUN=ON", f"-DCARS_GENERATED_DIR={generated}",
+                              f"-DCARS_DXVK_NATIVE_INCLUDE_DIRS={args.dxvk_includes}", "-DCARS_ENABLE_UNICORN=OFF", "-DCARS_UNICORN_ONLY=OFF"], execute_log, args.timeout)
+            result = config or command(["cmake", "--build", build, "--target", "cars_poc_run", "--parallel", str(args.jobs)],
                                        execute_log, args.timeout)
             if not result:
-                env = {**os.environ, "DFD_TRACE": "1"}
-                result = command([build / "dfd_poc_run", args.exe.resolve(), args.dxvk_library.resolve()],
-                                 execute_log, args.timeout, cwd=args.exe.resolve().parent, env=env)
+                env = {**os.environ, "CARS_TRACE": "1"}
+                runner = [build / "cars_poc_run", args.exe.resolve(), args.dxvk_library.resolve()]
+                if args.lenient_imports:
+                    runner.append("--lenient-imports")
+                result = command(runner,
+                                 execute_log, args.timeout, cwd=args.exe.resolve().parent, env=env, capture_guest=True)
+            with execute_log.open(encoding="utf-8", errors="replace") as log:
+                last_calls = deque((line for line in log if line.startswith("[API] ")), maxlen=200)
+            (output / "ultimas-apis.log").write_text("".join(last_calls), encoding="utf-8")
+            summary.append("Modo de imports: exploratório" if args.lenient_imports else "Modo de imports: estrito")
             summary.append(f"Execução do runner: código {result}")
             status |= int(result != 0)
         else:
@@ -247,14 +277,14 @@ def analyse(args, work, output):
 
 def main():
     args = arguments()
-    with tempfile.TemporaryDirectory(prefix="dfd-bringup-") as directory:
+    with tempfile.TemporaryDirectory(prefix="cars-bringup-") as directory:
         work = Path(directory)
         output = work / "relatorios"
         output.mkdir()
         status = analyse(args, work, output)
         destination = args.out.resolve()
         destination.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".dfd-bringup-", delete=False) as handle:
+        with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".cars-bringup-", delete=False) as handle:
             temporary = Path(handle.name)
         try:
             with ZipFile(temporary, "w", ZIP_DEFLATED) as archive:
