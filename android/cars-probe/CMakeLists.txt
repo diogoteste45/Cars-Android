@@ -22,7 +22,17 @@ add_library(cars_cars_probe SHARED bridge.cpp ${generated}
   "${root}/runtime/guest/run_pe.cpp" "${root}/runtime/guest/hle_win32.cpp"
   "${root}/runtime/guest/hle_d3d9.cpp" "${root}/tools/recompiler/src/pe.cpp")
 target_compile_definitions(cars_cars_probe PRIVATE CARS_RUNNER_NO_MAIN)
-target_compile_definitions(cars_cars_probe PRIVATE CARS_AOT_ONLY=1)
+target_compile_definitions(cars_cars_probe PRIVATE CARS_AOT_ONLY=1 CARS_DIRECT_CONTEXT=1)
+# The decoder never executes host code or emits code. Use the reviewed submodule.
+set(ZYDIS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+if(NOT EXISTS "${root}/third_party/zydis/CMakeLists.txt")
+  message(FATAL_ERROR "Initialize the Zydis and Zycore submodules")
+endif()
+add_subdirectory("${root}/third_party/zydis" "${CMAKE_CURRENT_BINARY_DIR}/zydis" EXCLUDE_FROM_ALL)
+set_target_properties(Zydis Zycore PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(cars_cars_probe PRIVATE Zydis)
 target_include_directories(cars_cars_probe PRIVATE "${CARS_GENERATED_DIR}"
   "${root}/runtime/guest" "${root}/runtime/graphics"
   "${root}/tools/recompiler/include" "${root}/android/native")

@@ -1,0 +1,675 @@
+id	mnemonic	operand_form	count	classification	closure_plan
+shl|r32,imm	shl	r32,imm	2527	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shr|r32,imm	shr	r32,imm	1342	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cvtsi2ss|xmm,r32	cvtsi2ss	xmm,r32	783	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+imul|r32,r32,imm	imul	r32,r32,imm	667	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+sar|r32,imm	sar	r32,imm	667	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+push|sreg	push	sreg	613	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+xchg|r32,r32	xchg	r32,r32	588	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+movs|m32,m32	movs	m32,m32	421	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+imul|r32,m32	imul	r32,m32	401	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shufps|xmm,xmm,imm	shufps	xmm,xmm,imm	392	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+xchg|m32,r32	xchg	m32,r32	363	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+imul|r32,r32	imul	r32,r32	361	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cvtsi2ss|xmm,m32	cvtsi2ss	xmm,m32	328	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+sete|r8	sete	r8	282	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shl|r32,r8	shl	r32,r8	280	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cvttss2si|r32,m32	cvttss2si	r32,m32	255	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shl|r8,imm	shl	r8,imm	247	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pop|sreg	pop	sreg	244	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cvttss2si|r32,xmm	cvttss2si	r32,xmm	187	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+jmp|?	jmp	?	160	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+setne|r8	setne	r8	156	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+imul|r32,m32,imm	imul	r32,m32,imm	141	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+idiv|r32	idiv	r32	138	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shr|r32,r8	shr	r32,r8	117	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmovg|r32,r32	cmovg	r32,r32	113	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+outs|r16,m8	outs	r16,m8	109	missing_mnemonic	Validate reachability; privileged guest I/O must fault safely, never access host I/O.
+ins|m8,r16	ins	m8,r16	106	missing_mnemonic	Validate reachability; privileged guest I/O must fault safely, never access host I/O.
+xchg|m8,r8	xchg	m8,r8	102	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ins|m32,r16	ins	m32,r16	98	missing_mnemonic	Validate reachability; privileged guest I/O must fault safely, never access host I/O.
+movs|m8,m8	movs	m8,m8	96	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+stos|m8,r8	stos	m8,r8	95	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+call|?	call	?	91	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+outs|r16,m32	outs	r16,m32	91	missing_mnemonic	Validate reachability; privileged guest I/O must fault safely, never access host I/O.
+shr|r8,imm	shr	r8,imm	90	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+loopne|imm	loopne	imm	89	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+stos|m32,r32	stos	m32,r32	87	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+enter|imm,imm	enter	imm,imm	84	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+cmps|m32,m32	cmps	m32,m32	82	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmps|m8,m8	cmps	m8,m8	81	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+lods|r8,m8	lods	r8,m8	80	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+loop|imm	loop	imm	78	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+lods|r32,m32	lods	r32,m32	77	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+loope|imm	loope	imm	77	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+scas|r8,m8	scas	r8,m8	77	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+scas|r32,m32	scas	r32,m32	74	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmovl|r32,r32	cmovl	r32,r32	72	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+div|r32	div	r32	64	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ror|m8,imm	ror	m8,imm	62	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+sar|r32,r8	sar	r32,r8	61	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+mov|m16,sreg	mov	m16,sreg	56	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+imul|r32	imul	r32	55	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+idiv|m32	idiv	m32	52	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pfrcpit2|mm,mm	pfrcpit2	mm,mm	52	missing_mmx_form	Implement 3DNow only after native/architectural reference and verified reachability; preserve MMX/x87 aliasing.
+mov|sreg,m16	mov	sreg,m16	51	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shl|m8,imm	shl	m8,imm	48	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cvtss2si|r32,m32	cvtss2si	r32,m32	39	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shl|m32,imm	shl	m32,imm	39	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rol|r32,r8	rol	r32,r8	36	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shl|r8,r8	shl	r8,r8	36	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shr|r16,r8	shr	r16,r8	35	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ror|r32,r8	ror	r32,r8	32	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pfrcpit1|mm,mm	pfrcpit1	mm,mm	31	missing_mmx_form	Implement 3DNow only after native/architectural reference and verified reachability; preserve MMX/x87 aliasing.
+jmp|m48	jmp	m48	29	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rol|m8,imm	rol	m8,imm	28	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shr|m32,imm	shr	m32,imm	28	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+setl|r8	setl	r8	27	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+xchg|r8,r8	xchg	r8,r8	26	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+lea|r32,?	lea	r32,?	24	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+setge|r8	setge	r8	24	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+mov|sreg,r32	mov	sreg,r32	23	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pextrw|r32,xmm,imm	pextrw	r32,xmm,imm	22	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shr|m8,imm	shr	m8,imm	22	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+div|m32	div	m32	21	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pfrsqit1|mm,mm	pfrsqit1	mm,mm	21	missing_mmx_form	Implement 3DNow only after native/architectural reference and verified reachability; preserve MMX/x87 aliasing.
+rol|r8,imm	rol	r8,imm	21	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+imul|r8	imul	r8	20	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+sar|m32,imm	sar	m32,imm	20	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shr|r8,r8	shr	r8,r8	20	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+call|m48	call	m48	19	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fidiv|m32	fidiv	m32	19	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pswapd|mm,mm	pswapd	mm,mm	19	missing_mmx_form	Implement 3DNow only after native/architectural reference and verified reachability; preserve MMX/x87 aliasing.
+rol|m32,imm	rol	m32,imm	19	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pfsubr|mm,m64	pfsubr	mm,m64	18	missing_mmx_form	Implement 3DNow only after native/architectural reference and verified reachability; preserve MMX/x87 aliasing.
+psrlq|xmm,imm	psrlq	xmm,imm	18	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ror|m32,imm	ror	m32,imm	18	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+stos|m16,r16	stos	m16,r16	18	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+mov|m16,?	mov	m16,?	17	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+rcl|m8,imm	rcl	m8,imm	17	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+sar|m8,imm	sar	m8,imm	17	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+setle|r8	setle	r8	17	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ss push|r32	ss push	r32	17	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+setg|r8	setg	r8	16	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shr|m32,r8	shr	m32,r8	16	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ffree|st	ffree	st	15	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+shl|m32,r8	shl	m32,r8	15	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+mov|?,m16	mov	?,m16	14	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+mov|r32,sreg	mov	r32,sreg	14	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pfsubr|mm,mm	pfsubr	mm,mm	14	missing_mmx_form	Implement 3DNow only after native/architectural reference and verified reachability; preserve MMX/x87 aliasing.
+rcl|m32,imm	rcl	m32,imm	14	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fiadd|m32	fiadd	m32	13	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fimul|m32	fimul	m32	13	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+imul|m32	imul	m32	13	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rcr|m8,imm	rcr	m8,imm	13	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+bnd|?	bnd	?	12	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+fisttp|m32	fisttp	m32	12	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+rol|m32,r8	rol	m32,r8	12	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rsqrtss|xmm,xmm	rsqrtss	xmm,xmm	12	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+shr|r16,imm	shr	r16,imm	12	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+frstor|m	frstor	m	11	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+mov|?,r32	mov	?,r32	11	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+psllq|xmm,imm	psllq	xmm,imm	11	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ror|m32,r8	ror	m32,r8	11	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shl|r16,r8	shl	r16,r8	11	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+data16 add|m8,r8	data16 add	m8,r8	10	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fbld|m80	fbld	m80	10	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fs add|r8,r8	fs add	r8,r8	10	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+imul|m8	imul	m8	10	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pshufd|xmm,xmm,imm	pshufd	xmm,xmm,imm	10	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+psllq|xmm,xmm	psllq	xmm,xmm	10	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+repz jmp|rel	repz jmp	rel	10	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+ror|m8,r8	ror	m8,r8	10	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shl|m8,r8	shl	m8,r8	10	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shld|r32,r32,imm	shld	r32,r32,imm	10	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+div|m8	div	m8	9	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fisttp|m64	fisttp	m64	9	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fsincos|	fsincos		9	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fucomp|st	fucomp	st	9	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+idiv|r8	idiv	r8	9	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+lock jmp|rel	lock jmp	rel	9	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+mul|m32	mul	m32	9	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+mul|m8	mul	m8	9	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+mul|r32	mul	r32	9	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pfpnacc|mm,mm	pfpnacc	mm,mm	9	missing_mmx_form	Implement 3DNow only after native/architectural reference and verified reachability; preserve MMX/x87 aliasing.
+ficom|m16	ficom	m16	8	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fidivr|m16	fidivr	m16	8	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fist|m32	fist	m32	8	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fisttp|m16	fisttp	m16	8	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fisub|m32	fisub	m32	8	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fldenv|m	fldenv	m	8	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fnstenv|m	fnstenv	m	8	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fs int3|	fs int3		8	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+imul|r16,m16	imul	r16,m16	8	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rcl|m32,r8	rcl	m32,r8	8	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rcpps|xmm,xmm	rcpps	xmm,xmm	8	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+rcr|m32,imm	rcr	m32,imm	8	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ror|r32,imm	ror	r32,imm	8	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ror|r8,imm	ror	r8,imm	8	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+es int3|	es int3		7	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fiadd|m16	fiadd	m16	7	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fnsave|m	fnsave	m	7	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fprem|	fprem		7	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+movs|m16,m16	movs	m16,m16	7	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pfnacc|mm,mm	pfnacc	mm,mm	7	missing_mmx_form	Implement 3DNow only after native/architectural reference and verified reachability; preserve MMX/x87 aliasing.
+pmovmskb|r32,xmm	pmovmskb	r32,xmm	7	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+por|xmm,xmm	por	xmm,xmm	7	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pslld|xmm,imm	pslld	xmm,imm	7	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rcr|r8,imm	rcr	r8,imm	7	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rol|r32,imm	rol	r32,imm	7	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+sar|r16,imm	sar	r16,imm	7	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+es jmp|rel	es jmp	rel	6	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fbstp|m80	fbstp	m80	6	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fcmovne|st,st	fcmovne	st,st	6	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+ficomp|m16	ficomp	m16	6	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ficomp|m32	ficomp	m32	6	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fidiv|m16	fidiv	m16	6	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fisub|m16	fisub	m16	6	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fisubr|m16	fisubr	m16	6	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fisubr|m32	fisubr	m32	6	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fs jmp|rel	fs jmp	rel	6	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+lock jl|rel	lock jl	rel	6	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+punpckhwd|xmm,xmm	punpckhwd	xmm,xmm	6	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+punpcklwd|xmm,xmm	punpcklwd	xmm,xmm	6	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rcr|m32,r8	rcr	m32,r8	6	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rcr|r32,imm	rcr	r32,imm	6	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shr|m8,r8	shr	m8,r8	6	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ss inc|r32	ss inc	r32	6	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss jmp|rel	ss jmp	rel	6	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+stmxcsr|m32	stmxcsr	m32	6	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+addr16 inc|r32	addr16 inc	r32	5	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 jmp|rel	addr16 jmp	rel	5	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+bswap|r32	bswap	r32	5	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmove|r32,m32	cmove	r32,m32	5	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmove|r32,r32	cmove	r32,r32	5	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cs dec|r32	cs dec	r32	5	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 mov|r8,imm	data16 mov	r8,imm	5	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds jmp|rel	ds jmp	rel	5	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds push|r32	ds push	r32	5	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es dec|r32	es dec	r32	5	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es inc|r32	es inc	r32	5	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es push|r32	es push	r32	5	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ficom|m32	ficom	m32	5	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fidivr|m32	fidivr	m32	5	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fs pop|r32	fs pop	r32	5	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+idiv|m8	idiv	m8	5	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+lock imul|r32,m32,imm	lock imul	r32,m32,imm	5	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock push|r32	lock push	r32	5	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+pand|xmm,m128	pand	xmm,m128	5	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pinsrw|xmm,r32,imm	pinsrw	xmm,r32,imm	5	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rcl|m8,r8	rcl	m8,r8	5	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+sar|m32,r8	sar	m32,r8	5	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+sar|m8,r8	sar	m8,r8	5	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+sar|r8,imm	sar	r8,imm	5	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shufps|xmm,m128,imm	shufps	xmm,m128,imm	5	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+addr16 mov|r8,imm	addr16 mov	r8,imm	4	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 pop|r32	addr16 pop	r32	4	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cvtpi2ps|xmm,mm	cvtpi2ps	xmm,mm	4	missing_mmx_form	Extend packed MMX form and test exact operand widths and x87 alias state on both targets.
+ds int3|	ds int3		4	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds pop|r32	ds pop	r32	4	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fist|m16	fist	m16	4	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+ftst|	ftst		4	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+gs (bad)|	gs (bad)		4	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs add|r8,r8	gs add	r8,r8	4	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs jmp|rel	gs jmp	rel	4	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs pop|r32	gs pop	r32	4	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+lock add|m8,r8	lock add	m8,r8	4	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+mov|r32,?	mov	r32,?	4	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+rcl|r32,r8	rcl	r32,r8	4	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rcl|r8,imm	rcl	r8,imm	4	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rcr|r32,r8	rcr	r32,r8	4	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+repnz int3|	repnz int3		4	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz jmp|?	repz jmp	?	4	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+repz xchg|r32,r32	repz xchg	r32,r32	4	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+shl|r16,imm	shl	r16,imm	4	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+addr16 (bad)|	addr16 (bad)		3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 add|r8,r8	addr16 add	r8,r8	3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 push|r32	addr16 push	r32	3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cmovne|r32,r32	cmovne	r32,r32	3	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cs ins|m8,r16	cs ins	m8,r16	3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs jmp|rel	cs jmp	rel	3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs mov|r8,imm	cs mov	r8,imm	3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs xchg|r32,r32	cs xchg	r32,r32	3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 int3|	data16 int3		3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds inc|r32	ds inc	r32	3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es add|r32,imm	es add	r32,imm	3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es mov|r32,imm	es mov	r32,imm	3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es push|imm	es push	imm	3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fcmovb|st,st	fcmovb	st,st	3	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fldln2|	fldln2		3	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fucom|st	fucom	st	3	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fucomi|st,st	fucomi	st,st	3	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+gs dec|r32	gs dec	r32	3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs push|r32	gs push	r32	3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+lock dec|r32	lock dec	r32	3	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock pop|sreg	lock pop	sreg	3	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+pand|xmm,xmm	pand	xmm,xmm	3	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+psrlq|xmm,xmm	psrlq	xmm,xmm	3	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rcl|r32,imm	rcl	r32,imm	3	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+rcpss|xmm,xmm	rcpss	xmm,xmm	3	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+rcr|m8,r8	rcr	m8,r8	3	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+repnz add|r32,imm	repnz add	r32,imm	3	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz int3|	repz int3		3	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz mov|r32,m32	repz mov	r32,m32	3	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz mov|r8,imm	repz mov	r8,imm	3	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+rol|m8,r8	rol	m8,r8	3	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+sete|m8	sete	m8	3	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ss int3|	ss int3		3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss mov|r32,imm	ss mov	r32,imm	3	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 dec|r32	addr16 dec	r32	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 jb|rel	addr16 jb	rel	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 mov|r32,imm	addr16 mov	r32,imm	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 sub|r32,r32	addr16 sub	r32,r32	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+bt|m32,r32	bt	m32,r32	2	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+bts|m32,r32	bts	m32,r32	2	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmovb|r32,r32	cmovb	r32,r32	2	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmpneqps|xmm,xmm	cmpneqps	xmm,xmm	2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+cs add|r32,imm	cs add	r32,imm	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs inc|r32	cs inc	r32	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs int3|	cs int3		2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs jmp|?	cs jmp	?	2	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+cs jno|rel	cs jno	rel	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs push|sreg	cs push	sreg	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs sbb|r8,imm	cs sbb	r8,imm	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cvtdq2ps|xmm,xmm	cvtdq2ps	xmm,xmm	2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+data16 ins|m8,r16	data16 ins	m8,r16	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 je|rel	data16 je	rel	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds add|r32,imm	ds add	r32,imm	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds ret|	ds ret		2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es leave|	es leave		2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es loop|imm	es loop	imm	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es mov|r8,imm	es mov	r8,imm	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es pop|r32	es pop	r32	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es popf|	es popf		2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fcmovbe|st,st	fcmovbe	st,st	2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fcmove|st,st	fcmove	st,st	2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fcmovnb|st,st	fcmovnb	st,st	2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+ffreep|st	ffreep	st	2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fimul|m16	fimul	m16	2	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fldl2e|	fldl2e		2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fprem1|	fprem1		2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fs (bad)|	fs (bad)		2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs adc|r8,imm	fs adc	r8,imm	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs inc|r32	fs inc	r32	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs jg|rel	fs jg	rel	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs loope|imm	fs loope	imm	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs or|r8,imm	fs or	r8,imm	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs xchg|r32,r32	fs xchg	r32,r32	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fsave|m	fsave	m	2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+gs jge|rel	gs jge	rel	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs jmp|?	gs jmp	?	2	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+gs loop|imm	gs loop	imm	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs mov|r8,imm	gs mov	r8,imm	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs pop|sreg	gs pop	sreg	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+leavew|	leavew		2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+lock add|r32,imm	lock add	r32,imm	2	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock fwait|	lock fwait		2	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock inc|r32	lock inc	r32	2	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock mov|r32,imm	lock mov	r32,imm	2	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock mov|r32,m32	lock mov	r32,m32	2	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock mov|r8,imm	lock mov	r8,imm	2	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock pop|r32	lock pop	r32	2	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock sbb|r8,r8	lock sbb	r8,r8	2	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock xchg|r32,r32	lock xchg	r32,r32	2	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+mov|ctl,r32	mov	ctl,r32	2	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+mul|r8	mul	r8	2	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pmaxsw|mm,m64	pmaxsw	mm,m64	2	missing_mmx_form	Extend packed MMX form and test exact operand widths and x87 alias state on both targets.
+rcpps|xmm,m128	rcpps	xmm,m128	2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+rcr|r8,r8	rcr	r8,r8	2	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+repnz adc|m8,r8	repnz adc	m8,r8	2	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz cmp|r32,imm	repnz cmp	r32,imm	2	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz dec|r32	repnz dec	r32	2	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz mov|r32,m32	repnz mov	r32,m32	2	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz pop|r32	repnz pop	r32	2	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz push|r32	repnz push	r32	2	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz dec|r32	repz dec	r32	2	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz inc|r32	repz inc	r32	2	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz jne|rel	repz jne	rel	2	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz push|r32	repz push	r32	2	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz sub|r8,r8	repz sub	r8,r8	2	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+retw|imm	retw	imm	2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+sgdtd|m	sgdtd	m	2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+shrd|r32,r32,imm	shrd	r32,r32,imm	2	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+shrd|r32,r32,r8	shrd	r32,r32,r8	2	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+sldt|m16	sldt	m16	2	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+ss add|r32,imm	ss add	r32,imm	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss cmp|r8,imm	ss cmp	r8,imm	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss pop|r32	ss pop	r32	2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss stc|	ss stc		2	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 add|r32,imm	addr16 add	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 and|r32,r32	addr16 and	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 call|?	addr16 call	?	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+addr16 cld|	addr16 cld		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 cmc|	addr16 cmc		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 div|r32	addr16 div	r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 fs ret|imm	addr16 fs ret	imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 int3|	addr16 int3		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 ja|rel	addr16 ja	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 jg|rel	addr16 jg	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 leave|	addr16 leave		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 loope|imm	addr16 loope	imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 mov|m,r8	addr16 mov	m,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 mov|r32,r32	addr16 mov	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 or|r32,imm	addr16 or	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 pop|sreg	addr16 pop	sreg	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 push|sreg	addr16 push	sreg	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 shl|r32,imm	addr16 shl	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 sub|r8,r8	addr16 sub	r8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 test|r8,imm	addr16 test	r8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+addr16 xchg|r32,r32	addr16 xchg	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+btc|m32,r32	btc	m32,r32	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+btr|m32,r32	btr	m32,r32	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmovae|r32,r32	cmovae	r32,r32	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmovbe|r32,m32	cmovbe	r32,m32	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmovbe|r32,r32	cmovbe	r32,r32	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmovge|r32,m32	cmovge	r32,m32	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmovge|r32,r32	cmovge	r32,r32	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmovne|r32,m32	cmovne	r32,m32	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmovnp|r32,m32	cmovnp	r32,m32	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmpleps|xmm,m128	cmpleps	xmm,m128	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+cmpltpd|xmm,m128	cmpltpd	xmm,m128	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+cmpltpd|xmm,xmm	cmpltpd	xmm,xmm	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+cmpneqpd|xmm,m128	cmpneqpd	xmm,m128	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+cmpnlepd|xmm,m128	cmpnlepd	xmm,m128	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+cmpnlepd|xmm,xmm	cmpnlepd	xmm,xmm	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+cmpps|xmm,m128,imm	cmpps	xmm,m128,imm	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmps|m16,m16	cmps	m16,m16	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmps|m32@fs,m32	cmps	m32@fs,m32	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cmpxchg|m8,r8	cmpxchg	m8,r8	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cs call|?	cs call	?	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+cs cdq|	cs cdq		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs cmp|r8,r8	cs cmp	r8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs jb|rel	cs jb	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs jg|rel	cs jg	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs jl|rel	cs jl	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs loop|imm	cs loop	imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs mov|r32,imm	cs mov	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs mov|r32,r32	cs mov	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs pop|r32	cs pop	r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs pop|sreg	cs pop	sreg	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs repz adc|r32,imm	cs repz adc	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs sar|r8,imm	cs sar	r8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs shl|r32,imm	cs shl	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cs xor|r8,r8	cs xor	r8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+cvtdq2pd|xmm,xmm	cvtdq2pd	xmm,xmm	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+cvtsd2si|r32,xmm	cvtsd2si	r32,xmm	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+data16 (bad)|	data16 (bad)		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 (bad)|?,?	data16 (bad)	?,?	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+data16 (bad)|m	data16 (bad)	m	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 and|r8,m8	data16 and	r8,m8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 clc|	data16 clc		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 cmc|	data16 cmc		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 jb|rel	data16 jb	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 jecxz|rel	data16 jecxz	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 jge|rel	data16 jge	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 lahf|	data16 lahf		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 loopne|imm	data16 loopne	imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 or|m8,imm	data16 or	m8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 sbb|m8,r8	data16 sbb	m8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 sbb|r8,m8	data16 sbb	r8,m8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 stos|m8,r8	data16 stos	m8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+data16 xor|r8,m8	data16 xor	r8,m8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+div|r8	div	r8	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ds (bad)|	ds (bad)		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds adc|r8,r8	ds adc	r8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds and|r8,imm	ds and	r8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds call|?	ds call	?	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+ds cmc|	ds cmc		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds cwde|	ds cwde		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds dec|r32	ds dec	r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds je|rel	ds je	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds jge|rel	ds jge	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds jno|rel	ds jno	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds jnp|rel	ds jnp	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds mov|r8,imm	ds mov	r8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds or|r32,imm	ds or	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds push|r16	ds push	r16	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds push|sreg	ds push	sreg	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds ret|imm	ds ret	imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds std|	ds std		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds sub|r8,imm	ds sub	r8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds sub|r8,r8	ds sub	r8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds test|r32,r32	ds test	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ds xchg|r32,r32	ds xchg	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es (bad)|	es (bad)		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es add|r8,r8	es add	r8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es bswap|r32	es bswap	r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es call|?	es call	?	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+es cmp|r8,r8	es cmp	r8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es fs push|r32	es fs push	r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es fwait|	es fwait		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es ins|m32,r16	es ins	m32,r16	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es ins|m8,r16	es ins	m8,r16	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es jae|rel	es jae	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es jb|rel	es jb	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es je|rel	es je	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es jmpw|rel	es jmpw	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es jne|rel	es jne	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es jnp|rel	es jnp	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es jns|rel	es jns	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es mov|r32,r32	es mov	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es or|r8,imm	es or	r8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es repnz call|?	es repnz call	?	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+es std|	es std		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es sub|r32,imm	es sub	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es sub|r8,imm	es sub	r8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es test|r32,imm	es test	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es test|r8,imm	es test	r8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+es xor|r8,imm	es xor	r8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fcmovnu|st,st	fcmovnu	st,st	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fcmovu|st,st	fcmovu	st,st	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fldenv|m@fs	fldenv	m@fs	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fldl2t|	fldl2t		1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+fmul|m32@fs	fmul	m32@fs	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fnsetpm(287|?	fnsetpm(287	?	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+frstpm(287|?	frstpm(287	?	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+fs add|r32,imm	fs add	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs and|r32,imm	fs and	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs and|r8,r8	fs and	r8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs call|rel	fs call	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs cdq|	fs cdq		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs clc|	fs clc		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs dec|r32	fs dec	r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs fsub|st,st	fs fsub	st,st	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs jae|rel	fs jae	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs jb|rel	fs jb	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs jecxz|rel	fs jecxz	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs mov|r32,r32	fs mov	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs mov|sreg,r32	fs mov	sreg,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs mul|r8	fs mul	r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs push|imm	fs push	imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs rol|r32,imm	fs rol	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs sbb|r32,imm	fs sbb	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs shr|r32,imm	fs shr	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs stos|m8,r8	fs stos	m8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs sub|r32,imm	fs sub	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs sub|r8,imm	fs sub	r8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fs test|r32,imm	fs test	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+fsub|m64@fs	fsub	m64@fs	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+fxrstor|m	fxrstor	m	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+gs add|r32,imm	gs add	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs inc|r32	gs inc	r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs ins|m8,r16	gs ins	m8,r16	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs int3|	gs int3		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs je|rel	gs je	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs jne|rel	gs jne	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs jnp|rel	gs jnp	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs leave|	gs leave		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs loopne|imm	gs loopne	imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs mov|r32,imm	gs mov	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs mov|r32,r32	gs mov	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs movs|m32,m32	gs movs	m32,m32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs or|r32,imm	gs or	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs or|r8,r8	gs or	r8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs popf|	gs popf		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs pushf|	gs pushf		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs sar|r32,r8	gs sar	r32,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs stos|m32,r32	gs stos	m32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs stos|m8,r8	gs stos	m8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs sub|r32,r32	gs sub	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs sub|r8,imm	gs sub	r8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs test|r32,r32	gs test	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs xchg|r32,r32	gs xchg	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+gs xor|r32,r32	gs xor	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+idiv|m32@fs	idiv	m32@fs	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+jmpw|rel	jmpw	rel	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+lgs|r32,?	lgs	r32,?	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+lock (bad)|	lock (bad)		1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+lock adc|r32,r32	lock adc	r32,r32	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock adc|r8,m8	lock adc	r8,m8	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock add|m32,r32	lock add	m32,r32	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock add|r32,m32	lock add	r32,m32	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock add|r8,m8	lock add	r8,m8	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock add|r8,r8	lock add	r8,r8	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock call|m48	lock call	m48	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock call|rel	lock call	rel	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock cmp|r32,imm	lock cmp	r32,imm	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock cmp|r8,m8	lock cmp	r8,m8	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock enter|imm,imm	lock enter	imm,imm	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+lock fmul|m32	lock fmul	m32	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock idiv|r8	lock idiv	r8	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock inc|m32	lock inc	m32	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock ins|m32,r16	lock ins	m32,r16	1	missing_mnemonic	Validate reachability; privileged guest I/O must fault safely, never access host I/O.
+lock ins|m8,r16	lock ins	m8,r16	1	missing_mnemonic	Validate reachability; privileged guest I/O must fault safely, never access host I/O.
+lock int3|	lock int3		1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock jb|rel	lock jb	rel	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock jle|rel	lock jle	rel	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock jmp|?	lock jmp	?	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+lock jmp|r32	lock jmp	r32	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock jno|rel	lock jno	rel	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock jns|rel	lock jns	rel	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock js|rel	lock js	rel	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock lea|r32,m	lock lea	r32,m	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock lods|r32,m32	lock lods	r32,m32	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock lods|r8,m8	lock lods	r8,m8	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock mov|m16,sreg	lock mov	m16,sreg	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock mov|m32,r32	lock mov	m32,r32	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock mov|r32,m	lock mov	r32,m	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock mov|r8,m	lock mov	r8,m	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock mov|r8,r8	lock mov	r8,r8	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock or|r32,imm	lock or	r32,imm	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock or|r8,m8	lock or	r8,m8	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock popf|	lock popf		1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock push|m32	lock push	m32	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock sbb|m32,r32	lock sbb	m32,r32	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock sbb|r32,m32	lock sbb	r32,m32	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock sbb|r32,r32	lock sbb	r32,r32	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+lock stos|m32,r32	lock stos	m32,r32	1	operand_unproven	Verify LOCK semantics, atomic width and alignment; differential test with scheduler.
+mov|sreg,r16	mov	sreg,r16	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+movmskps|r32,xmm	movmskps	r32,xmm	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+movntq|m64,mm	movntq	m64,mm	1	missing_mmx_form	Extend packed MMX form and test exact operand widths and x87 alias state on both targets.
+movs|m32,m32@fs	movs	m32,m32@fs	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+outs|r16,m8@fs	outs	r16,m8@fs	1	missing_mnemonic	Validate reachability; privileged guest I/O must fault safely, never access host I/O.
+paddq|xmm,xmm	paddq	xmm,xmm	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+pandn|xmm,m128	pandn	xmm,m128	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pandn|xmm,xmm	pandn	xmm,xmm	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+pavgb|mm,m64	pavgb	mm,m64	1	missing_mmx_form	Extend packed MMX form and test exact operand widths and x87 alias state on both targets.
+pminsw|mm,m64	pminsw	mm,m64	1	missing_mmx_form	Extend packed MMX form and test exact operand widths and x87 alias state on both targets.
+pminsw|mm,mm	pminsw	mm,mm	1	missing_mmx_form	Extend packed MMX form and test exact operand widths and x87 alias state on both targets.
+pmovmskb|r32,mm	pmovmskb	r32,mm	1	missing_mmx_form	Extend packed MMX form and test exact operand widths and x87 alias state on both targets.
+pmuludq|mm,mm	pmuludq	mm,mm	1	missing_mmx_form	Extend packed MMX form and test exact operand widths and x87 alias state on both targets.
+psadbw|mm,m64	psadbw	mm,m64	1	missing_mmx_form	Extend packed MMX form and test exact operand widths and x87 alias state on both targets.
+pshufw|mm,m64,imm	pshufw	mm,m64,imm	1	missing_mmx_form	Extend packed MMX form and test exact operand widths and x87 alias state on both targets.
+psrlw|?,imm	psrlw	?,imm	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+pushw|imm	pushw	imm	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+rep outs|r16,m32	rep outs	r16,m32	1	missing_mnemonic	Validate reachability; privileged guest I/O must fault safely, never access host I/O.
+repnz (bad)|	repnz (bad)		1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+repnz adc|r32,imm	repnz adc	r32,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz add|m8,r8	repnz add	m8,r8	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz and|r8,r8	repnz and	r8,r8	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz cmc|	repnz cmc		1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz cmovnp|r32,m32	repnz cmovnp	r32,m32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz cmp|r32,m32	repnz cmp	r32,m32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz cmp|r32,r32	repnz cmp	r32,r32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz cmp|r8,imm	repnz cmp	r8,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz dec|m32	repnz dec	m32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz ds dec|r32	repnz ds dec	r32	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+repnz ds xchg|r32,r32	repnz ds xchg	r32,r32	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+repnz ficomp|m32	repnz ficomp	m32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz inc|r32	repnz inc	r32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz jmp|?	repnz jmp	?	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+repnz lahf|	repnz lahf		1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz lea|r32,m	repnz lea	r32,m	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz lock or|r8,imm	repnz lock or	r8,imm	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+repnz mov|m32,imm	repnz mov	m32,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz mov|r32,imm	repnz mov	r32,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz mov|r32,r32	repnz mov	r32,r32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz mov|r8,imm	repnz mov	r8,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz or|r32,imm	repnz or	r32,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz pop|sreg	repnz pop	sreg	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz push|imm	repnz push	imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz sbb|m8,r8	repnz sbb	m8,r8	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz stc|	repnz stc		1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz test|r32,imm	repnz test	r32,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz xchg|r8,r8	repnz xchg	r8,r8	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repnz xor|r32,r32	repnz xor	r32,r32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz (bad)|	repz (bad)		1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+repz adc|m32,r32	repz adc	m32,r32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz adc|m8,r8	repz adc	m8,r8	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz adc|r8,imm	repz adc	r8,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz add|m8,r8	repz add	m8,r8	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz add|r32,imm	repz add	r32,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz add|r8,imm	repz add	r8,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz and|r8,imm	repz and	r8,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz cmp|r32,imm	repz cmp	r32,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz es mov|r8,imm	repz es mov	r8,imm	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+repz es push|sreg	repz es push	sreg	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+repz fdiv|m32	repz fdiv	m32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz jb|rel	repz jb	rel	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz jl|rel	repz jl	rel	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz jmp|m48	repz jmp	m48	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz jno|rel	repz jno	rel	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz jo|rel	repz jo	rel	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz lock (bad)|	repz lock (bad)		1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+repz loop|imm	repz loop	imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz or|r32,m32	repz or	r32,m32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz pop|r32	repz pop	r32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz pop|sreg	repz pop	sreg	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz push|m32	repz push	m32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz pushf|	repz pushf		1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz rcr|m32,imm	repz rcr	m32,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz sahf|	repz sahf		1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz sbb|m32,imm	repz sbb	m32,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz shl|r8,imm	repz shl	r8,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz sub|r32,imm	repz sub	r32,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz test|r32,imm	repz test	r32,imm	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+repz xor|r32,r32	repz xor	r32,r32	1	operand_unproven	Verify repeat-prefix semantics and exact synthetic operand form.
+retfw|	retfw		1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+rol|r8,r8	rol	r8,r8	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ror|r8,r8	ror	r8,r8	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+sar|r16,r8	sar	r16,r8	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+sar|r8,r8	sar	r8,r8	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+seta|r8	seta	r8	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+setb|r8	setb	r8	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+setge|m8	setge	m8	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+setns|r8	setns	r8	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+ss addr16 int3|	ss addr16 int3		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss and|r32,r32	ss and	r32,r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss call|?	ss call	?	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+ss cs sbb|r8,imm	ss cs sbb	r8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss cwde|	ss cwde		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss dec|r32	ss dec	r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss ins|m8,r16	ss ins	m8,r16	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss jae|rel	ss jae	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss jge|rel	ss jge	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss jl|rel	ss jl	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss jno|rel	ss jno	rel	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss lock std|	ss lock std		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss loope|imm	ss loope	imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss loopne|imm	ss loopne	imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss mov|r8,imm	ss mov	r8,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss neg|r32	ss neg	r32	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss or|r8,r8	ss or	r8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss pop|sreg	ss pop	sreg	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss push|sreg	ss push	sreg	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss pushf|	ss pushf		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss std|	ss std		1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss stos|m8,r8	ss stos	m8,r8	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+ss sub|r32,imm	ss sub	r32,imm	1	prefix_unresolved	Verify actual prefix and address/operand sizes with a flow-confirmed synthetic case; do not execute guessed data.
+vorps|?,?,m	vorps	?,?,m	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+vsubss|xmm,xmm,m32	vsubss	xmm,xmm,m32	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+xacquire|m,r8	xacquire	m,r8	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+xchg|r16,r16	xchg	r16,r16	1	operand_unproven	Mnemonic exists; exact operand size, register class, prefixes and emitter path require a synthetic differential case.
+xrelease|?,r8	xrelease	?,r8	1	unclassified	Recover operand classes from a verified execution trace; generate a synthetic encoding before implementing.
+xrelease|m,imm	xrelease	m,imm	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.
+xsaves|m	xsaves	m	1	missing_mnemonic	Confirm reachability, add a decoded operand form and native differential fixture; keep unsupported guest fault until verified.

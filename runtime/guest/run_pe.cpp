@@ -2,6 +2,9 @@
 #include "hle.hpp"
 #include "seh.hpp"
 #include "aot_scheduler.hpp"
+#ifdef CARS_DIRECT_CONTEXT
+#include "direct_context.hpp"
+#endif
 #ifdef CARS_HAS_UNICORN
 #include "unicorn_cpu.hpp"
 #endif
@@ -345,11 +348,26 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
 #endif
         rt.table = table.get();
         rt.unicorn_execution=emulate;
+#ifdef CARS_DIRECT_CONTEXT
+        std::ofstream missing_log;
+        DirectContext direct(rt);
+        DirectContext::Session direct_session(direct);
+        if (!emulate) {
+            if (const char* path=std::getenv("CARS_MISSING_BLOCKS")) {
+                missing_log.open(path,std::ios::trunc);
+                if (!missing_log) throw std::runtime_error("Cannot open missing-blocks.tsv");
+                missing_log<<"eip_before_step\ttarget\tsection\n";
+                missing_log.flush();
+            }
+            direct.log=missing_log.is_open()?&missing_log:nullptr;
+            table->direct_fallback=&DirectContext::dispatch;
+        }
+#endif
 
         rt.window = &window;
         if(!emulate){
             // AOT guest callbacks use exactly the same generated dispatch table.
-            // No executable address is interpreted, and missing code traps.
+            // Missing entries may enter the verified direct-context interpreter.
             auto callback=[&](X86Context& outer,u32 entry,std::span<const u32> args,bool callee_pops)->u32{
                 constexpr u32 callback_end=0x7efe0000;
                 const auto bytes=4*(args.size()+1);
@@ -469,10 +487,13 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             else
 #endif
             {
-            std::cerr<<"[AOT] Generated CPU functions; no emulation\n";
+            std::cerr<<"[AOT] Generated CPU functions; optional verified .text direct-context fallback\n";
             ctx.eip_atual=pe.image_base+pe.entry_rva;
             AotScheduler scheduler(rt,ctx,sentinel);
             scheduler.run(ctx);
+#ifdef CARS_DIRECT_CONTEXT
+            std::cerr<<"[AOT-FALLBACK] instructions="<<direct.instructions<<" unique_addresses="<<direct.unique_addresses()<<"\n";
+#endif
             }
             code = static_cast<int>(ctx.eax);
         } catch (const hle::GuestExit& e) { code = e.code; }
@@ -480,6 +501,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             const auto snapshot=hle::snapshot_seh(rt,ctx,e);
             std::cerr<<"[CARS] Excecao convidada code=0x"<<std::hex<<e.code<<" eip=0x"<<e.address<<std::dec<<" cadeia_SEH="<<snapshot.chain.size()<<" valida="<<snapshot.valid_chain<<"; despacho/unwind pendentes\n";
             for(const auto& [frame,handler]:snapshot.chain)std::cerr<<"[SEH] frame=0x"<<std::hex<<frame<<" handler=0x"<<handler<<std::dec<<"\n";
+            if(e.code==0xc000001du)std::cerr<<"[GUEST-ERROR] unsupported instruction at 0x"<<std::hex<<e.address<<std::dec<<"\n";
             throw;
         }
         catch (const std::exception&) {
@@ -502,6 +524,11 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             }
         }
         return code;
+    } catch (const CarsGuestFault& e) {
+#ifdef __ANDROID__
+        if(e.code==0xc000001du)return 86;
+#endif
+        std::cerr<<"[ERRO] "<<e.what()<<'\n';return 2;
     } catch (const std::exception& e) { std::cerr << "[ERRO] " << e.what() << '\n'; return 2; }
 }
 

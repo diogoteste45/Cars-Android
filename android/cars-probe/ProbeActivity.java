@@ -264,7 +264,14 @@ public class ProbeActivity extends Activity {
                 getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if(isDestroyed()){android.os.Process.killProcess(android.os.Process.myPid());return;}
                 if(isFinishing())return;
-                setInput(0);pad.setVisibility(View.GONE);text.setText(resultSummary(report));share.setText("LOG");share.setEnabled(true);
+                setInput(0);pad.setVisibility(View.GONE);text.setText(resultSummary(report));share.setText("Exportar ZIP");share.setEnabled(true);
+                if(report.contains("GUEST-ERROR:")){
+                    new android.app.AlertDialog.Builder(ProbeActivity.this)
+                        .setTitle("Instrução do jogo ainda não suportada")
+                        .setMessage("A execução do convidado foi interrompida. O aplicativo continua aberto. Exporte o ZIP para identificar a instrução e continuar a correção.")
+                        .setPositiveButton("Exportar ZIP",(dialog,which)->exportLog())
+                        .setNegativeButton("Voltar ao relatório",null).show();
+                }
                 if(exportPending){exportPending=false;exportLog();}
             });
         },"cars-runtime").start();

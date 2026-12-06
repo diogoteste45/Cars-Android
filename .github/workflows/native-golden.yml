@@ -70,6 +70,40 @@ jobs:
           name: x87-full-audit-${{ matrix.os }}
           path: build/x87-full-audit.jsonl
           if-no-files-found: error
+  mmx-capture:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - run: cmake -S . -B build -DCARS_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --target mmx_native_diff --parallel 2
+      - run: build/mmx_native_diff --capture build/mmx-vectors.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mmx-native-vectors
+          path: build/mmx-vectors.txt
+          if-no-files-found: error
+  mmx-replay:
+    needs: mmx-capture
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mmx-native-vectors
+          path: vectors
+      - run: cmake -S . -B build -DCARS_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --target mmx_native_diff --parallel 2
+      - run: build/mmx_native_diff --replay vectors/mmx-vectors.txt
   version:
     needs: generate
     if: github.event_name == 'push' && github.repository == 'diogoteste45/Cars-Android' && github.ref == 'refs/heads/cars-marco-1-crt' && contains(github.event.head_commit.message, '[native-golden]')
