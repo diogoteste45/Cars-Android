@@ -4,6 +4,7 @@
 // bypass. Only raw-backed .text instructions matching the original PE.
 #include "hle.hpp"
 #include <Zydis/Zydis.h>
+#include "cars/direct_forms.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -136,8 +137,10 @@ public:
   if(!rt.mapped||!rt.mapped(ip,ins.length)||
      std::memcmp(rt.base+ip,region->original.data()+offset,ins.length)!=0)
    x86_trap(c,ip,"direct context: PE bytes changed");
-  if(ins.address_width!=32||(ins.attributes&(ZYDIS_ATTRIB_HAS_LOCK|ZYDIS_ATTRIB_HAS_REP|ZYDIS_ATTRIB_HAS_REPE|ZYDIS_ATTRIB_HAS_REPNE)))
-   x86_trap(c,ip,"direct context: unsupported prefix/address size");
+  if(!cars::direct::supported(ins,ops)){
+   if(log){*log<<from<<'\t'<<ip<<"\t.text:unsupported:"<<cars::direct::form(ins,ops)<<'\n';log->flush();}
+   throw CarsGuestFault(ip,0xc000001du);
+  }
   const auto next=ip+ins.length;
   auto m=ins.mnemonic;
   switch(m){

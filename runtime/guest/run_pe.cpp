@@ -501,6 +501,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             const auto snapshot=hle::snapshot_seh(rt,ctx,e);
             std::cerr<<"[CARS] Excecao convidada code=0x"<<std::hex<<e.code<<" eip=0x"<<e.address<<std::dec<<" cadeia_SEH="<<snapshot.chain.size()<<" valida="<<snapshot.valid_chain<<"; despacho/unwind pendentes\n";
             for(const auto& [frame,handler]:snapshot.chain)std::cerr<<"[SEH] frame=0x"<<std::hex<<frame<<" handler=0x"<<handler<<std::dec<<"\n";
+            if(e.code==0xc000001du)std::cerr<<"[GUEST-ERROR] unsupported instruction at 0x"<<std::hex<<e.address<<std::dec<<"\n";
             throw;
         }
         catch (const std::exception&) {
@@ -523,6 +524,11 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             }
         }
         return code;
+    } catch (const CarsGuestFault& e) {
+#ifdef __ANDROID__
+        if(e.code==0xc000001du)return 86;
+#endif
+        std::cerr<<"[ERRO] "<<e.what()<<'\n';return 2;
     } catch (const std::exception& e) { std::cerr << "[ERRO] " << e.what() << '\n'; return 2; }
 }
 

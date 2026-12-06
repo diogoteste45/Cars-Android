@@ -24,6 +24,12 @@ int main(){try{
  if(!rejected(entry)||c.eax!=saved)throw std::runtime_error("modified code executed");
  mem[entry+1]^=1;
  if(!rejected(0x2000)||!rejected(entry+16))throw std::runtime_error("invalid/unsupported target accepted");
+ // A valid, unsupported instruction becomes a guest illegal-instruction fault.
+ const std::vector<std::uint8_t> unsupported={0x0f,0xa2}; // CPUID (AOT supports it, fallback does not)
+ std::copy(unsupported.begin(),unsupported.end(),mem.begin()+entry);
+ rt.code_regions[0]={".text",entry,entry+2,unsupported};
+ bool guest_fault=false;try{direct.step(c,entry);}catch(const CarsGuestFault& e){guest_fault=e.code==0xc000001du&&e.address==entry;}
+ if(!guest_fault)throw std::runtime_error("unsupported opcode must produce guest fault");
  rt.code_regions[0].name="fixed";
  if(!rejected(entry))throw std::runtime_error("non-text region executed");
  std::cout<<"Verified direct-context dispatch, flags, stack, logging, and byte guard passed\n";

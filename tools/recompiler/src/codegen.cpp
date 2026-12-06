@@ -1,4 +1,5 @@
 #include "cars/codegen.hpp"
+#include "cars/direct_forms.hpp"
 #include <Zydis/Zydis.h>
 #include <algorithm>
 #include <fstream>
@@ -1513,6 +1514,8 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
  if(!ZYAN_SUCCESS(ZydisFormatterInit(&formatter,ZYDIS_FORMATTER_STYLE_INTEL)))
     throw std::runtime_error("Falha ao configurar formato Intel");
  GenerateSummary result;
+ // Record actual emitter results per instruction address; conservative on any trap or missing continuation.
+ std::map<u32,bool> emitted;
  std::ofstream unit;
  std::size_t index=0, written=0;
  constexpr std::size_t limit=20'000'000;
@@ -2144,6 +2147,7 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
      out<<"  "; emit_tail(static_cast<u32>(next)); ++result.unsupported;
     } else {out<<"  x86_trap(ctx,"<<ip<<"u,\"continuação não analisada\");\n";++result.unsupported;}
    }
+   {const bool ok=result.unsupported==traps_before;auto [it,new_entry]=emitted.emplace(ip,ok);if(!new_entry)it->second=it->second&&ok;}
    if(result.unsupported!=traps_before) { const char* mnemonic=ZydisMnemonicGetString(ins.mnemonic); char assembly[384]{};
     const bool formatted=ZYAN_SUCCESS(ZydisFormatterFormatInstruction(&formatter,&ins,ops,
         ins.operand_count_visible,assembly,sizeof(assembly),ip,nullptr));
@@ -2168,6 +2172,34 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
  }
  if(unit.is_open()){unit.close();if(!unit)throw std::runtime_error("Falha ao gravar arquivo gerado");}
  if(!traps)throw std::runtime_error("Falha ao gravar relatório de instruções não suportadas");
+ // Inventory is local to the output directory. Linear sweep includes padding/data,
+ // and never counts unvisited addresses as proven AOT support.
+ struct CensusCount {u64 total{},aot_unproven{},interpreter_unsupported{},both_unproven{};};
+ std::map<std::pair<std::string,std::string>,CensusCount> census;
+ std::set<std::string> admitted;
+ for(const auto& [ip,ok]:emitted)for(const auto& section:pe.sections)
+  if(u64(ip)>=u64(pe.image_base)+section.rva&&u64(ip)<u64(pe.image_base)+section.rva+section.raw_size&&section.name!="fixed")admitted.insert(section.name);
+ for(const auto& section:pe.sections){
+  if(!section.executable()||section.name=="fixed"||(section.name!=".text"&&!admitted.contains(section.name)))continue;
+  auto raw=pe.view(section.rva);
+  auto size=std::min<std::size_t>(raw.size(),section.virtual_size?std::min(section.raw_size,section.virtual_size):section.raw_size);
+  for(std::size_t off=0;off<size;){
+   ZydisDecodedInstruction ins{};ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
+   auto ip=u32(u64(pe.image_base)+section.rva+off);
+   const bool decoded=ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,raw.data()+off,std::min<std::size_t>(15,size-off),&ins,ops));
+   auto form=decoded?direct::form(ins,ops):std::string("decode-error");
+   auto& row=census[{section.name,form}];++row.total;
+   auto it=emitted.find(ip);
+   const bool aot=decoded&&it!=emitted.end()&&it->second;
+   const bool fallback=decoded&&section.name==".text"&&direct::supported(ins,ops);
+   row.aot_unproven+=!aot;row.interpreter_unsupported+=!fallback;row.both_unproven+=!aot&&!fallback;
+   off+=decoded?ins.length:1;
+  }
+ }
+ std::ofstream census_out(dir/"instruction-census.tsv");
+ census_out<<"section\tform\ttotal\taot_unproven\tinterpreter_unsupported\tboth_unproven\n";
+ for(const auto& [key,row]:census)census_out<<key.first<<'\t'<<key.second<<'\t'<<row.total<<'\t'<<row.aot_unproven<<'\t'<<row.interpreter_unsupported<<'\t'<<row.both_unproven<<'\n';
+ if(!census_out)throw std::runtime_error("Cannot write instruction census");
  return result;
 }
 }
