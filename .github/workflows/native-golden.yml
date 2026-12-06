@@ -21,6 +21,12 @@ jobs:
           else
             sha256sum tests/golden/*.jsonl.gz
           fi
+      - name: Independent direct hardware FPTAN probe
+        run: |
+          g++ -std=c++20 -O2 tests/fptan_hardware_probe.cpp -o /tmp/fptan-hardware-probe
+          /tmp/fptan-hardware-probe
+      - name: Capture fresh x86-64 reference from the exact committed x87 inputs
+        run: python3 tests/x87_audit.py capture tests/golden/x87.jsonl.gz tests/golden/x87-live.jsonl.gz
       - uses: actions/upload-artifact@v4
         with:
           name: native-golden-vectors
@@ -45,7 +51,25 @@ jobs:
           path: tests/golden
       - run: cmake -S . -B build -DCARS_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --target codegen_run --parallel 2
-      - run: python3 tests/native_vectors.py replay tests/golden --runner build/codegen_run --family ${{ matrix.family }}
+      - if: ${{ matrix.family != 'x87' }}
+        run: python3 tests/native_vectors.py replay tests/golden --runner build/codegen_run --family ${{ matrix.family }}
+      - name: Audit every x87 bit against committed and fresh hardware vectors
+        if: ${{ !cancelled() && matrix.family == 'x87' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          live=tests/golden/x87-live.jsonl.gz
+          if [ "$(uname -m)" = x86_64 ]; then
+            live=build/x87-same-host.jsonl.gz
+            python3 tests/x87_audit.py capture tests/golden/x87.jsonl.gz "$live"
+          fi
+          python3 tests/x87_audit.py compare tests/golden/x87.jsonl.gz "$live" build/codegen_run build/x87-full-audit.jsonl
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && matrix.family == 'x87' }}
+        with:
+          name: x87-full-audit-${{ matrix.os }}
+          path: build/x87-full-audit.jsonl
+          if-no-files-found: error
   version:
     needs: generate
     if: github.event_name == 'push' && github.repository == 'diogoteste45/Cars-Android' && github.ref == 'refs/heads/cars-marco-1-crt' && contains(github.event.head_commit.message, '[native-golden]')
