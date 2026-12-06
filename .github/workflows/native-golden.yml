@@ -21,6 +21,10 @@ jobs:
           else
             sha256sum tests/golden/*.jsonl.gz
           fi
+      - name: Independent direct hardware FPTAN probe
+        run: |
+          g++ -std=c++20 -O2 tests/fptan_hardware_probe.cpp -o /tmp/fptan-hardware-probe
+          /tmp/fptan-hardware-probe
       - name: Capture fresh x86-64 reference from the exact committed x87 inputs
         run: python3 tests/x87_audit.py capture tests/golden/x87.jsonl.gz tests/golden/x87-live.jsonl.gz
       - uses: actions/upload-artifact@v4
