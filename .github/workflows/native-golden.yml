@@ -51,7 +51,8 @@ jobs:
           path: tests/golden
       - run: cmake -S . -B build -DCARS_FETCH_DEPS=ON -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --target codegen_run --parallel 2
-      - run: python3 tests/native_vectors.py replay tests/golden --runner build/codegen_run --family ${{ matrix.family }}
+      - if: ${{ matrix.family != 'x87' }}
+        run: python3 tests/native_vectors.py replay tests/golden --runner build/codegen_run --family ${{ matrix.family }}
       - name: Audit every x87 bit against committed and fresh hardware vectors
         if: ${{ !cancelled() && matrix.family == 'x87' }}
         shell: bash
