@@ -106,15 +106,19 @@ def hardware_profile(vectors, reference):
     identity=reference[0]["cpu"]
     if any(r["cpu"]!=identity for r in reference):
         raise SystemExit("Mixed hardware reference")
-    profile=next((p for p in policy["profiles"] if p["cpu"]==identity),None)
+
     changes=[[i,v["name"],v["i"],v["o"],r["o"]]
              for i,(v,r) in enumerate(zip(vectors,reference)) if v["o"]!=r["o"]]
     ids=[c[0] for c in changes]
     digest=hashlib.sha256(json.dumps(changes,separators=(",",":")).encode()).hexdigest()
-    # A bit-identical reference needs no CPU-model allowlist: every output
-    # field of every vector has already matched the archived hardware.
-    # Non-identical references still require exact CPU identity, IDs and hash.
-    ok=not changes or (profile is not None and ids==profile["ids"] and digest==profile["sha256"])
+    # All fields of every vector must match an independently captured
+    # profile, including the exact ordered mismatch IDs and raw-data digest.
+    # CPU model names are provenance, not correctness criteria: Intel Xeon
+    # 8370C and 6975P-C independently reproduced the same 62 cases and hash.
+    # An unknown result profile still fails, even on a known CPU model.
+    profile=next((p for p in policy["profiles"]
+                  if ids==p["ids"] and digest==p["sha256"]),None)
+    ok=not changes or profile is not None
     print("Hardware identity:",identity,"| exact reference delta IDs:",ids,"| SHA256:",digest,"| known:",ok)
     return ok
 
