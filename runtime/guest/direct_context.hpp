@@ -98,6 +98,69 @@ class DirectContext {
   if(o.size!=32)x86_trap(c,ip,"direct context: far/16-bit control transfer");
   return read(c,o);
  }
+ bool mmx(X86Context& c,const Ins& ins,const Op* o){
+  if(!cars::direct::mmx_supported(ins,o))return false;
+  const std::string_view name=ZydisMnemonicGetString(ins.mnemonic);
+  if(name=="emms"){cars_mmx_emms(c);return true;}
+  auto get64=[&](const Op& p)->std::uint64_t{
+   if(cars::direct::mmreg(p))return cars_mmx_read(c,unsigned(p.reg.value-ZYDIS_REGISTER_MM0));
+   if(p.type==ZYDIS_OPERAND_TYPE_MEMORY){auto n=p.size/8u,a=effective(c,p);memory(c,a,n,false);return cars_mmx_load(rt.base,a,n);}
+   return read(c,p);
+  };
+  auto v=get64(o[1]);
+  if(cars::direct::mmreg(o[0])){
+   auto d=unsigned(o[0].reg.value-ZYDIS_REGISTER_MM0);
+   if(name=="movq"||name=="movd"){cars_mmx_write(c,d,v);return true;}
+   if(name=="punpcklbw"){cars_mmx_binary(c,d,v,CarsMmx::punpcklbw);return true;}
+   if(name=="punpcklwd"){cars_mmx_binary(c,d,v,CarsMmx::punpcklwd);return true;}
+   if(name=="punpckldq"){cars_mmx_binary(c,d,v,CarsMmx::punpckldq);return true;}
+   if(name=="punpckhbw"){cars_mmx_binary(c,d,v,CarsMmx::punpckhbw);return true;}
+   if(name=="punpckhwd"){cars_mmx_binary(c,d,v,CarsMmx::punpckhwd);return true;}
+   if(name=="punpckhdq"){cars_mmx_binary(c,d,v,CarsMmx::punpckhdq);return true;}
+   if(name=="pand"){cars_mmx_binary(c,d,v,CarsMmx::pand);return true;}
+   if(name=="pandn"){cars_mmx_binary(c,d,v,CarsMmx::pandn);return true;}
+   if(name=="por"){cars_mmx_binary(c,d,v,CarsMmx::por);return true;}
+   if(name=="pxor"){cars_mmx_binary(c,d,v,CarsMmx::pxor);return true;}
+   if(name=="paddb"){cars_mmx_binary(c,d,v,CarsMmx::paddb);return true;}
+   if(name=="paddw"){cars_mmx_binary(c,d,v,CarsMmx::paddw);return true;}
+   if(name=="paddd"){cars_mmx_binary(c,d,v,CarsMmx::paddd);return true;}
+   if(name=="psubb"){cars_mmx_binary(c,d,v,CarsMmx::psubb);return true;}
+   if(name=="psubw"){cars_mmx_binary(c,d,v,CarsMmx::psubw);return true;}
+   if(name=="psubd"){cars_mmx_binary(c,d,v,CarsMmx::psubd);return true;}
+   if(name=="pcmpeqb"){cars_mmx_binary(c,d,v,CarsMmx::pcmpeqb);return true;}
+   if(name=="pcmpeqw"){cars_mmx_binary(c,d,v,CarsMmx::pcmpeqw);return true;}
+   if(name=="pcmpeqd"){cars_mmx_binary(c,d,v,CarsMmx::pcmpeqd);return true;}
+   if(name=="pcmpgtb"){cars_mmx_binary(c,d,v,CarsMmx::pcmpgtb);return true;}
+   if(name=="pcmpgtw"){cars_mmx_binary(c,d,v,CarsMmx::pcmpgtw);return true;}
+   if(name=="pcmpgtd"){cars_mmx_binary(c,d,v,CarsMmx::pcmpgtd);return true;}
+   if(name=="pmullw"){cars_mmx_binary(c,d,v,CarsMmx::pmullw);return true;}
+   if(name=="pmulhw"){cars_mmx_binary(c,d,v,CarsMmx::pmulhw);return true;}
+   if(name=="pmaddwd"){cars_mmx_binary(c,d,v,CarsMmx::pmaddwd);return true;}
+   if(name=="paddsb"){cars_mmx_binary(c,d,v,CarsMmx::paddsb);return true;}
+   if(name=="paddsw"){cars_mmx_binary(c,d,v,CarsMmx::paddsw);return true;}
+   if(name=="psubsb"){cars_mmx_binary(c,d,v,CarsMmx::psubsb);return true;}
+   if(name=="psubsw"){cars_mmx_binary(c,d,v,CarsMmx::psubsw);return true;}
+   if(name=="paddusb"){cars_mmx_binary(c,d,v,CarsMmx::paddusb);return true;}
+   if(name=="paddusw"){cars_mmx_binary(c,d,v,CarsMmx::paddusw);return true;}
+   if(name=="psubusb"){cars_mmx_binary(c,d,v,CarsMmx::psubusb);return true;}
+   if(name=="psubusw"){cars_mmx_binary(c,d,v,CarsMmx::psubusw);return true;}
+   if(name=="packsswb"){cars_mmx_binary(c,d,v,CarsMmx::packsswb);return true;}
+   if(name=="packssdw"){cars_mmx_binary(c,d,v,CarsMmx::packssdw);return true;}
+   if(name=="packuswb"){cars_mmx_binary(c,d,v,CarsMmx::packuswb);return true;}
+   if(name=="psllw"){cars_mmx_binary(c,d,v,CarsMmx::psllw);return true;}
+   if(name=="pslld"){cars_mmx_binary(c,d,v,CarsMmx::pslld);return true;}
+   if(name=="psllq"){cars_mmx_binary(c,d,v,CarsMmx::psllq);return true;}
+   if(name=="psrlw"){cars_mmx_binary(c,d,v,CarsMmx::psrlw);return true;}
+   if(name=="psrld"){cars_mmx_binary(c,d,v,CarsMmx::psrld);return true;}
+   if(name=="psrlq"){cars_mmx_binary(c,d,v,CarsMmx::psrlq);return true;}
+   if(name=="psraw"){cars_mmx_binary(c,d,v,CarsMmx::psraw);return true;}
+   if(name=="psrad"){cars_mmx_binary(c,d,v,CarsMmx::psrad);return true;}
+   return false;
+  }
+  if(o[0].type==ZYDIS_OPERAND_TYPE_MEMORY){auto n=o[0].size/8u,a=effective(c,o[0]);memory(c,a,n,true);cars_mmx_enter(c);cars_mmx_store(rt.base,a,v,n);return true;}
+  cars_mmx_enter(c);write(c,o[0],std::uint32_t(v));return true;
+ }
+
 public:
  std::ostream* log=nullptr;
  std::uint64_t instructions=0;
@@ -142,8 +205,13 @@ public:
    throw CarsGuestFault(ip,0xc000001du);
   }
   const auto next=ip+ins.length;
+  if(mmx(c,ins,ops)){c.eip_atual=next;++instructions;return;}
   auto m=ins.mnemonic;
   switch(m){
+  case ZYDIS_MNEMONIC_CWDE:c.eax=std::uint32_t(cars_signed(c.eax,16u));break;
+  case ZYDIS_MNEMONIC_CBW:c.eax=(c.eax&0xffff0000u)|(std::uint32_t(cars_signed(c.eax,8u))&65535u);break;
+  case ZYDIS_MNEMONIC_CWD:c.edx=(c.edx&0xffff0000u)|((c.eax&0x8000u)?65535u:0u);break;
+  case ZYDIS_MNEMONIC_CDQ:c.edx=(c.eax&0x80000000u)?0xffffffffu:0u;break;
   case ZYDIS_MNEMONIC_NOP:break;
   case ZYDIS_MNEMONIC_MOV:write(c,ops[0],read(c,ops[1]));break;
   case ZYDIS_MNEMONIC_MOVZX:write(c,ops[0],read(c,ops[1]));break;

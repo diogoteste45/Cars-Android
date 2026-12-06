@@ -102,6 +102,28 @@ int xmm(const ZydisDecodedOperand& o) {
  if(o.type!=ZYDIS_OPERAND_TYPE_REGISTER || o.reg.value<ZYDIS_REGISTER_XMM0 || o.reg.value>ZYDIS_REGISTER_XMM7) return -1;
  return int(o.reg.value-ZYDIS_REGISTER_XMM0);
 }
+bool emit_mmx(std::ostream& out,const ZydisDecodedInstruction& i,const ZydisDecodedOperand* o){
+ if(!direct::mmx_supported(i,o))return false;
+ std::string m=ZydisMnemonicGetString(i.mnemonic);
+ if(m=="emms"){out<<"  cars_mmx_emms(ctx);\n";return true;}
+ auto read=[&](const ZydisDecodedOperand& p)->std::string{
+  if(direct::mmreg(p))return "cars_mmx_read(ctx,"+std::to_string(p.reg.value-ZYDIS_REGISTER_MM0)+"u)";
+  if(p.type==ZYDIS_OPERAND_TYPE_IMMEDIATE)return std::to_string(p.imm.value.u)+"ull";
+  if(p.type==ZYDIS_OPERAND_TYPE_REGISTER){if(auto r=reg(p.reg.value))return "ctx."+std::string(r);}
+  if(auto addr=mem_address(i,p,true))return "cars_mmx_load(base,"+*addr+","+std::to_string(p.size/8)+"u)";
+  return {};
+ };
+ auto src=read(o[1]);if(src.empty())return false;
+ if(direct::mmreg(o[0])){
+  const auto dst=unsigned(o[0].reg.value-ZYDIS_REGISTER_MM0);
+  if(m=="movq"||m=="movd")out<<"  cars_mmx_write(ctx,"<<dst<<"u,"<<src<<");\n";
+  else out<<"  cars_mmx_binary(ctx,"<<dst<<"u,"<<src<<",CarsMmx::"<<m<<");\n";
+ }else if(auto a=mem_address(i,o[0],true))out<<"  cars_mmx_enter(ctx); cars_mmx_store(base,"<<*a<<","<<src<<","<<o[0].size/8<<"u);\n";
+ else if(auto r=reg(o[0].reg.value))out<<"  cars_mmx_enter(ctx); ctx."<<r<<"=std::uint32_t("<<src<<");\n";
+ else return false;
+ return true;
+}
+
 bool emit_sse(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDecodedOperand* ops) {
  const std::string m=ZydisMnemonicGetString(ins.mnemonic);
  if(ins.operand_count_visible==1&&(m=="stmxcsr"||m=="ldmxcsr")&&ops[0].size==32){
@@ -122,6 +144,7 @@ bool emit_sse(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDe
   if(gs && n==4) return "CarsVec{ctx."+std::string(gs)+",0,0,0}";
   return {};
  };
+ if(d>=0&&x>=0&&(m=="movhlps"||m=="movlhps")){out<<"  cars_sse_half_move(ctx.xmm["<<d<<"],ctx.xmm["<<x<<"],"<<(m=="movhlps"?"true":"false")<<");\n";return true;}
  const bool full=m=="movaps"||m=="movups"||m=="movdqa"||m=="movdqu"||m=="movapd"||m=="movupd";
  const bool aligned=m=="movaps"||m=="movdqa"||m=="movapd";
  const bool half=m=="movlps"||m=="movhps"||m=="movlpd"||m=="movhpd";
@@ -183,7 +206,7 @@ bool emit_sse(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDe
  else if(m=="cvtsi2ss"||m=="cvtsi2sd"||m=="cvtss2sd"||m.ends_with("ss")) n=4;
  else if(m.ends_with("sd")) n=8;
  else n=16;
- const std::string allowed="|addss|subss|mulss|divss|minss|maxss|sqrtss|mulps|addps|subps|addsd|mulsd|subsd|divsd|xorps|andps|orps|andnps|pxor|paddd|unpcklps|cvtsi2ss|cvtss2sd|cvtsd2ss|cvtsi2sd|andpd|orpd|xorpd|andnpd|mulpd|addpd|subpd|divpd|pcmpeqd|psubd|psubq|pmaxsw|cvtdq2pd|paddb|psubb|pcmpeqb|pcmpeqw|unpcklpd|unpckhpd|";
+ const std::string allowed="|addss|subss|mulss|divss|minss|maxss|sqrtss|mulps|addps|subps|addsd|mulsd|subsd|divsd|xorps|andps|orps|andnps|pxor|paddd|unpcklps|unpckhps|cvtsi2ss|cvtss2sd|cvtsd2ss|cvtsi2sd|andpd|orpd|xorpd|andnpd|mulpd|addpd|subpd|divpd|pcmpeqd|psubd|psubq|pmaxsw|cvtdq2pd|paddb|psubb|pcmpeqb|pcmpeqw|unpcklpd|unpckhpd|";
  if(allowed.find("|"+m+"|")==std::string::npos) return false;
  auto v=load(n);if(v.empty())return false;
  out<<"  cars_sse_binary(ctx,"<<d<<"u,"<<v<<",CarsSse::"<<m<<");\n";return true;
@@ -756,6 +779,65 @@ template<class F> CarsX87Value cars_x87_soft_value(X86Context& c,F op,unsigned e
 inline std::uint16_t cars_x87_status(const X86Context& c) {
  return std::uint16_t((c.x87_status & ~0x3800u) | (unsigned(c.x87_top)<<11));
 }
+
+enum class CarsMmx {punpcklbw,punpcklwd,punpckldq,punpckhbw,punpckhwd,punpckhdq,pand,pandn,por,pxor,paddb,paddw,paddd,psubb,psubw,psubd,pcmpeqb,pcmpeqw,pcmpeqd,pcmpgtb,pcmpgtw,pcmpgtd,pmullw,pmulhw,pmaddwd,paddsb,paddsw,psubsb,psubsw,paddusb,paddusw,psubusb,psubusw,packsswb,packssdw,packuswb,psllw,pslld,psllq,psrlw,psrld,psrlq,psraw,psrad};
+// MMX aliases the physical x87 registers, not the logical ST(i) stack.
+// MMX instructions set TOP=0 and mark the eight tags valid; EMMS empties tags.
+inline void cars_mmx_enter(X86Context& c){cars_require_x87(c);c.x87_top=0;c.x87_used=0xff;}
+inline void cars_mmx_emms(X86Context& c){c.x87_used=0;}
+inline std::uint64_t cars_mmx_read(X86Context& c,unsigned i){cars_require_x87(c);return cars_x87_raw(c.x87[i]).sig;}
+inline void cars_mmx_write(X86Context& c,unsigned i,std::uint64_t v){cars_mmx_enter(c);c.x87[i]=cars_x87_from_raw(v,0xffff);}
+inline std::uint64_t cars_mmx_load(const std::uint8_t* b,std::uint32_t a,unsigned n){std::uint64_t v=0;for(unsigned i=0;i<n;++i)v|=std::uint64_t(b[std::uint32_t(a+i)])<<(8*i);return v;}
+inline void cars_mmx_store(std::uint8_t* b,std::uint32_t a,std::uint64_t v,unsigned n){cars_check_code_write(a,n);for(unsigned i=0;i<n;++i)b[std::uint32_t(a+i)]=std::uint8_t(v>>(8*i));}
+inline std::uint64_t cars_mmx_mask(unsigned w){return w==64?~std::uint64_t{0}:(std::uint64_t{1}<<w)-1;}
+inline std::int64_t cars_mmx_signed(std::uint64_t a,unsigned w){auto sign=std::uint64_t{1}<<(w-1);return static_cast<std::int64_t>((a&cars_mmx_mask(w))^sign)-static_cast<std::int64_t>(sign);}
+inline std::uint64_t cars_mmx_compute(std::uint64_t a,std::uint64_t b,CarsMmx op){
+ using O=CarsMmx;
+ switch(op){case O::pand:return a&b;case O::pandn:return ~a&b;case O::por:return a|b;case O::pxor:return a^b;default:break;}
+ unsigned w=0;
+ bool high=false;
+ switch(op){
+ case O::punpckhbw:high=true;[[fallthrough]];case O::punpcklbw:w=8;break;
+ case O::punpckhwd:high=true;[[fallthrough]];case O::punpcklwd:w=16;break;
+ case O::punpckhdq:high=true;[[fallthrough]];case O::punpckldq:w=32;break;
+ default:break;
+ }
+ if(w){std::uint64_t r=0;unsigned start=high?32/w:0;for(unsigned i=0;i<32/w;++i){const auto sh=(i+start)*w;const auto mask=cars_mmx_mask(w);r|=((a>>sh)&mask)<<(2*i*w);r|=((b>>sh)&mask)<<((2*i+1)*w);}return r;}
+ bool left=false,arithmetic=false,shift=false;
+ switch(op){
+ case O::psllw:w=16;left=true;shift=true;break;case O::pslld:w=32;left=true;shift=true;break;case O::psllq:w=64;left=true;shift=true;break;
+ case O::psrlw:w=16;shift=true;break;case O::psrld:w=32;shift=true;break;case O::psrlq:w=64;shift=true;break;
+ case O::psraw:w=16;shift=true;arithmetic=true;break;case O::psrad:w=32;shift=true;arithmetic=true;break;default:break;}
+ if(shift){std::uint64_t r=0,mask=cars_mmx_mask(w);for(unsigned i=0;i<64;i+=w){auto v=(a>>i)&mask;auto n=std::min<std::uint64_t>(b,w-1);std::uint64_t z=0;
+  if(arithmetic){z=v>>n;if(n&&(v&(std::uint64_t{1}<<(w-1))))z|=mask^(mask>>n);}
+  else if(b<w)z=left?v<<b:v>>b;
+  r|=(z&mask)<<i;}return r;}
+ if(op==O::packsswb||op==O::packuswb||op==O::packssdw){
+  w=op==O::packssdw?32:16;unsigned out=w/2;std::uint64_t r=0;const auto lo=op==O::packuswb?0:-(std::int64_t{1}<<(out-1));const auto hi=op==O::packuswb?255:(std::int64_t{1}<<(out-1))-1;
+  for(unsigned j=0;j<2;++j)for(unsigned i=0;i<64/w;++i){auto v=cars_mmx_signed((j?b:a)>>(i*w),w);r|=(std::uint64_t(std::clamp(v,lo,hi))&cars_mmx_mask(out))<<((j*64/w+i)*out);}return r;
+ }
+ if(op==O::pmaddwd){std::uint64_t r=0;for(unsigned i=0;i<2;++i){auto x=cars_mmx_signed(a>>(i*32),16)*cars_mmx_signed(b>>(i*32),16)+cars_mmx_signed(a>>(i*32+16),16)*cars_mmx_signed(b>>(i*32+16),16);r|=std::uint64_t(std::uint32_t(x))<<(i*32);}return r;}
+ switch(op){
+ case O::paddb:case O::psubb:case O::pcmpeqb:case O::pcmpgtb:case O::paddsb:case O::psubsb:case O::paddusb:case O::psubusb:w=8;break;
+ case O::paddw:case O::psubw:case O::pcmpeqw:case O::pcmpgtw:case O::pmullw:case O::pmulhw:case O::paddsw:case O::psubsw:case O::paddusw:case O::psubusw:w=16;break;
+ default:w=32;break;}
+ const auto mask=cars_mmx_mask(w);std::uint64_t r=0;
+ for(unsigned i=0;i<64;i+=w){auto x=(a>>i)&mask,y=(b>>i)&mask;auto sx=cars_mmx_signed(x,w),sy=cars_mmx_signed(y,w);std::uint64_t z=0;
+  switch(op){
+   case O::paddb:case O::paddw:case O::paddd:z=x+y;break;
+   case O::psubb:case O::psubw:case O::psubd:z=x-y;break;
+   case O::pcmpeqb:case O::pcmpeqw:case O::pcmpeqd:z=x==y?mask:0;break;
+   case O::pcmpgtb:case O::pcmpgtw:case O::pcmpgtd:z=sx>sy?mask:0;break;
+   case O::pmullw:z=x*y;break;case O::pmulhw:z=std::uint64_t(sx*sy)>>16;break;
+   case O::paddsb:case O::paddsw:case O::psubsb:case O::psubsw:{auto max=(std::int64_t{1}<<(w-1))-1;auto v=(op==O::paddsb||op==O::paddsw)?sx+sy:sx-sy;z=std::uint64_t(std::clamp(v,-max-1,max));break;}
+   case O::paddusb:case O::paddusw:z=std::min(mask,x+y);break;
+   case O::psubusb:case O::psubusw:z=x<y?0:x-y;break;
+   default:throw std::runtime_error("unknown MMX operation");
+  }r|=(z&mask)<<i;
+ }return r;
+}
+inline void cars_mmx_binary(X86Context& c,unsigned d,std::uint64_t b,CarsMmx op){auto a=cars_mmx_read(c,d);cars_mmx_write(c,d,cars_mmx_compute(a,b,op));}
+
 inline CarsX87Value cars_x87_get(X86Context& c,unsigned i) {
  cars_require_x87(c);
  const auto slot=(c.x87_top+i)&7;
@@ -1211,12 +1293,13 @@ inline void cars_vec_move(CarsVec& d,CarsVec v,unsigned n,unsigned lane,bool pre
  if(!preserve)d={};
  for(unsigned i=0;i<n/4;++i)d[lane+i]=v[i];
 }
-enum class CarsSse { addss,subss,mulss,divss,minss,maxss,sqrtss,mulps,addps,subps,addsd,mulsd,subsd,divsd,xorps,andps,orps,andnps,pxor,paddd,unpcklps,cvtsi2ss,cvtss2sd,cvtsd2ss,cvtsi2sd,andpd,orpd,xorpd,andnpd,mulpd,addpd,subpd,divpd,pcmpeqd,psubd,psubq,pmaxsw,cvtdq2pd,paddb,psubb,pcmpeqb,pcmpeqw,unpcklpd,unpckhpd };
+enum class CarsSse { addss,subss,mulss,divss,minss,maxss,sqrtss,mulps,addps,subps,addsd,mulsd,subsd,divsd,xorps,andps,orps,andnps,pxor,paddd,unpcklps,unpckhps,cvtsi2ss,cvtss2sd,cvtsd2ss,cvtsi2sd,andpd,orpd,xorpd,andnpd,mulpd,addpd,subpd,divpd,pcmpeqd,psubd,psubq,pmaxsw,cvtdq2pd,paddb,psubb,pcmpeqb,pcmpeqw,unpcklpd,unpckhpd };
 inline std::uint64_t cars_vec_qword(const CarsVec& v,unsigned i){return std::uint64_t(v[i*2])|(std::uint64_t(v[i*2+1])<<32);}
 inline void cars_vec_put_qword(CarsVec& v,unsigned i,std::uint64_t x){v[i*2]=std::uint32_t(x);v[i*2+1]=std::uint32_t(x>>32);}
 inline void cars_sse_shift_qword(CarsVec& d,std::uint64_t count,bool right){for(unsigned i=0;i<2;++i){auto v=cars_vec_qword(d,i);cars_vec_put_qword(d,i,count>=64?0:right?v>>count:v<<count);}}
 inline std::uint32_t cars_sse_movemask(const CarsVec& v){std::uint32_t result=0;for(unsigned i=0;i<16;++i)result|=((v[i/4]>>(8*(i%4)+7))&1u)<<i;return result;}
 inline void cars_sse_insert_word(CarsVec& d,std::uint32_t v,unsigned i){const auto sh=16*(i%2);d[i/2]=(d[i/2]&~(65535u<<sh))|((v&65535u)<<sh);}
+inline void cars_sse_half_move(CarsVec& d,CarsVec s,bool high_to_low){if(high_to_low){d[0]=s[2];d[1]=s[3];}else{d[2]=s[0];d[3]=s[1];}}
 inline void cars_sse_shuffle_dwords(CarsVec& d,CarsVec s,unsigned imm){for(unsigned i=0;i<4;++i)d[i]=s[(imm>>(2*i))&3];}
 inline void cars_sse_shuffle(CarsVec& d,CarsVec s,unsigned imm) {
  const auto a=d;d={a[imm&3],a[(imm>>2)&3],s[(imm>>4)&3],s[(imm>>6)&3]};
@@ -1393,6 +1476,7 @@ inline void cars_sse_binary(X86Context& c,unsigned slot,CarsVec b,CarsSse op) {
   for(unsigned i=0;i<4;++i){std::uint32_t result=0;for(unsigned sh=0;sh<32;sh+=w){auto x=(d[i]>>sh)&mask,y=(b[i]>>sh)&mask;auto v=op==CarsSse::paddb?x+y:op==CarsSse::psubb?x-y:x==y?mask:0;result|=(v&mask)<<sh;}d[i]=result;}return;
  }
  case CarsSse::unpcklps:d={d[0],b[0],d[1],b[1]};return;
+ case CarsSse::unpckhps:d={d[2],b[2],d[3],b[3]};return;
  default:break;
  }
 #if defined(__x86_64__) || defined(_M_X64)
@@ -1551,7 +1635,7 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
    out<<"  ctx.eip_atual = "<<ip<<"u;\n";
    if(a.verified_only)out<<"#if defined(CARS_DEBUG_AOT_WRITES) && !defined(__ANDROID__)\n"
                            "  cars_writer_eip = ctx.eip_atual;\n#endif\n";
-   if(emit_sse(out,ins,ops) || emit_x87_extra(out,ins,ops) || emit_alu_extra(out,ins,ops)) {}
+   if(emit_mmx(out,ins,ops) || emit_sse(out,ins,ops) || emit_x87_extra(out,ins,ops) || emit_alu_extra(out,ins,ops)) {}
    else if(ins.mnemonic==ZYDIS_MNEMONIC_INT3) {out<<"  throw CarsGuestFault(ctx.eip_atual,0x80000003u);\n";done=true;}
    else if(ins.mnemonic==ZYDIS_MNEMONIC_NOP) {out<<"  // nop\n";}
    else if(ins.mnemonic==ZYDIS_MNEMONIC_CPUID) out<<"  cars_cpuid(ctx);\n";
@@ -1773,6 +1857,9 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
     } else out<<"  cars_store_n(base,"<<*mem_address(ins,ops[0])<<",std::uint32_t(!!("<<cond<<")),1u);\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_XCHG && ins.operand_count_visible==2 && ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[1].type==ZYDIS_OPERAND_TYPE_REGISTER && ops[0].size==32 && ops[1].size==32 && reg(ops[0].reg.value) && reg(ops[1].reg.value)) {
     out<<"  { const auto tmp = ctx."<<reg(ops[0].reg.value)<<"; ctx."<<reg(ops[0].reg.value)<<" = ctx."<<reg(ops[1].reg.value)<<"; ctx."<<reg(ops[1].reg.value)<<" = tmp; }\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_CWDE) {out<<"  ctx.eax=std::uint32_t(cars_signed(ctx.eax,16u));\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_CBW) {out<<"  ctx.eax=(ctx.eax&0xffff0000u)|(std::uint32_t(cars_signed(ctx.eax,8u))&65535u);\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_CWD) {out<<"  ctx.edx=(ctx.edx&0xffff0000u)|((ctx.eax&0x8000u)?65535u:0u);\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_CDQ) {
     out<<"  ctx.edx = (ctx.eax & 0x80000000u) ? 0xffffffffu : 0u;\n";
    } else if(ins.meta.category==ZYDIS_CATEGORY_STRINGOP && ins.address_width==32 &&

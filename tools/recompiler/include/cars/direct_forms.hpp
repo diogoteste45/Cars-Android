@@ -1,6 +1,7 @@
 #pragma once
 #include <Zydis/Zydis.h>
 #include <string>
+#include <string_view>
 #include <cstdint>
 namespace cars::direct {
 inline bool gpr(ZydisRegister r){
@@ -19,11 +20,34 @@ inline bool data(const ZydisDecodedOperand& o,bool write=false){
  if(o.type==ZYDIS_OPERAND_TYPE_REGISTER)return gpr(o.reg.value);
  return o.type==ZYDIS_OPERAND_TYPE_MEMORY&&mem(o);
 }
+
+inline bool mmreg(const ZydisDecodedOperand& o){return o.type==ZYDIS_OPERAND_TYPE_REGISTER&&o.reg.value>=ZYDIS_REGISTER_MM0&&o.reg.value<=ZYDIS_REGISTER_MM7;}
+inline bool mmemory(const ZydisDecodedOperand& o,unsigned n){return o.type==ZYDIS_OPERAND_TYPE_MEMORY&&o.size==n&&mem(o);}
+inline bool mmx_binary_name(std::string_view m){return std::string_view("|punpcklbw|punpcklwd|punpckldq|punpckhbw|punpckhwd|punpckhdq|pand|pandn|por|pxor|paddb|paddw|paddd|psubb|psubw|psubd|pcmpeqb|pcmpeqw|pcmpeqd|pcmpgtb|pcmpgtw|pcmpgtd|pmullw|pmulhw|pmaddwd|paddsb|paddsw|psubsb|psubsw|paddusb|paddusw|psubusb|psubusw|packsswb|packssdw|packuswb|").find("|"+std::string(m)+"|")!=std::string_view::npos;}
+inline bool mmx_shift_name(std::string_view m){return std::string_view("|psllw|pslld|psllq|psrlw|psrld|psrlq|psraw|psrad|").find("|"+std::string(m)+"|")!=std::string_view::npos;}
+inline bool mmx_supported(const ZydisDecodedInstruction& i,const ZydisDecodedOperand* o){
+ if(i.address_width!=32||(i.attributes&(ZYDIS_ATTRIB_HAS_LOCK|ZYDIS_ATTRIB_HAS_REP|ZYDIS_ATTRIB_HAS_REPE|ZYDIS_ATTRIB_HAS_REPNE)))return false;
+ const std::string_view m=ZydisMnemonicGetString(i.mnemonic);
+ if(m=="emms")return i.operand_count_visible==0;
+ if(i.operand_count_visible!=2)return false;
+ if(m=="movq")return (mmreg(o[0])&&(mmreg(o[1])||mmemory(o[1],64)))||(mmemory(o[0],64)&&mmreg(o[1]));
+ if(m=="movd"){
+  auto r32=[](const ZydisDecodedOperand& p){return p.type==ZYDIS_OPERAND_TYPE_REGISTER&&p.reg.value>=ZYDIS_REGISTER_EAX&&p.reg.value<=ZYDIS_REGISTER_EDI;};
+  return (mmreg(o[0])&&(r32(o[1])||mmemory(o[1],32)))||((r32(o[0])||mmemory(o[0],32))&&mmreg(o[1]));
+ }
+ if(!mmreg(o[0]))return false;
+ if(mmx_shift_name(m))return o[1].type==ZYDIS_OPERAND_TYPE_IMMEDIATE||mmreg(o[1])||mmemory(o[1],64);
+ return mmx_binary_name(m)&&(mmreg(o[1])||mmemory(o[1],64)||
+  ((m=="punpcklbw"||m=="punpcklwd"||m=="punpckldq")&&mmemory(o[1],32)));
+}
+
 inline bool supported(const ZydisDecodedInstruction& i,const ZydisDecodedOperand* o){
+ if(mmx_supported(i,o))return true;
  if(i.address_width!=32||(i.attributes&(ZYDIS_ATTRIB_HAS_LOCK|ZYDIS_ATTRIB_HAS_REP|ZYDIS_ATTRIB_HAS_REPE|ZYDIS_ATTRIB_HAS_REPNE)))return false;
  const auto n=i.operand_count_visible;
  const auto target=[&]{return n==1&&((o[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE&&o[0].imm.is_relative)||(o[0].size==32&&data(o[0])));};
  switch(i.mnemonic){
+ case ZYDIS_MNEMONIC_CWDE:case ZYDIS_MNEMONIC_CBW:case ZYDIS_MNEMONIC_CWD:case ZYDIS_MNEMONIC_CDQ:return n==0;
  case ZYDIS_MNEMONIC_NOP:return true;
  case ZYDIS_MNEMONIC_CLC:case ZYDIS_MNEMONIC_STC:case ZYDIS_MNEMONIC_CMC:case ZYDIS_MNEMONIC_CLD:case ZYDIS_MNEMONIC_STD:return n==0;
  case ZYDIS_MNEMONIC_MOV:case ZYDIS_MNEMONIC_MOVZX:case ZYDIS_MNEMONIC_MOVSX:
