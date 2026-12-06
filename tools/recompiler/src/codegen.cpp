@@ -346,6 +346,7 @@ struct X86Dispatch {
 #if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
  std::vector<std::pair<std::uint32_t,std::uint64_t>> diagnostic_regions;
 #endif
+ X86Handler direct_fallback{}; // Optional runtime-owned, PE-verified interpreter.
  std::vector<std::pair<std::uint32_t,std::uint64_t>> executable; std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
 struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){};
                     void (*observe_edge)(const X86Context&,std::uint32_t,unsigned){};
@@ -366,7 +367,7 @@ inline std::uint32_t cars_fs_base(X86Context& ctx) {
  return ctx.fs_base;
 }
 inline bool cars_in_exec(const X86Dispatch* d,std::uint32_t address){if(!d)return false;for(const auto& [lo,hi]:d->executable)if(address>=lo&&address<hi)return true;return false;}
-inline void x86_icall(X86Context& c,std::uint8_t* base,std::uint32_t address) {auto f=cars_lookup(c,address);if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}c.indirect_target=address;if(c.observe_icall)c.observe_icall(c,address);f(c,base);}
+inline void x86_icall(X86Context& c,std::uint8_t* base,std::uint32_t address) {auto f=cars_lookup(c,address);if(!f){if(c.dispatch&&c.dispatch->direct_fallback)f=c.dispatch->direct_fallback;else{if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}}c.indirect_target=address;if(c.observe_icall)c.observe_icall(c,address);f(c,base);}
 #if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
 inline bool cars_diagnostic_address(const X86Dispatch* dispatch,std::uint32_t target) {
  if(!dispatch)return false;
@@ -388,6 +389,7 @@ inline X86Handler cars_block_handler(X86Context& c,std::uint8_t* base,std::uint3
 #if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
   if(cars_diagnostic_address(c.dispatch,address))return &cars_yield_diagnostic;
 #endif
+  if(c.dispatch&&c.dispatch->direct_fallback)return c.dispatch->direct_fallback;
   if(c.observe_missing)c.observe_missing(c,base,address);
   const auto message=std::string("bloco AOT sem implementação; destino=")+std::to_string(address);
   x86_trap(c,c.eip_atual,message.c_str());
@@ -403,7 +405,7 @@ inline void cars_dynamic_jump(X86Context& c,std::uint8_t* base,std::uint32_t add
  c.indirect_target=address;
  if(!cars_in_exec(c.dispatch,address)){const auto msg=std::string("JMP fora de secao executavel, alvo=")+std::to_string(address);x86_trap(c,c.eip_atual,msg.c_str());}
  auto f=cars_lookup(c,address);
- if(!f){if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}
+ if(!f){if(c.dispatch&&c.dispatch->direct_fallback)f=c.dispatch->direct_fallback;else{if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}}
  if(c.observe_icall)c.observe_icall(c,address);
  f(c,base);
 }

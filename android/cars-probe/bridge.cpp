@@ -150,7 +150,8 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             if(const int reason=requested_stop.load()){std::cerr<<"[STOP] cancelled before start reason="<<reason<<"\n";return env->NewStringUTF("Execution cancelled before start");}
             setenv("CARS_TRACE","1",1);
             unsetenv("CARS_CPU_UNICORN");
-            std::cerr<<"[CPU] Static ARM64 AOT; no CPU emulator fallback\n";
+            setenv("CARS_MISSING_BLOCKS",(dir+"/missing-blocks.tsv").c_str(),1);
+            std::cerr<<"[CPU] Static ARM64 AOT; PE-verified direct-context fallback (initial integer subset)\n";
             const auto graphics=utf(env,backend);
             if(graphics!="modern"&&graphics!="legacy")throw std::runtime_error("Invalid graphics backend");
             for(const char* k:{"CARS_VERIFY","CARS_VERIFY_TRIANGLE","CARS_VERIFY_INDEXED_QUAD","CARS_EXPECT_FRAMES","CARS_EXPECT_MUL"})unsetenv(k);
