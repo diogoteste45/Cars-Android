@@ -1057,6 +1057,7 @@ inline void cars_x87_native(X86Context& c,CarsX87Native op) {
    if(rc==3||(rc==1&&!neg)||(rc==2&&neg))
     out=cars_x87_from_raw(0xffffffffffffffffull,std::uint16_t(0x7ffeu|(neg?0x8000u:0u)));
   }
+  bool tiny_sin=false,tiny_sin_up=false;
   // For tiny nonzero sin inputs the true magnitude is strictly below the
   // operand, even when binary128 cannot represent the correction.
   if(op==CarsX87Native::fsin&&std::isfinite(x)&&x!=0&&std::fabs(x)<0x1p-100L){
@@ -1070,10 +1071,11 @@ inline void cars_x87_native(X86Context& c,CarsX87Native op) {
     }else --raw.sig;
    }
    out=cars_x87_from_raw(raw.sig,raw.exp);
+   tiny_sin=true;tiny_sin_up=!toward_zero;
    flags|=32u;if((raw.exp&0x7fffu)==0)flags|=16u;
    conversion=0;
   }
-  bool up=false;
+  bool up=tiny_sin&&tiny_sin_up;
   if(conversion&32u){
    const auto mode=softfloat_roundingMode;softfloat_roundingMode=softfloat_round_minMag;
    softfloat_exceptionFlags=0;const auto truncated=from_quad(result);softfloat_roundingMode=mode;
@@ -1082,7 +1084,7 @@ inline void cars_x87_native(X86Context& c,CarsX87Native op) {
   if(op==CarsX87Native::fcos&&std::isfinite(x)&&x!=0&&std::fabs(x)<0x1p-100L){
    // cos(x) is just below 1 for tiny, nonzero x.
    out=(rc==1||rc==3)?cars_x87_from_raw(0xffffffffffffffffull,0x3ffeu):i32_to_extF80(1);
-   flags|=32u;conversion=0;up=false;
+   flags|=32u;conversion=0;up=rc==0||rc==2;
   }
   if(op==CarsX87Native::fptan&&std::isfinite(x)&&x!=0&&std::fabs(x)<0x1p-100L){
    // The hardware's tiny-argument tangent approximation returns x itself.
@@ -1097,14 +1099,16 @@ inline void cars_x87_native(X86Context& c,CarsX87Native op) {
    const auto q=y/x;
    if(q!=0&&std::fabs(q)<0x1p-60L&&result==q){
     auto raw=cars_x87_raw(out);const bool neg=(raw.exp&0x8000u)!=0;
-    if(to_quad(out)==q&&(rc==3||(rc==1&&!neg)||(rc==2&&neg))){
+    const bool exact_quotient=to_quad(out)==q;
+    const bool toward_zero=rc==3||(rc==1&&!neg)||(rc==2&&neg);
+    if(exact_quotient&&toward_zero){
      const auto exponent=raw.exp&0x7fffu;
      if(exponent&&raw.sig==0x8000000000000000ull){
       raw.exp=std::uint16_t((raw.exp&0x8000u)|(exponent-1));
       raw.sig=exponent==1?0x7fffffffffffffffull:0xffffffffffffffffull;
      }else if(raw.sig)--raw.sig;
      out=cars_x87_from_raw(raw.sig,raw.exp);up=false;
-    }
+    }else if(exact_quotient){up=true;}
     flags|=32u;
    }
   }
@@ -1141,10 +1145,12 @@ inline void cars_x87_native(X86Context& c,CarsX87Native op) {
   __asm__ volatile("fldt %3; fptan; fnstsw %%ax; movw %%ax,%2; testw $0x400,%%ax; jnz 1f; fstpt %0; fstpt %1; jmp 2f; 1: fstpt %0; 2:":"=m"(out),"=m"(extra),"=m"(sw):"m"(a):"ax","st","cc");break;
  }
  cars_x87_raise(c,sw);
- c.x87_status=std::uint16_t((c.x87_status&~0x600u)|(sw&0x600u));
  if(op==CarsX87Native::fptan&&!(sw&0x400u)){cars_x87_set(c,0,extra);cars_x87_push(c,out);}
  else if(op==CarsX87Native::fpatan||op==CarsX87Native::fyl2x){cars_x87_set(c,1,out);cars_x87_pop(c);}
  else cars_x87_set(c,0,out);
+ // FPTAN's internal push clears C1 in the generic guest stack helper.
+ // Restore the actual instruction's condition bits after stack mutation.
+ c.x87_status=std::uint16_t((c.x87_status&~0x600u)|(sw&0x600u));
 #else
  x86_trap(c,c.eip_atual,"operação x87 ext80 indisponível");
 #endif

@@ -250,6 +250,7 @@ void ds_buf_caps(X86Context& c,std::uint8_t* b){
 u32 ds_cursor(const SoundObject& o){return o.pcm.empty()?0:u32(size_t(o.frame)% (o.pcm.size()/o.fmt.align()))*o.fmt.align();}
 u32 ds_write_cursor(const SoundObject& o){return o.pcm.empty()?0:(ds_cursor(o)+(o.frequency/50)*o.fmt.align())%o.pcm.size();}
 void ds_position(X86Context& c,std::uint8_t* b){
+    if(rt().checkpoint_thread)rt().checkpoint_thread(c);
     std::lock_guard guard(ds_state().mutex);auto& o=ds_obj(c,b);auto p=arg(c,b,1),w=arg(c,b,2);
     if((p&&!valid_buffer(p,4))||(w&&!valid_buffer(w,4)))return ret(c,b,ds_invalid,3);
     if(p)cars_store32(b,p,ds_cursor(o));if(w)cars_store32(b,w,ds_write_cursor(o));ret(c,b,0,3);
