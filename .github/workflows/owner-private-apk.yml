@@ -27,7 +27,20 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo 'Configure CARS_PRIVATE_TOKEN with Contents read/write on Cars-recomp only'; exit 1; }
-          test "$(gh api "repos/$PRIVATE_REPO" --jq .private 2>/dev/null)" = true || { echo 'Private destination unavailable'; exit 1; }
+          umask 077
+          response="$RUNNER_TEMP/private-access.json"
+          status="$(curl -sS -o "$response" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$PRIVATE_REPO")"
+          case "$status" in
+            200) test "$(jq -r .private "$response")" = true || { echo 'Destination is not private'; exit 1; };;
+            401) echo 'HTTP 401: token invalid, expired or revoked'; exit 1;;
+            403) echo 'HTTP 403: token permissions or account restrictions'; exit 1;;
+            404) echo 'HTTP 404: token cannot access Cars-recomp; check selected repository'; exit 1;;
+            *) echo "Private repository access returned HTTP $status"; exit 1;;
+          esac
+          status="$(curl -sS -o "$response" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$PRIVATE_REPO/releases/tags/build-input-v1")"
+          rm -f "$response"
+          test "$status" = 200 || { echo "Release access returned HTTP $status; check Contents permission"; exit 1; }
+          echo 'Private repository and input release access verified'
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.SOURCE_SHA }}
