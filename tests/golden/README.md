@@ -10,3 +10,11 @@ The x86-64 reference executes the exact instruction bytes from the three fixture
 - Do not regenerate golden files on ARM. Only trusted x64 generation can update them. The CI publishes a read-only copy and attempts a normal, non-force commit only for an explicit [native-golden] push to the private development branch.
 
 BT/BTS/BTR/BTC: CF and preserved ZF mask 0x41; other arithmetic flags undefined. Register bit offsets wrap; memory register offsets use signed indexing. LOCK-prefixed forms remain unsupported. CMPPS/CMPSS/CMPPD: all eight predicates and unchanged EFLAGS, MXCSR checked.
+
+## v0.60 recovery: strict x87 investigation
+
+PR #8 initial runs: x86-64 6289/6336 (FSIN 10, FCOS 10, FPTAN 8, FPATAN 2, F2XM1 4, FYL2X 13); ARM64 6321/6336 (FCOS 2, FPTAN 4, F2XM1 4, FYL2X 5). Both ALU/SSE matrices passed. Original workflow: https://github.com/diogoteste45/Cars-Android/actions/runs/47663274441
+
+Confirmed source defect on native FPTAN path: the host instruction's C1 was copied into guest status before calling cars_x87_push(), which clears C1. Preserve the captured condition bits after the push. Minimal motivating vector: FPTAN ST0=1 (sig=0x8000000000000000, exp=0x3fff), CW=0x027f, TOP=5; archived result SW=0x2220, runtime SW=0x2020. The numeric result also differed by one ext80 ULP, which this fix does not claim to repair. ARM binary128 implementation is separate; no speculative correction for its approximations.
+
+Other differences include one-bit ext80 mantissa discrepancies, directed rounding of tiny denormals, and FYL2X exponent-boundary cases. Hardware-specific approximations vs. implementation errors remain hypotheses until comparing fresh native results. A failing golden is never overwritten or whitelisted. The new x87_audit.py captures the same committed inputs on actual x86-64, records CPU identity, and compares all 16 status bits and every result field against both references. It emits each discrepant case, with all integers preserved, including PC/RC and raw input. Same-host fresh capture on x86-64 separates wrapper errors from cross-CPU variation. ARM64 uses the fresh x86-64 capture from the generate job. Both legacy replay and strict audit remain blocking; undefined condition-bit differences are reported rather than silently discarded in the new audit. No claim that the complete word matches until verified.

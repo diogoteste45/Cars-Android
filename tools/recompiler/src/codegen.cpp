@@ -1141,10 +1141,12 @@ inline void cars_x87_native(X86Context& c,CarsX87Native op) {
   __asm__ volatile("fldt %3; fptan; fnstsw %%ax; movw %%ax,%2; testw $0x400,%%ax; jnz 1f; fstpt %0; fstpt %1; jmp 2f; 1: fstpt %0; 2:":"=m"(out),"=m"(extra),"=m"(sw):"m"(a):"ax","st","cc");break;
  }
  cars_x87_raise(c,sw);
- c.x87_status=std::uint16_t((c.x87_status&~0x600u)|(sw&0x600u));
  if(op==CarsX87Native::fptan&&!(sw&0x400u)){cars_x87_set(c,0,extra);cars_x87_push(c,out);}
  else if(op==CarsX87Native::fpatan||op==CarsX87Native::fyl2x){cars_x87_set(c,1,out);cars_x87_pop(c);}
  else cars_x87_set(c,0,out);
+ // FPTAN's internal push clears C1 in the generic guest stack helper.
+ // Restore the actual instruction's condition bits after stack mutation.
+ c.x87_status=std::uint16_t((c.x87_status&~0x600u)|(sw&0x600u));
 #else
  x86_trap(c,c.eip_atual,"operação x87 ext80 indisponível");
 #endif
