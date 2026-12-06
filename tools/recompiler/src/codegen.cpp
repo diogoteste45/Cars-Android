@@ -372,7 +372,7 @@ struct X86Dispatch {
 #endif
  X86Handler direct_fallback{}; // Optional runtime-owned, PE-verified interpreter.
  std::vector<std::pair<std::uint32_t,std::uint64_t>> executable; std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
-struct X86Context { X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){};
+struct X86Context { void (*checkpoint)(X86Context&){}; void* checkpoint_user{}; X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){};
                     void (*observe_edge)(const X86Context&,std::uint32_t,unsigned){};
                     void (*observe_missing)(const X86Context&, const std::uint8_t*, std::uint32_t){};
                     void (*observe_return)(const X86Context&, std::uint32_t, std::uint32_t){};
@@ -391,7 +391,7 @@ inline std::uint32_t cars_fs_base(X86Context& ctx) {
  return ctx.fs_base;
 }
 inline bool cars_in_exec(const X86Dispatch* d,std::uint32_t address){if(!d)return false;for(const auto& [lo,hi]:d->executable)if(address>=lo&&address<hi)return true;return false;}
-inline void x86_icall(X86Context& c,std::uint8_t* base,std::uint32_t address) {auto f=cars_lookup(c,address);if(!f){if(c.dispatch&&c.dispatch->direct_fallback)f=c.dispatch->direct_fallback;else{if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}}c.indirect_target=address;if(c.observe_icall)c.observe_icall(c,address);f(c,base);}
+inline void x86_icall(X86Context& c,std::uint8_t* base,std::uint32_t address) {if(c.checkpoint)c.checkpoint(c);auto f=cars_lookup(c,address);if(!f){if(c.dispatch&&c.dispatch->direct_fallback)f=c.dispatch->direct_fallback;else{if(c.observe_missing)c.observe_missing(c,base,address);x86_trap(c,address,"alvo indireto sem implementação");}}c.indirect_target=address;if(c.observe_icall)c.observe_icall(c,address);f(c,base);}
 #if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
 inline bool cars_diagnostic_address(const X86Dispatch* dispatch,std::uint32_t target) {
  if(!dispatch)return false;
@@ -406,6 +406,7 @@ inline void cars_yield_diagnostic(X86Context& c,std::uint8_t*) {c.eip_atual=c.in
 // Block mode uses the same sparse dispatch table for direct and indirect
 // transfers. No host return stack is used for guest CALL/RET.
 inline X86Handler cars_block_handler(X86Context& c,std::uint8_t* base,std::uint32_t address,unsigned kind){
+ if(c.checkpoint)c.checkpoint(c);
  c.indirect_target=address;
  if(kind&&c.observe_edge)c.observe_edge(c,address,kind);
  auto f=cars_lookup(c,address);
@@ -1628,11 +1629,14 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
   out<<"extern \"C\" void __imp__sub_"<<name<<"(X86Context& ctx, std::uint8_t* base) {\n";
   if(fn.instructions.contains(start)) out<<"  goto L"<<symbol(start)<<";\n";
   else { out<<"  x86_trap(ctx,"<<start<<"u,\"entrada sem instrução analisada\");\n"; ++result.unsupported; traps<<hex(start)<<" | "<<hex(start)<<" | entrada sem instrução analisada\n"; }
+  std::set<u32> checkpoint_targets=fn.direct_branches;
+  for(const auto& [site,targets]:fn.switch_targets)for(auto target:targets)checkpoint_targets.insert(target);
   for(u32 ip:fn.instructions) { bool done=false; const auto traps_before=result.unsupported;
    out<<"L"<<symbol(ip)<<":\n";
    auto bytes=pe.code_view(ip); ZydisDecodedInstruction ins{}; ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
    if(bytes.empty() || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes.data(),bytes.size(),&ins,ops)))throw std::runtime_error("Falha ao decodificar instrução durante geração");
    out<<"  ctx.eip_atual = "<<ip<<"u;\n";
+   if(ip==start||checkpoint_targets.contains(ip))out<<"  if(ctx.checkpoint)ctx.checkpoint(ctx);\n";
    if(a.verified_only)out<<"#if defined(CARS_DEBUG_AOT_WRITES) && !defined(__ANDROID__)\n"
                            "  cars_writer_eip = ctx.eip_atual;\n#endif\n";
    if(emit_mmx(out,ins,ops) || emit_sse(out,ins,ops) || emit_x87_extra(out,ins,ops) || emit_alu_extra(out,ins,ops)) {}
@@ -2241,7 +2245,7 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
     traps<<hex(start)<<" | "<<hex(ip)<<" | "<<(mnemonic?mnemonic:"desconhecido")
          <<" (instrução, alvo ou continuação não suportada) | "<<(formatted?assembly:"")<<'\n'; }
   }
-  if(local_dynamic){out<<"Ldynamic:\n  switch(ctx.indirect_target){\n";for(auto target:fn.instructions)out<<"    case "<<target<<"u: goto L"<<symbol(target)<<";\n";out<<"    default: cars_dynamic_jump(ctx,base,ctx.indirect_target); return;\n  }\n";}
+  if(local_dynamic){out<<"Ldynamic:\n  if(ctx.checkpoint)ctx.checkpoint(ctx);\n  switch(ctx.indirect_target){\n";for(auto target:fn.instructions)out<<"    case "<<target<<"u: goto L"<<symbol(target)<<";\n";out<<"    default: cars_dynamic_jump(ctx,base,ctx.indirect_target); return;\n  }\n";}
   out<<"}\n";
   out<<"#if (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)\nextern \"C\" void sub_"<<name<<"(X86Context&, std::uint8_t*) __attribute__((weak, alias(\"__imp__sub_"<<name<<"\")));\n#endif\n";
   const auto body=std::move(out).str();

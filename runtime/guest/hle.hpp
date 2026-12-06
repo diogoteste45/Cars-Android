@@ -162,6 +162,7 @@ struct Runtime {
     std::function<bool(X86Context&,u32)> defer_wait;
     std::function<void(X86Context&,u32)> sleep_thread;
     std::function<void(X86Context&)> checkpoint_thread;
+    std::function<void(X86Context&,std::chrono::steady_clock::time_point,std::function<bool()>)> block_thread;
     std::mutex sync_mutex;
     std::condition_variable sync_cv;
     std::map<u32,std::shared_ptr<SyncObject>> sync_handles;
