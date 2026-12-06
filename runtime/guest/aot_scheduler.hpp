@@ -8,13 +8,15 @@ namespace cars::hle {
 // Stackful cooperative AOT execution. Every guest thread owns a host C++
 // stack, but only one may execute guest code/HLE at a time. This preserves
 // generated nested calls across Sleep/Wait/Present without a CPU emulator.
-// Explicit yield points only: a long computation can starve other threads.
+// Guest code checkpoints at block boundaries/backward branches. Blocking waits
+// park the host stack until an object is ready or the deadline expires.
 class AotScheduler {
  using Clock=std::chrono::steady_clock;
  struct Task {
   X86Context context{};
   std::shared_ptr<Runtime::SyncObject> object;
   Clock::time_point wake{}, last_run{};
+  std::function<bool()> wait_ready;
   std::thread worker;
  };
  Runtime& rt;
@@ -45,7 +47,7 @@ class AotScheduler {
    if(closing)return;
    if(failure||stop_reason()){active=main_tid;cv.notify_all();return;}
    const auto now=Clock::now();
-   auto ready=[&](auto& item){auto& t=*item.second;return !t.object->signaled&&!t.object->suspend&&t.wake<=now;};
+   auto ready=[&](auto& item){auto& t=*item.second;return !t.object->signaled&&!t.object->suspend&&(t.wake<=now||(t.wait_ready&&t.wait_ready()));};
    auto i=tasks.upper_bound(from);
    for(auto j=i;j!=tasks.end();++j)if(ready(*j)){active=j->first;cv.notify_all();return;}
    for(auto j=tasks.begin();j!=i;++j)if(ready(*j)){active=j->first;cv.notify_all();return;}
@@ -59,7 +61,20 @@ class AotScheduler {
   std::unique_lock lock(mutex);check_locked();
   if(active!=tid)throw std::runtime_error("AOT scheduler baton violation");
   auto& t=*tasks.at(tid);
+  t.wait_ready={};
   t.wake=ms==0xffffffffu?Clock::time_point::max():Clock::now()+std::chrono::milliseconds(ms);
+  select(lock,tid);
+  cv.wait(lock,[&]{return closing||active==tid;});
+  check_locked();
+  t.last_run=Clock::now();
+ }
+ void park(X86Context& c,Clock::time_point deadline,std::function<bool()> ready){
+  const auto tid=cars_load32(rt.base,c.fs_base+0x24);
+  std::unique_lock lock(mutex);check_locked();
+  if(active!=tid)throw std::runtime_error("AOT scheduler baton violation in wait");
+  auto& t=*tasks.at(tid);
+  t.wake=deadline;t.wait_ready=std::move(ready);
+  struct Clear {Task& t;~Clear(){t.wait_ready={};t.wake={};}} clear{t};
   select(lock,tid);
   cv.wait(lock,[&]{return closing||active==tid;});
   check_locked();
@@ -90,6 +105,7 @@ class AotScheduler {
  }
  void spawn(X86Context& parent,u32 entry,u32 param,u32 teb,u32 top,std::shared_ptr<Runtime::SyncObject> obj){
   auto t=std::make_shared<Task>();
+  t->context.checkpoint=parent.checkpoint;t->context.checkpoint_user=parent.checkpoint_user;
   t->context.dispatch=parent.dispatch;t->context.block_end=end;t->context.fs_base=teb;t->context.esp=top-8;t->context.eip_atual=entry;
   t->context.observe_icall=parent.observe_icall;t->context.observe_edge=parent.observe_edge;t->context.observe_missing=parent.observe_missing;
   t->context.observe_return=parent.observe_return;t->context.observe_slot_change=parent.observe_slot_change;t->context.observe_thunk=parent.observe_thunk;
@@ -112,22 +128,27 @@ public:
   rt.aot_cooperative=true;
   rt.spawn_thread=[this](X86Context& p,u32 entry,u32 param,u32 teb,u32 top,u32,std::shared_ptr<Runtime::SyncObject> obj){spawn(p,entry,param,teb,top,std::move(obj));};
   rt.sleep_thread=[this](X86Context& c,u32 ms){yield(c,ms);};
+  rt.block_thread=[this](X86Context& c,Clock::time_point until,std::function<bool()> ready){park(c,until,std::move(ready));};
   // Called only by the active guest, before taking any HLE/audio mutex.
   rt.checkpoint_thread=[this](X86Context& c){
+   if(auto reason=stop_reason())throw GuestExit{static_cast<int>(reason)};
    const auto tid=cars_load32(rt.base,c.fs_base+0x24);
    if(Clock::now()-tasks.at(tid)->last_run>=std::chrono::milliseconds(2))yield(c,0);
   };
+  main.checkpoint_user=this;
+  main.checkpoint=[](X86Context& c){auto* self=static_cast<AotScheduler*>(c.checkpoint_user);if(self)self->rt.checkpoint_thread(c);};
  }
  AotScheduler(const AotScheduler&)=delete;
  ~AotScheduler(){
   {std::lock_guard lock(mutex);closing=true;cv.notify_all();}
   for(auto& [id,t]:tasks)if(t->worker.joinable())t->worker.join();
-  rt.spawn_thread={};rt.sleep_thread={};rt.checkpoint_thread={};rt.aot_cooperative=false;
+  rt.spawn_thread={};rt.sleep_thread={};rt.checkpoint_thread={};rt.block_thread={};rt.aot_cooperative=false;
   rt.threads_by_tid.clear();
  }
  void run(X86Context& main){
   try{execute(main);}
   catch(const GuestThreadExit& e){main.eax=e.code;}
+  main.checkpoint=nullptr;main.checkpoint_user=nullptr;
  }
 };
 }

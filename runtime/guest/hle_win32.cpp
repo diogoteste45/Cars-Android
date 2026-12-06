@@ -1369,6 +1369,8 @@ void event_state(X86Context& c,std::uint8_t* b,bool signaled){
 void SetEvent(X86Context& c,std::uint8_t* b){event_state(c,b,true);}
 void ResetEvent(X86Context& c,std::uint8_t* b){event_state(c,b,false);}
 void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
+    // Even a permanently signaled manual-reset event must not monopolize the baton.
+    if(rt().checkpoint_thread)rt().checkpoint_thread(c);
     const unsigned argc=multiple?4:2;
     const auto count=multiple?arg(c,b,0):1u, array=multiple?arg(c,b,1):0u;
     const auto timeout=arg(c,b,argc-1);
@@ -1414,7 +1416,10 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
             const auto deadline=timeout==0xffffffffu?Clock::time_point::max():Clock::now()+std::chrono::milliseconds(timeout);
             while(!available()){
                 if(Clock::now()>=deadline)return finish(258);
-                lock.unlock();rt().sleep_thread(c,1);lock.lock();
+                if(!rt().block_thread)throw std::runtime_error("Blocking wait scheduler unavailable");
+                lock.unlock();
+                rt().block_thread(c,deadline,[&]{std::lock_guard guard(rt().sync_mutex);return available();});
+                lock.lock();
             }
         }else if(rt().defer_wait){
             if(rt().defer_wait(c,timeout))return finish(258);
