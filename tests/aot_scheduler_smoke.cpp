@@ -6,6 +6,13 @@ static constexpr u32 main_entry=0x401000,worker_entry=0x401100,end=0x7eff0000;
 static std::shared_ptr<Runtime::SyncObject> done;
 static void worker(X86Context& c,uint8_t* b){
  if(cars_load32(b,c.fs_base+0x24)!=12||cars_load32(b,c.esp+4)!=73)throw std::runtime_error("worker TEB/parameter");
+ // Model an audio thread that never voluntarily sleeps while polling.
+ cars_store32(b,0x100084,1);
+ const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+ while(cars_load32(b,0x100084)!=2){
+  runtime->checkpoint_thread(c);
+  if(std::chrono::steady_clock::now()>deadline)throw std::runtime_error("polling thread starved main");
+ }
  runtime->sleep_thread(c,1);
  cars_store32(b,0x100080,73);
  c.eax=73;c.eip_atual=cars_load32(b,c.esp);c.esp+=8;
@@ -15,6 +22,10 @@ static void main_fn(X86Context& c,uint8_t* b){
  runtime->sleep_thread(c,0);
  if(cars_load32(b,0x100080))throw std::runtime_error("suspended worker executed");
  done->suspend=0;
+ if(!runtime->checkpoint_thread)throw std::runtime_error("checkpoint not installed");
+ runtime->sleep_thread(c,0);
+ if(cars_load32(b,0x100084)!=1)throw std::runtime_error("main did not regain baton during polling");
+ cars_store32(b,0x100084,2);
  while(!done->signaled)runtime->sleep_thread(c,1);
  if(done->exit_code!=73||cars_load32(b,0x100080)!=73)throw std::runtime_error("worker exit state");
  c.eax=84;c.eip_atual=cars_load32(b,c.esp);c.esp+=4;
@@ -34,7 +45,7 @@ int main(){try{
  cars_store32(mem.base,main.fs_base+0x24,8);cars_store32(mem.base,0x101000+0x24,12);cars_store32(mem.base,main.esp,end);
  done=std::make_shared<Runtime::SyncObject>();done->tid=12;done->thread=true;done->event=true;done->manual=true;done->suspend=1;
  {AotScheduler scheduler(rt,main,end);scheduler.run(main);}
- if(main.eax!=84||main.eip_atual!=end||rt.aot_cooperative)throw std::runtime_error("main exit");
+ if(main.eax!=84||main.eip_atual!=end||rt.aot_cooperative||rt.checkpoint_thread)throw std::runtime_error("main exit");
  std::cout<<"AOT stackful scheduling: passed\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

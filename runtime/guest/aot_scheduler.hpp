@@ -14,7 +14,7 @@ class AotScheduler {
  struct Task {
   X86Context context{};
   std::shared_ptr<Runtime::SyncObject> object;
-  Clock::time_point wake{};
+  Clock::time_point wake{}, last_run{};
   std::thread worker;
  };
  Runtime& rt;
@@ -63,6 +63,7 @@ class AotScheduler {
   select(lock,tid);
   cv.wait(lock,[&]{return closing||active==tid;});
   check_locked();
+  t.last_run=Clock::now();
  }
  void worker(std::shared_ptr<Task> t){
   const auto tid=t->object->tid;
@@ -70,6 +71,7 @@ class AotScheduler {
    std::unique_lock lock(mutex);
    cv.wait(lock,[&]{return closing||active==tid;});
    if(closing)return;
+   t->last_run=Clock::now();
   }
   u32 code=0;
   try{execute(t->context);code=t->context.eax;}
@@ -105,16 +107,22 @@ public:
   main_tid(cars_load32(rt.base,main.fs_base+0x24)),active(main_tid){
   auto t=std::make_shared<Task>();
   t->object=std::make_shared<Runtime::SyncObject>();t->object->thread=true;t->object->event=true;t->object->manual=true;t->object->tid=main_tid;
+  t->last_run=Clock::now();
   tasks.emplace(main_tid,t);rt.threads_by_tid[main_tid]=t->object;
   rt.aot_cooperative=true;
   rt.spawn_thread=[this](X86Context& p,u32 entry,u32 param,u32 teb,u32 top,u32,std::shared_ptr<Runtime::SyncObject> obj){spawn(p,entry,param,teb,top,std::move(obj));};
   rt.sleep_thread=[this](X86Context& c,u32 ms){yield(c,ms);};
+  // Called only by the active guest, before taking any HLE/audio mutex.
+  rt.checkpoint_thread=[this](X86Context& c){
+   const auto tid=cars_load32(rt.base,c.fs_base+0x24);
+   if(Clock::now()-tasks.at(tid)->last_run>=std::chrono::milliseconds(2))yield(c,0);
+  };
  }
  AotScheduler(const AotScheduler&)=delete;
  ~AotScheduler(){
   {std::lock_guard lock(mutex);closing=true;cv.notify_all();}
   for(auto& [id,t]:tasks)if(t->worker.joinable())t->worker.join();
-  rt.spawn_thread={};rt.sleep_thread={};rt.aot_cooperative=false;
+  rt.spawn_thread={};rt.sleep_thread={};rt.checkpoint_thread={};rt.aot_cooperative=false;
   rt.threads_by_tid.clear();
  }
  void run(X86Context& main){
