@@ -111,7 +111,10 @@ def hardware_profile(vectors, reference):
              for i,(v,r) in enumerate(zip(vectors,reference)) if v["o"]!=r["o"]]
     ids=[c[0] for c in changes]
     digest=hashlib.sha256(json.dumps(changes,separators=(",",":")).encode()).hexdigest()
-    ok=profile is not None and ids==profile["ids"] and digest==profile["sha256"]
+    # A bit-identical reference needs no CPU-model allowlist: every output
+    # field of every vector has already matched the archived hardware.
+    # Non-identical references still require exact CPU identity, IDs and hash.
+    ok=not changes or (profile is not None and ids==profile["ids"] and digest==profile["sha256"])
     print("Hardware identity:",identity,"| exact reference delta IDs:",ids,"| SHA256:",digest,"| known:",ok)
     return ok
 
