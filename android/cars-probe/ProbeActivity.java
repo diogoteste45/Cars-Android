@@ -132,7 +132,7 @@ public class ProbeActivity extends Activity {
     private void exportLog(){
         File log=new File(getFilesDir(),"cars-startup.txt");
         if(!log.isFile()){Toast.makeText(this,"Diagnóstico ainda não disponível",Toast.LENGTH_SHORT).show();return;}
-        Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("text/plain");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"cars-startup.txt");
+        Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/zip");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"cars-diagnostico.zip");
         startActivityForResult(i,28);
     }
     @Override protected void onResume(){super.onResume();setBackground(false);immersive();}
@@ -181,10 +181,8 @@ public class ProbeActivity extends Activity {
         if(request!=28||result!=RESULT_OK||data==null||data.getData()==null)return;
         final android.net.Uri uri=data.getData();
         new Thread(()->{
-            try(FileInputStream in=new FileInputStream(new File(getFilesDir(),"cars-startup.txt"));OutputStream out=getContentResolver().openOutputStream(uri)){
-                if(out==null)throw new IOException("Destino indisponível");
-                long remaining=in.getChannel().size();byte[] buf=new byte[32768];
-                while(remaining>0){int n=in.read(buf,0,(int)Math.min(remaining,buf.length));if(n<0)break;out.write(buf,0,n);remaining-=n;}
+            try{
+                DiagnosticZip.write(getFilesDir(),getContentResolver().openOutputStream(uri));
                 runOnUiThread(()->Toast.makeText(this,"Diagnóstico exportado",Toast.LENGTH_SHORT).show());
             }catch(Exception e){runOnUiThread(()->Toast.makeText(this,"Falha: "+e.getMessage(),Toast.LENGTH_LONG).show());}
         },"cars-log-export").start();
@@ -249,11 +247,11 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.36 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n").getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.36 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(this)).getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");
-                for(String file:new String[]{"vulkan.jsonl","cars_d3d9.log","d3d9.log","app_process64_d3d9.log","terminate.log"})new File(diagnostics,file).delete();
+                for(String file:new String[]{"vulkan.jsonl","cars_d3d9.log","d3d9.log","app_process64_d3d9.log","terminate.log","native-crash.txt","missing-blocks.tsv"})new File(diagnostics,file).delete();
                 String backend=getIntent().getStringExtra("backend");if(backend==null)backend="modern";
                 result=runProbe(getIntent().getStringExtra("game"),log.getAbsolutePath(),target,getApplicationInfo().nativeLibraryDir,prepareDriver(mode),mode,diagnostics.getAbsolutePath(),backend);
                 result+="\n"+summarize(log);

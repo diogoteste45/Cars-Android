@@ -77,16 +77,18 @@ public class MainActivity extends Activity {
         Button logs=new Button(this);logs.setText("Exportar último diagnóstico");panel.addView(logs);
         logs.setOnClickListener(v->{
             if(!new File(getFilesDir(),"cars-startup.txt").isFile()){status.setText("Nenhum diagnóstico salvo.");return;}
-            Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("text/plain");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"cars-startup.txt");startActivityForResult(i,2);
+            Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/zip");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"cars-diagnostico.zip");startActivityForResult(i,2);
         });
         setContentView(panel);
     }
     protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request!=2||result!=RESULT_OK||data==null||data.getData()==null)return;
-        try(InputStream in=new FileInputStream(new File(getFilesDir(),"cars-startup.txt"));OutputStream out=getContentResolver().openOutputStream(data.getData())){
-            if(out==null)throw new IOException("Destino indisponível");byte[] buf=new byte[32768];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
-            status.setText("Diagnóstico exportado. Envie apenas o TXT.");
-        }catch(Exception e){status.setText("Falha: "+e.getMessage());}
+        final Uri uri=data.getData();
+        new Thread(()->{
+            try{DiagnosticZip.write(getFilesDir(),getContentResolver().openOutputStream(uri));
+                runOnUiThread(()->status.setText("Diagnóstico exportado. Envie o ZIP."));
+            }catch(Exception e){runOnUiThread(()->status.setText("Falha: "+e.getMessage()));}
+        },"cars-log-export").start();
     }
 }

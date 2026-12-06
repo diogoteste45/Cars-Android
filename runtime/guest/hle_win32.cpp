@@ -1377,35 +1377,56 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
     const auto tid=sync_tid(c,b);
     std::unique_lock lock(rt().sync_mutex);
     std::vector<std::shared_ptr<Runtime::SyncObject>> objects;
+    std::vector<u32> handles;
+    const auto began=std::chrono::steady_clock::now();
+    const auto seq=rt().trace?++rt().wait_trace_counts[tid]:0;
     for(u32 i=0;i<count;++i){
         const auto h=multiple?cars_load32(b,array+i*4):arg(c,b,0);
         auto it=rt().sync_handles.find(h);
         if(it==rt().sync_handles.end())return file_fail(c,b,6,argc,0xffffffffu);
         if(all&&std::find(objects.begin(),objects.end(),it->second)!=objects.end())return file_fail(c,b,87,argc,0xffffffffu);
-        objects.push_back(it->second);
+        objects.push_back(it->second);handles.push_back(h);
     }
     auto ready=[&](const auto& o){return o->event?o->signaled:!o->depth||o->owner==tid;};
     auto available=[&]{return all?std::all_of(objects.begin(),objects.end(),ready):std::any_of(objects.begin(),objects.end(),ready);};
-    if(!available()){
-        if(!timeout)return ret(c,b,258,argc);
+    const bool initially_ready=available();
+    auto finish=[&](u32 result){
+        if(rt().trace){
+            const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-began).count();
+            if(seq<=8||seq%256==0||elapsed>=100000){
+                std::cerr<<"[GUEST-WAIT] tid="<<tid<<" count="<<count<<" all="<<all<<" timeout="<<timeout
+                         <<" initially_ready="<<initially_ready<<" handles=";
+                for(size_t i=0;i<objects.size();++i){
+                    const auto& o=*objects[i];
+                    if(i)std::cerr<<',';
+                    std::cerr<<"0x"<<std::hex<<handles[i]<<std::dec<<':'<<(o.thread?"thread":o.event?(o.manual?"manual-event":"auto-event"):"mutex")
+                             <<":signaled="<<o.signaled<<":owner="<<o.owner<<":depth="<<o.depth;
+                }
+                std::cerr<<" result="<<result<<" blocked_ms="<<elapsed/1000.0<<" seq="<<seq<<"\n";
+            }
+        }
+        ret(c,b,result,argc);
+    };
+    if(!initially_ready){
+        if(!timeout)return finish(258);
         if(rt().aot_cooperative){
             using Clock=std::chrono::steady_clock;
             const auto deadline=timeout==0xffffffffu?Clock::time_point::max():Clock::now()+std::chrono::milliseconds(timeout);
             while(!available()){
-                if(Clock::now()>=deadline)return ret(c,b,258,argc);
+                if(Clock::now()>=deadline)return finish(258);
                 lock.unlock();rt().sleep_thread(c,1);lock.lock();
             }
         }else if(rt().defer_wait){
-            if(rt().defer_wait(c,timeout))return ret(c,b,258,argc);
+            if(rt().defer_wait(c,timeout))return finish(258);
             return; // retry this HLE entry when the scheduler resumes the thread
         }else{
             if(timeout==0xffffffffu)throw std::runtime_error("Infinite wait on unsignaled object: guest thread scheduler required");
-            if(!rt().sync_cv.wait_for(lock,std::chrono::milliseconds(timeout),available))return ret(c,b,258,argc);
+            if(!rt().sync_cv.wait_for(lock,std::chrono::milliseconds(timeout),available))return finish(258);
         }
     }
     auto acquire=[&](auto& o){if(o->event){if(!o->manual)o->signaled=false;}else{o->owner=tid;++o->depth;}};
-    if(all){for(auto& o:objects)acquire(o);return ret(c,b,0,argc);}
-    for(u32 i=0;i<count;++i)if(ready(objects[i])){acquire(objects[i]);return ret(c,b,i,argc);}
+    if(all){for(auto& o:objects)acquire(o);return finish(0);}
+    for(u32 i=0;i<count;++i)if(ready(objects[i])){acquire(objects[i]);return finish(i);}
     return file_fail(c,b,6,argc,0xffffffffu);
 }
 // All x86 threads share one guest address space; the Unicorn executor
