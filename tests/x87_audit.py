@@ -4,6 +4,7 @@ import argparse
 import collections
 from fractions import Fraction
 import gzip
+import hashlib
 import json
 import platform
 import subprocess
@@ -82,16 +83,50 @@ def expected_transcendental(case, v, g, a):
     except ValueError:
         return False
 
+# Two C1-only discrepancies: single instruction, exact ext80 operands,
+# PC=53, RC=nearest, with identical numerical output on both architectures.
+# ID 4358: FPTAN ST0=16975375416277436279*2**(-64), CW=0x027f.
+# x86-64 (AMD) SW=0x2820; ARM64 SW=0x2a20; tangent sig=12118676103517383989, exp=0x3fff.
+# ID 4547: F2XM1 ST0=15912071448570601368*2**(-64), CW=0x027f.
+# x86-64 (AMD) SW=0x1820; ARM64 SW=0x1a20; sig=15095083976370768340, exp=0x3ffe.
+# Intel may differ from AMD; its exact reference changes are separately versioned.
+C1_MINIMAL = {
+    4358: (45, 639, 6, 16975375416277436279, 16382, 10272, 10784, 8, 12118676103517383989, 16383),
+    4547: (47, 639, 3, 15912071448570601368, 16382, 6176, 6688, 6, 15095083976370768340, 16382),
+}
+
+def verify_minimal(index,v,g,a):
+    if index not in C1_MINIMAL:
+        return True
+    op,cw,top,sig,exp,gs,as_,i,rs,re = C1_MINIMAL[index]
+    return (v["i"][0],*v["i"][3:7]) == (op,cw,top,sig,exp) and g[2]==gs and a[2]==as_ and g[i:i+2]==a[i:i+2]==[rs,re] and (gs^as_)==0x200
+
+def hardware_profile(vectors, reference):
+    policy=json.loads((ROOT/"golden/x87-hardware-profiles.json").read_text())
+    identity=reference[0]["cpu"]
+    if any(r["cpu"]!=identity for r in reference):
+        raise SystemExit("Mixed hardware reference")
+    profile=next((p for p in policy["profiles"] if p["cpu"]==identity),None)
+    changes=[[i,v["name"],v["i"],v["o"],r["o"]]
+             for i,(v,r) in enumerate(zip(vectors,reference)) if v["o"]!=r["o"]]
+    ids=[c[0] for c in changes]
+    digest=hashlib.sha256(json.dumps(changes,separators=(",",":")).encode()).hexdigest()
+    ok=profile is not None and ids==profile["ids"] and digest==profile["sha256"]
+    print("Hardware identity:",identity,"| exact reference delta IDs:",ids,"| SHA256:",digest,"| known:",ok)
+    return ok
+
 def compare(golden, live, runner, report):
     vectors, reference = read(golden), read(live)
     if len(vectors) != len(reference):
         raise SystemExit("Reference length mismatch")
     if any(v["i"] != r["i"] or v["name"] != r["name"] for v, r in zip(vectors, reference)):
         raise SystemExit("Reference inputs changed")
+    reference_ok=hardware_profile(vectors, reference)
     actual = invoke(runner.resolve(), "--x87-golden", vectors)
     counts = collections.Counter()
     policy = json.loads((ROOT/"golden/x87-arm64-known.json").read_text())
-    expected = {c["id"]: c for c in policy["cases"]} if platform.machine() in ("aarch64","arm64") else {}
+    arm=platform.machine() in ("aarch64","arm64")
+    expected = {c["id"]: c for c in policy["cases"]} if arm else {}
     if len(expected) != (len(policy["cases"]) if expected else 0):
         raise SystemExit("Duplicate known-failure ID")
     accepted = set()
@@ -116,12 +151,32 @@ def compare(golden, live, runner, report):
                       "golden": g, "hardware": fresh, "runtime": a, "status_word": status,
                       "old_status_mask": v["status_mask"], "differences": flags,
                       "hardware_cpu": r["cpu"], "runtime_cpu": cpu_info}
-            if g == fresh and index in expected and expected_transcendental(expected[index],v,g,a):
-                accepted.add(index)
-                record["disposition"]="exact-known-transcendental"
+            if arm:
+                # ARM policy is tied to the immutable AMD golden, regardless
+                # of which independently verified reference CPU was allocated.
+                if a==g:
+                    record["disposition"]="hardware-profile-difference"
+                elif index in expected and expected_transcendental(expected[index],v,g,a) and verify_minimal(index,v,g,a):
+                    accepted.add(index)
+                    record["disposition"]="exact-known-transcendental"
+                else:
+                    unexpected.add(index)
+                    record["disposition"]="unexpected-failure"
+                if a is not None and a!=fresh:
+                    i=8 if v["name"]=="fptan" else 6
+                    try:
+                        distance=ext80_distance_ulps(fresh[i],fresh[i+1],a[i],a[i+1])
+                        if distance>1:unexpected.add(index)
+                        record["fresh_distance_ulp"]=str(distance)
+                    except (ValueError,IndexError):
+                        unexpected.add(index)
+            elif a==fresh:
+                record["disposition"]="hardware-profile-difference"
             else:
                 unexpected.add(index)
                 record["disposition"]="unexpected-failure"
+            if not reference_ok and g!=fresh:
+                record["reference_profile_unverified"]=True
             f.write(json.dumps(record)+"\n")
             print("x87 case",index,v["name"],record["disposition"])
         for index in sorted(set(expected)-accepted):
@@ -131,8 +186,9 @@ def compare(golden, live, runner, report):
     print("Full x87 report:", report, "| vectors:", len(vectors))
     missing=set(expected)-accepted
     print("Exact known IDs:",sorted(accepted),"| unexpected:",sorted(unexpected),"| missing:",sorted(missing))
-    # Both extra and disappeared divergences fail. Hardware-vs-golden always fails.
-    return int(bool(unexpected or missing))
+    # Both extra and disappeared runtime divergences fail. The independent
+    # hardware profile must also match its exact ID set AND full raw data hash.
+    return int(bool(unexpected or missing or not reference_ok))
 
 if __name__ == "__main__":
     cpu_info = cpu()
