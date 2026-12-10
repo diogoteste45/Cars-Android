@@ -226,6 +226,7 @@ struct Runtime {
         std::string name;
         u32 first, end;
         std::span<const std::uint8_t> original;
+        bool writable = false;
     };
     std::vector<CodeRegion> code_regions;
     u32 winmain_address = 0, winmain_callsite = 0;

@@ -202,13 +202,8 @@ bool emit_sse(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDe
   auto v=load(16); if(v.empty()||ins.operand_count_visible!=3||ops[2].type!=ZYDIS_OPERAND_TYPE_IMMEDIATE)return false;
   out<<"  cars_sse_shuffle(ctx.xmm["<<d<<"],"<<v<<","<<unsigned(ops[2].imm.value.u&255)<<"u);\n";return true;
  }
- unsigned n=0;
- if(m=="cvtsd2ss"||m=="cvtdq2pd") n=8;
- else if(m=="cvtsi2ss"||m=="cvtsi2sd"||m=="cvtss2sd"||m.ends_with("ss")) n=4;
- else if(m.ends_with("sd")) n=8;
- else n=16;
- const std::string allowed="|addss|subss|mulss|divss|minss|maxss|sqrtss|mulps|addps|subps|addsd|mulsd|subsd|divsd|xorps|andps|orps|andnps|pxor|paddd|unpcklps|unpckhps|cvtsi2ss|cvtss2sd|cvtsd2ss|cvtsi2sd|andpd|orpd|xorpd|andnpd|mulpd|addpd|subpd|divpd|pcmpeqd|psubd|psubq|pmaxsw|cvtdq2pd|paddb|psubb|pcmpeqb|pcmpeqw|unpcklpd|unpckhpd|";
- if(allowed.find("|"+m+"|")==std::string::npos) return false;
+ const auto n=cars::direct::sse_binary_width(ins.mnemonic);
+ if(!n)return false;
  auto v=load(n);if(v.empty())return false;
  out<<"  cars_sse_binary(ctx,"<<d<<"u,"<<v<<",CarsSse::"<<m<<");\n";return true;
 }
@@ -978,6 +973,69 @@ inline void cars_x87_sqrt(X86Context& c) {
  x86_trap(c,c.eip_atual,"FSQRT x87 de 80 bits indisponível");
 #endif
 }
+inline void cars_x87_remainder(X86Context& c,bool nearest) {
+ CarsX87Host host(c);
+ const auto a=cars_x87_get(c,0),b=cars_x87_get(c,1);
+#if defined(CARS_SOFTFLOAT)
+ using Wide=unsigned __int128;
+ const auto x=cars_x87_raw(a),y=cars_x87_raw(b);
+ const unsigned xe=x.exp&0x7fffu,ye=y.exp&0x7fffu;
+ const unsigned denormal=(cars_x87_denormal(a)||cars_x87_denormal(b))?2u:0u;
+ if(xe==0x7fff||ye==0x7fff||!y.sig||
+    (xe&&!(x.sig>>63))||(ye&&!(y.sig>>63))){
+  const auto result=extF80_rem(a,b);
+  const auto flags=host.exceptions();
+  cars_x87_raise(c,flags);
+  if(!(flags&1u))c.x87_status&=~0x4700u;
+  cars_x87_set(c,0,result);return;
+ }
+ if(!x.sig){c.x87_status&=~0x4700u;return;}
+ const int xs=std::countl_zero(x.sig),ys=std::countl_zero(y.sig);
+ const int ex=int(xe?xe:1)-xs,ey=int(ye?ye:1)-ys;
+ const int difference=ex-ey;
+ cars_x87_raise(c,denormal);
+ if(difference<-1){c.x87_status&=~0x4700u;return;}
+ // x87 permits partial reduction by an implementation-dependent 32–63 bits.
+ const bool incomplete=difference>=64;
+ const int shift=incomplete?difference-63:0;
+ const int common=std::min(ex,ey+shift);
+ const auto numerator=Wide(x.sig<<xs)<<(ex-common);
+ const auto divisor=Wide(y.sig<<ys)<<(ey+shift-common);
+ auto quotient=numerator/divisor;
+ auto magnitude=numerator%divisor;
+ bool negative=(x.exp&0x8000u)!=0;
+ if(nearest&&!incomplete&&(magnitude*2>divisor||(magnitude*2==divisor&&(quotient&1)))){
+  ++quotient;magnitude=divisor-magnitude;negative=!negative;
+ }
+ const auto sign=negative?0x8000u:0u;
+ std::uint64_t sig=static_cast<std::uint64_t>(magnitude);
+ unsigned exponent=0;
+ if(sig){
+  const int normalize=std::countl_zero(sig);
+  const int adjusted=common-normalize;
+  sig<<=normalize;
+  if(adjusted>0)exponent=unsigned(adjusted);
+  else sig=1-adjusted<64?sig>>(1-adjusted):0;
+ }
+ cars_x87_set(c,0,cars_x87_from_raw(sig,std::uint16_t(exponent|sign)));
+ if(incomplete)c.x87_status|=0x400u;
+ else c.x87_status=std::uint16_t((c.x87_status&~0x4700u)|
+  ((unsigned(quotient)&4u)<<6)|((unsigned(quotient)&2u)<<13)|((unsigned(quotient)&1u)<<9));
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+ CarsX87Value result{};std::uint16_t status{};
+ if(nearest)
+  __asm__ volatile("fldt %3; fldt %2; fprem1; fnstsw %1; fstpt %0; fstp %%st(0)"
+   :"=m"(result),"=am"(status):"m"(a),"m"(b):"st");
+ else
+  __asm__ volatile("fldt %3; fldt %2; fprem; fnstsw %1; fstpt %0; fstp %%st(0)"
+   :"=m"(result),"=am"(status):"m"(a),"m"(b):"st");
+ cars_x87_raise(c,status);
+ c.x87_status=std::uint16_t((c.x87_status&~0x4700u)|(status&0x4700u));
+ cars_x87_set(c,0,result);
+#else
+ x86_trap(c,c.eip_atual,"FPREM ext80 indisponível");
+#endif
+}
 inline void cars_x87_compare(X86Context& c,CarsX87Value right,bool unordered=false) {
  CarsX87Host host(c);
 #if defined(CARS_SOFTFLOAT)
@@ -1575,7 +1633,6 @@ inline void cars_store32(std::uint8_t* base,std::uint32_t a,std::uint32_t v) {ca
 inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {return std::uint32_t(base[a]) | (std::uint32_t(base[std::uint32_t(a+1)])<<8) | (std::uint32_t(base[std::uint32_t(a+2)])<<16) | (std::uint32_t(base[std::uint32_t(a+3)])<<24);}
 inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,std::uint32_t slot,std::uint32_t initial){auto actual=cars_load32(base,slot);if(c.observe_thunk)c.observe_thunk(c,slot);if(actual!=initial&&c.observe_slot_change)c.observe_slot_change(c,slot,initial,actual);return actual;}
 )CARS";
- h<<"#if defined(CARS_DEBUG_AOT_WRITES) && !defined(__ANDROID__)\n";
  std::vector<std::pair<u64,u64>> ranges;
  if(a.verified_only) for(const auto& [start,fn]:a.functions){
   const u64 end=u64(start)+fn.decoded_bytes;
@@ -1588,7 +1645,7 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
  for(const auto& [start,end]:ranges)h<<"{"<<start<<"ull,"<<end<<"ull},";
  h<<"}};\n const auto next=std::partition_point(ranges.begin(),ranges.end(),"
    <<" [start](auto range){return range.second<=start;});\n"
-   <<" return next!=ranges.end()&&next->first<end;\n}\n#endif\n";
+   <<" return next!=ranges.end()&&next->first<end;\n}\n";
  for(const auto& [va,unused]:a.functions) { (void)unused; h<<"extern \"C\" void __imp__sub_"<<symbol(va)<<"(X86Context&, std::uint8_t*);\n"; }
  h<<"inline void cars_registrar_funcoes(X86Dispatch& d) {\n";
  for(const auto& section:pe.sections)if(section.executable())h<<"  d.executable.emplace_back("<<u64(pe.image_base)+section.rva<<"u,"<<u64(pe.image_base)+section.rva+std::max(section.raw_size,section.virtual_size)<<"ull);\n";
@@ -2000,6 +2057,8 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
         <<part->shift<<"u) & "<<mask<<"u);";
     }
     out<<" }\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_FPREM||ins.mnemonic==ZYDIS_MNEMONIC_FPREM1) {
+    out<<"  cars_x87_remainder(ctx,"<<(ins.mnemonic==ZYDIS_MNEMONIC_FPREM1?"true":"false")<<");\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_FSQRT && ins.operand_count_visible==0) {
     out<<"  cars_x87_sqrt(ctx);\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_FNINIT) {

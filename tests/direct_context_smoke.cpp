@@ -25,13 +25,90 @@ int main(){try{
  mem[entry+1]^=1;
  if(!rejected(0x2000)||!rejected(entry+16))throw std::runtime_error("invalid/unsupported target accepted");
  // A valid, unsupported instruction becomes a guest illegal-instruction fault.
- const std::vector<std::uint8_t> unsupported={0x0f,0xa2}; // CPUID (AOT supports it, fallback does not)
+ const std::vector<std::uint8_t> unsupported={0x0f,0x0b}; // UD2
  std::copy(unsupported.begin(),unsupported.end(),mem.begin()+entry);
  rt.code_regions[0]={".text",entry,entry+2,unsupported};
  bool guest_fault=false;try{direct.step(c,entry);}catch(const CarsGuestFault& e){guest_fault=e.code==0xc000001du&&e.address==entry;}
  if(!guest_fault)throw std::runtime_error("unsupported opcode must produce guest fault");
  rt.code_regions[0].name="fixed";
  if(!rejected(entry))throw std::runtime_error("non-text region executed");
+ rt.code_regions[0]={ "dynamic",entry,entry+6,{},true };
+ const std::uint8_t live[]={0xb8,42,0,0,0,0x90};
+ std::copy(std::begin(live),std::end(live),mem.begin()+entry);
+ direct.step(c,entry);
+ if(c.eax!=42||c.eip_atual!=entry+5)throw std::runtime_error("dynamic bytes ignored");
+ mem[entry+1]=77;
+ direct.step(c,entry);
+ if(c.eax!=77)throw std::runtime_error("dynamic instruction reused stale bytes");
+ rt.mapped=[&](u32 p,std::size_t n){return std::uint64_t(p)+n<=entry+2;};
+ if(!rejected(entry)||c.eax!=77)throw std::runtime_error("truncated dynamic instruction executed");
+ rt.mapped=[&](u32 p,std::size_t n){return std::uint64_t(p)+n<=mem.size();};
+ // lock dec byte ptr [eax]; shl edx,1; pushfd; pop ecx
+ const std::vector<std::uint8_t> alu={0xf0,0xfe,0x08,0xd1,0xe2,0x9c,0x59};
+ std::copy(alu.begin(),alu.end(),mem.begin()+entry);
+ rt.code_regions[0]={".text",entry,entry+static_cast<u32>(alu.size()),alu};
+ c.eax=0x2000;c.edx=0x80000000u;c.esp=0x3000;c.cf=1;mem[c.eax]=1;
+ direct.step(c,entry);
+ if(mem[c.eax]||!c.zf||!c.cf)throw std::runtime_error("lock dec flags or result");
+ while(c.eip_atual<entry+alu.size())direct.step(c,c.eip_atual);
+ if(c.edx||!c.zf||!c.cf||!c.of||c.esp!=0x3000||c.ecx!=cars_flags(c))
+  throw std::runtime_error("shift or stack flags");
+ // REP MOVSB advances a single iteration per dispatcher entry.
+ const std::vector<std::uint8_t> copy={0xf3,0xa4};
+ std::copy(copy.begin(),copy.end(),mem.begin()+entry);
+ rt.code_regions[0]={".text",entry,entry+2,copy};
+ c.esi=0x2000;c.edi=0x2010;c.ecx=2;c.df=0;
+ mem[0x2000]=17;mem[0x2001]=23;
+ direct.step(c,entry);
+ if(c.eip_atual!=entry||c.ecx!=1||mem[0x2010]!=17)throw std::runtime_error("REP restart");
+ direct.step(c,entry);
+ if(c.eip_atual!=entry+2||c.ecx||mem[0x2011]!=23)throw std::runtime_error("REP completion");
+ rt.code_regions.push_back({"dynamic",0x2010,0x2020,{},true});
+ c.esi=0x2000;c.edi=0x2010;c.ecx=1;mem[0x2000]=90;
+ direct.step(c,entry);
+ if(mem[0x2010]!=90)throw std::runtime_error("guest write into dynamic region blocked");
+ c.esi=0x2000;c.edi=entry;c.ecx=1;
+ if(!rejected(entry)||mem[entry]!=copy[0])throw std::runtime_error("guest write into read-only code");
+ // CMOVG EAX,EBX; SETLE CL; BSWAP EAX.
+ const std::vector<std::uint8_t> conditional={0x0f,0x4f,0xc3,0x0f,0x9e,0xc1,0x0f,0xc8};
+ std::copy(conditional.begin(),conditional.end(),mem.begin()+entry);
+ rt.code_regions[0]={".text",entry,entry+static_cast<u32>(conditional.size()),conditional};
+ c.eax=1;c.ebx=0x12345678;c.zf=1;c.sf=c.of=0;
+ direct.step(c,entry);
+ if(c.eax!=1)throw std::runtime_error("untaken CMOV changed register");
+ direct.step(c,c.eip_atual);
+ if((c.ecx&255u)!=1)throw std::runtime_error("SETcc condition");
+ c.zf=0;
+ direct.step(c,entry);
+ direct.step(c,entry+6);
+ if(c.eax!=0x78563412)throw std::runtime_error("taken CMOV or BSWAP");
+ // XORPS XMM0,XMM0; FLD dword [EAX]; FSQRT; FNSTSW AX.
+ const std::vector<std::uint8_t> fp={0x0f,0x57,0xc0,0xd9,0x00,0xd9,0xfa,0xdf,0xe0,0xdd,0xc0};
+ std::copy(fp.begin(),fp.end(),mem.begin()+entry);
+ rt.code_regions[0]={".text",entry,entry+static_cast<u32>(fp.size()),fp};
+ c.xmm[0]={1,2,3,4};c.eax=0x2000;
+ cars_store32(rt.base,c.eax,std::bit_cast<u32>(4.0f));
+ direct.step(c,entry);
+ if(c.xmm[0]!=CarsVec{})throw std::runtime_error("XORPS lanes");
+ while(c.eip_atual<entry+fp.size()-2)direct.step(c,c.eip_atual);
+ if(cars_x87_to_double(cars_x87_get(c,0))!=2.0||(c.eax&65535u)!=0x3800u)
+  throw std::runtime_error("FSQRT result or x87 status word");
+ direct.step(c,c.eip_atual);
+ if(c.x87_used||c.x87_top!=7)throw std::runtime_error("FFREE changed stack top or retained tag");
+ cars_x87_pop(c);
+ // FPREM and FPREM1 have different quotient rounding and condition bits.
+ const std::vector<std::uint8_t> remainder={0xd9,0xf8,0xd9,0xf5};
+ std::copy(remainder.begin(),remainder.end(),mem.begin()+entry);
+ rt.code_regions[0]={".text",entry,entry+4,remainder};
+ cars_x87_push(c,cars_x87_from_double(4));
+ cars_x87_push(c,cars_x87_from_double(7));
+ direct.step(c,entry);
+ if(cars_x87_to_double(cars_x87_get(c,0))!=3||(cars_x87_status(c)&0x4700u)!=0x200)
+  throw std::runtime_error("FPREM result or quotient flags");
+ cars_x87_set(c,0,cars_x87_from_double(7));
+ direct.step(c,c.eip_atual);
+ if(cars_x87_to_double(cars_x87_get(c,0))!=-1||(cars_x87_status(c)&0x4700u)!=0x4000)
+  throw std::runtime_error("FPREM1 result or quotient flags");
  std::cout<<"Verified direct-context dispatch, flags, stack, logging, and byte guard passed\n";
  return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -25,7 +25,7 @@ final class DiagnosticZip {
             android.app.ActivityManager am=context.getSystemService(android.app.ActivityManager.class);
             if(am!=null)for(android.app.ApplicationExitInfo e:am.getHistoricalProcessExitReasons(context.getPackageName(),0,8)){
                 out.append("[ANDROID-EXIT] time=").append(e.getTimestamp()).append(" reason=").append(e.getReason())
-                   .append(" status=").append(e.getStatus()).append(" importance=").append(e.getImportance()).append('\n');
+                   .append(" status=").append(e.getStatus()).append(" importance=").append(e.getImportance()).append(" description=").append(e.getDescription()).append('\n');
             }
         }catch(RuntimeException ex){out.append("[ANDROID-EXIT] unavailable\n");}
         return out.toString();

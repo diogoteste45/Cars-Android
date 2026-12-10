@@ -1,6 +1,8 @@
 // Backend de janela SDL2. O DXVK Native trata HWND como SDL_Window* quando DXVK_WSI_DRIVER=SDL2.
 #include "hle.hpp"
 #include <SDL.h>
+#include <SDL_vulkan.h>
+#include <iostream>
 #include <memory>
 #include <stdexcept>
 
@@ -9,8 +11,29 @@ namespace {
 struct Sdl2Window final : WindowBackend {
     Sdl2Window() {
         if (SDL_Init(SDL_INIT_VIDEO) != 0) throw std::runtime_error(std::string("SDL_Init: ") + SDL_GetError());
+        if (SDL_Vulkan_LoadLibrary(nullptr) != 0) {
+            const std::string error = SDL_GetError();
+            SDL_Quit();
+            throw std::runtime_error("SDL2 Vulkan initialization: " + error);
+        }
+        unsigned extension_count = 0;
+        if (!SDL_Vulkan_GetInstanceExtensions(nullptr, &extension_count, nullptr) || !extension_count) {
+            const std::string error = SDL_GetError();
+            SDL_Vulkan_UnloadLibrary();
+            SDL_Quit();
+            throw std::runtime_error("SDL2 Vulkan instance extensions: " + error);
+        }
+        SDL_version version{};
+        SDL_GetVersion(&version);
+        std::cerr << "[WSI] DXVK_WSI_DRIVER=SDL2 SDL=" << unsigned(version.major) << '.'
+                  << unsigned(version.minor) << '.' << unsigned(version.patch)
+                  << " video=" << SDL_GetCurrentVideoDriver()
+                  << " extensions=" << extension_count << '\n';
     }
-    ~Sdl2Window() override { SDL_Quit(); }
+    ~Sdl2Window() override {
+        SDL_Vulkan_UnloadLibrary();
+        SDL_Quit();
+    }
     void* create(const char* title, int x, int y, int w, int h) override {
         auto* window = SDL_CreateWindow(title, x < 0 ? SDL_WINDOWPOS_UNDEFINED : x, y < 0 ? SDL_WINDOWPOS_UNDEFINED : y, w, h, SDL_WINDOW_VULKAN | SDL_WINDOW_SHOWN);
         if (!window) throw std::runtime_error(std::string("SDL_CreateWindow: ") + SDL_GetError());

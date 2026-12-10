@@ -148,6 +148,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
         Log capture(utf(env,logfile));
         try{
             if(const int reason=requested_stop.load()){std::cerr<<"[STOP] cancelled before start reason="<<reason<<"\n";return env->NewStringUTF("Execution cancelled before start");}
+            setenv("CARS_NATIVE_CRASH",(dir+"/native-crash.txt").c_str(),1);
             setenv("CARS_TRACE","1",1);
             unsetenv("CARS_CPU_UNICORN");
             setenv("CARS_MISSING_BLOCKS",(dir+"/missing-blocks.tsv").c_str(),1);

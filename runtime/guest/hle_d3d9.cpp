@@ -46,7 +46,12 @@ void enter(X86Context& c, const char* name) {
     }
     if (r.text_end && (c.eip_atual < r.text_begin || c.eip_atual >= r.text_end))
         throw std::runtime_error(std::string("HLE ") + name + " chamado fora do .text recompilado, eip=0x" + hx(c.eip_atual));
-    if (r.trace) std::fprintf(stderr, "[CARS] %-32s call-site=0x%s esp=0x%s\n", name, hx(c.eip_atual).c_str(), hx(c.esp).c_str());
+    if (r.trace) {
+        const auto count=++r.d3d_trace_counts[name];
+        if(count<=8||!(count&(count-1))||std::getenv("CARS_TRACE_FULL"))
+            std::fprintf(stderr,"[D3D9] %s count=%llu call-site=0x%s esp=0x%s\n",name,
+                static_cast<unsigned long long>(count),hx(c.eip_atual).c_str(),hx(c.esp).c_str());
+    }
 }
 void read_guest(std::uint8_t* b, u32 addr, void* dst, std::size_t n) {
     if (std::uint64_t{addr} + n > (std::uint64_t{1} << 32) || (rt().mapped && !rt().mapped(addr,n))) throw std::runtime_error("leitura fora do espaço convidado");

@@ -22,18 +22,17 @@
 #include <fstream>
 #include <sstream>
 #include <unistd.h>
-#ifndef __ANDROID__
 #include <cerrno>
+#include <fcntl.h>
 #include <signal.h>
-#endif
 
 namespace {
-#ifndef __ANDROID__
+volatile sig_atomic_t snapshot_fd = -1;
 thread_local const X86Context* active_guest = nullptr;
 void signal_snapshot(int number, siginfo_t* info, void*) {
     const auto saved_errno = errno;
     const auto* ctx = active_guest;
-    if (ctx) {
+    {
         char line[256];
         auto* cursor = line;
         const auto append = [&](const char* value) {
@@ -44,9 +43,10 @@ void signal_snapshot(int number, siginfo_t* info, void*) {
             for (unsigned i = width; i > 0; --i)
                 *cursor++ = "0123456789abcdef"[(value >> ((i - 1) * 4)) & 15];
         };
-        append("[CARS] Snapshot Linux");
+        append("[CARS] Snapshot nativo");
         hex(" sinal=0x", static_cast<unsigned>(number), 2);
         if (number != SIGUSR1 && info) hex(" host_va=0x", reinterpret_cast<std::uintptr_t>(info->si_addr), sizeof(std::uintptr_t) * 2);
+        if (ctx) {
         hex(" EIP=0x", ctx->eip_atual, 8);
         hex(" EAX=0x", ctx->eax, 8);
         hex(" EBX=0x", ctx->ebx, 8);
@@ -56,35 +56,52 @@ void signal_snapshot(int number, siginfo_t* info, void*) {
         hex(" EDI=0x", ctx->edi, 8);
         hex(" EBP=0x", ctx->ebp, 8);
         hex(" ESP=0x", ctx->esp, 8);
+        }
         *cursor++ = '\n';
-        (void)write(STDERR_FILENO, line, static_cast<std::size_t>(cursor - line));
+        const int fd = snapshot_fd >= 0 ? snapshot_fd : STDERR_FILENO;
+        (void)write(fd, line, static_cast<std::size_t>(cursor - line));
     }
     errno = saved_errno;
-    if (number != SIGUSR1) (void)kill(getpid(), number); // SA_RESETHAND restaura o tratamento fatal.
+    if (number != SIGUSR1) (void)raise(number); // SA_RESETHAND restaura o tratamento fatal.
 }
 class GuestSignalProbe {
-    static constexpr int signals[] = {SIGUSR1, SIGSEGV, SIGBUS, SIGILL, SIGFPE};
-    struct sigaction previous[5]{};
-    bool installed[5]{};
+    static constexpr int signals[] = {SIGUSR1, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP};
+    struct sigaction previous[7]{};
+    bool installed[7]{};
+    std::vector<std::uint8_t> alternate;
+    stack_t previous_stack{};
+    bool stack_installed = false;
 public:
     explicit GuestSignalProbe(const X86Context* context) {
         if (!context) return;
+        alternate.resize(64 * 1024);
+        stack_t stack{};
+        stack.ss_sp = alternate.data();
+        stack.ss_size = alternate.size();
+        stack_installed = sigaltstack(&stack, &previous_stack) == 0;
+        if (const char* path = std::getenv("CARS_NATIVE_CRASH"))
+            snapshot_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
         active_guest = context;
-        for (unsigned i = 0; i < 5; ++i) {
+        for (unsigned i = 0; i < 7; ++i) {
+#ifdef __ANDROID__
+            if (signals[i] == SIGUSR1) continue;
+#endif
             struct sigaction action {};
             sigemptyset(&action.sa_mask);
             action.sa_sigaction = &signal_snapshot;
-            action.sa_flags = SA_SIGINFO | (signals[i] == SIGUSR1 ? SA_RESTART : SA_RESETHAND);
+            action.sa_flags = SA_SIGINFO | SA_ONSTACK | (signals[i] == SIGUSR1 ? SA_RESTART : SA_RESETHAND);
             installed[i] = sigaction(signals[i], &action, &previous[i]) == 0;
         }
     }
     ~GuestSignalProbe() {
-        for (unsigned i = 0; i < 5; ++i)
+        for (unsigned i = 0; i < 7; ++i)
             if (installed[i]) sigaction(signals[i], &previous[i], nullptr);
         active_guest = nullptr;
+        if (snapshot_fd >= 0) close(snapshot_fd);
+        snapshot_fd = -1;
+        if (stack_installed) sigaltstack(&previous_stack, nullptr);
     }
 };
-#endif
 void log_registers(const X86Context& ctx) {
     std::cerr << std::hex << " EIP=0x" << ctx.eip_atual << " EAX=0x" << ctx.eax
               << " EBX=0x" << ctx.ebx << " ECX=0x" << ctx.ecx << " EDX=0x" << ctx.edx
@@ -265,7 +282,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             if (n) std::memcpy(gs.base + pe.image_base + s.rva, v.data(), n);
             if (s.executable()) {
                 const u32 b = pe.image_base + s.rva, e = b + std::max(s.virtual_size, s.raw_size);
-                rt.code_regions.push_back({s.name, b, e, v.first(n)});
+                rt.code_regions.push_back({s.name, b, e, v.first(n), (s.characteristics & 0x80000000u) != 0});
                 rt.text_begin = rt.text_begin ? std::min(rt.text_begin, b) : b; rt.text_end = std::max(rt.text_end, e);
             }
         }
@@ -472,9 +489,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         try {
             if (rt.trace) std::cerr << "[CARS] Entrada PE 0x" << std::hex << pe.image_base + pe.entry_rva
                                     << std::dec << ", imports sem HLE=" << rt.unresolved_imports.size() << '\n';
-#ifndef __ANDROID__
-            const GuestSignalProbe signals(rt.trace ? &ctx : nullptr);
-#endif
+            const GuestSignalProbe signals(&ctx);
 #ifdef CARS_HAS_UNICORN
             if(emulate){std::cerr<<"[UNICORN] Original PE32 CPU backend\n";hle::UnicornCpu cpu(rt,gs,teb,sentinel);cpu.run(ctx,pe.image_base+pe.entry_rva);}
 #if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)

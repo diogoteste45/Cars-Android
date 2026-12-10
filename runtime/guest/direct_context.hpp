@@ -1,12 +1,14 @@
 #pragma once
 // Initial direct-context integer instruction coverage. This is NOT yet a
 // universal x86 interpreter. No JIT, generated code, Unicorn or protection
-// bypass. Only raw-backed .text instructions matching the original PE.
+// bypass. Read-only code is verified against the PE. Writable executable
+// regions are decoded from guest memory without saving or recompiling bytes.
 #include "hle.hpp"
 #include <Zydis/Zydis.h>
 #include "cars/direct_forms.hpp"
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstring>
 #include <ostream>
 #include <limits>
@@ -50,9 +52,13 @@ class DirectContext {
  void memory(X86Context& c,u32 address,unsigned n,bool writing){
   if(!n||std::uint64_t(address)+n>0x100000000ull||!rt.mapped||!rt.mapped(address,n))
    x86_trap(c,c.eip_atual,"direct context: unmapped memory");
-  if(writing)for(const auto& region:rt.code_regions)
-   if(std::uint64_t(address)<region.end&&std::uint64_t(address)+n>region.first)
-    x86_trap(c,c.eip_atual,"direct context: executable write rejected");
+  if(!writing)return;
+  const auto end=std::uint64_t(address)+n;
+  for(const auto& region:rt.code_regions){
+   if(address>=region.end||end<=region.first)continue;
+   if(!region.writable||cars_admitted_overlap(address,end))
+    x86_trap(c,c.eip_atual,"direct context: write overlaps read-only or AOT code");
+  }
  }
  static unsigned width(X86Context& c,const Op& o){
   if(o.size!=8&&o.size!=16&&o.size!=32)x86_trap(c,c.eip_atual,"direct context: operand width");
@@ -181,6 +187,181 @@ public:
   if(!self||b!=self->rt.base)x86_trap(c,c.eip_atual,"direct context unavailable");
   self->step(c,c.indirect_target);
  }
+ void x87_step(X86Context& c,const Ins& i,const Op* o){
+  const auto m=i.mnemonic;
+  const auto n=i.operand_count_visible;
+  const auto st=[](const Op& p){return unsigned(p.reg.value-ZYDIS_REGISTER_ST0);};
+  const auto addr=[&](bool writing){const auto a=effective(c,o[0]);memory(c,a,o[0].size/8,writing);return a;};
+  const auto load=[&](){return cars::direct::st(o[0])?cars_x87_get(c,st(o[0])):
+   cars_x87_load(c,rt.base,addr(false),o[0].size/8);};
+  const auto int_load=[&](){const auto bytes=o[0].size/8;return cars_x87_int_value(cars_load_n(rt.base,addr(false),bytes),bytes);};
+  switch(m){
+  case ZYDIS_MNEMONIC_FLD:cars_x87_push(c,load());return;
+  case ZYDIS_MNEMONIC_FST:case ZYDIS_MNEMONIC_FSTP:
+   if(cars::direct::st(o[0]))cars_x87_set(c,st(o[0]),cars_x87_get(c,0));
+   else cars_x87_store(c,rt.base,addr(true),o[0].size/8);
+   if(m==ZYDIS_MNEMONIC_FSTP)cars_x87_pop(c);
+   return;
+  case ZYDIS_MNEMONIC_FILD:cars_x87_fild(c,rt.base,addr(false),o[0].size/8);return;
+  case ZYDIS_MNEMONIC_FISTP:cars_x87_fistp(c,rt.base,addr(true),o[0].size/8);return;
+  case ZYDIS_MNEMONIC_FLDCW:c.x87_control=cars_load_n(rt.base,addr(false),2);return;
+  case ZYDIS_MNEMONIC_FNSTCW:cars_store_n(rt.base,addr(true),c.x87_control,2);return;
+  case ZYDIS_MNEMONIC_FNSTSW:
+   if(o[0].type==ZYDIS_OPERAND_TYPE_REGISTER)put(c,ZYDIS_REGISTER_AX,cars_x87_status(c));
+   else cars_store_n(rt.base,addr(true),cars_x87_status(c),2);
+   return;
+  case ZYDIS_MNEMONIC_FCOM:case ZYDIS_MNEMONIC_FCOMP:case ZYDIS_MNEMONIC_FUCOM:case ZYDIS_MNEMONIC_FUCOMP:
+   cars_x87_compare(c,load(),m==ZYDIS_MNEMONIC_FUCOM||m==ZYDIS_MNEMONIC_FUCOMP);
+   if(m==ZYDIS_MNEMONIC_FCOMP||m==ZYDIS_MNEMONIC_FUCOMP)cars_x87_pop(c);
+   return;
+  case ZYDIS_MNEMONIC_FICOM:case ZYDIS_MNEMONIC_FICOMP:
+   cars_x87_compare(c,int_load());
+   if(m==ZYDIS_MNEMONIC_FICOMP)cars_x87_pop(c);
+   return;
+  case ZYDIS_MNEMONIC_FCOMPP:case ZYDIS_MNEMONIC_FUCOMPP:
+   cars_x87_compare(c,cars_x87_get(c,1),m==ZYDIS_MNEMONIC_FUCOMPP);
+   cars_x87_pop(c);cars_x87_pop(c);return;
+  case ZYDIS_MNEMONIC_FCOMIP:case ZYDIS_MNEMONIC_FUCOMIP:
+   cars_x87_compare_flags(c,st(o[n-1]),m==ZYDIS_MNEMONIC_FUCOMIP);return;
+  case ZYDIS_MNEMONIC_FFREE:case ZYDIS_MNEMONIC_FFREEP:
+   cars_require_x87(c);
+   c.x87_used&=std::uint8_t(~(1u<<((c.x87_top+st(o[0]))&7)));
+   if(m==ZYDIS_MNEMONIC_FFREEP)cars_x87_pop(c);
+   return;
+  case ZYDIS_MNEMONIC_FINCSTP:case ZYDIS_MNEMONIC_FDECSTP:
+   cars_require_x87(c);
+   c.x87_top=(c.x87_top+(m==ZYDIS_MNEMONIC_FINCSTP?1u:7u))&7u;
+   c.x87_status&=~0x200u;
+   return;
+  case ZYDIS_MNEMONIC_FXCH:cars_x87_exchange(c,st(o[n-1]));return;
+  case ZYDIS_MNEMONIC_FCHS:case ZYDIS_MNEMONIC_FABS:cars_x87_change_sign(c,m==ZYDIS_MNEMONIC_FABS);return;
+  case ZYDIS_MNEMONIC_FSQRT:cars_x87_sqrt(c);return;
+  case ZYDIS_MNEMONIC_FPREM:case ZYDIS_MNEMONIC_FPREM1:
+   cars_x87_remainder(c,m==ZYDIS_MNEMONIC_FPREM1);return;
+  case ZYDIS_MNEMONIC_FXAM:cars_x87_examine(c);return;
+  case ZYDIS_MNEMONIC_FNINIT:c.x87_top=c.x87_used=c.x87_status=0;c.x87_control=0x037f;return;
+  case ZYDIS_MNEMONIC_FNCLEX:c.x87_status&=~0x80ffu;return;
+  case ZYDIS_MNEMONIC_FWAIT:case ZYDIS_MNEMONIC_FNOP:cars_require_x87(c);return;
+  case ZYDIS_MNEMONIC_FLD1:case ZYDIS_MNEMONIC_FLDZ:case ZYDIS_MNEMONIC_FLDPI:case ZYDIS_MNEMONIC_FLDLG2:{
+   cars_require_x87(c);
+   const bool down=((c.x87_control>>10)&1)!=0;
+   if(m==ZYDIS_MNEMONIC_FLD1)cars_x87_push(c,cars_x87_from_raw(0x8000000000000000ull,0x3fff));
+   else if(m==ZYDIS_MNEMONIC_FLDZ)cars_x87_push(c,cars_x87_from_raw(0,0));
+   else if(m==ZYDIS_MNEMONIC_FLDPI)cars_x87_push(c,cars_x87_from_raw(0xc90fdaa22168c235ull-down,0x4000));
+   else cars_x87_push(c,cars_x87_from_raw(0x9a209a84fbcff799ull-down,0x3ffd));
+   return;}
+#define CARS_X87_NATIVE(name, mnemonic) case ZYDIS_MNEMONIC_##mnemonic:cars_x87_native(c,CarsX87Native::name);return;
+  CARS_X87_NATIVE(frndint,FRNDINT)
+  CARS_X87_NATIVE(fscale,FSCALE)
+  CARS_X87_NATIVE(fsin,FSIN)
+  CARS_X87_NATIVE(fcos,FCOS)
+  CARS_X87_NATIVE(fptan,FPTAN)
+  CARS_X87_NATIVE(fpatan,FPATAN)
+  CARS_X87_NATIVE(f2xm1,F2XM1)
+  CARS_X87_NATIVE(fyl2x,FYL2X)
+#undef CARS_X87_NATIVE
+  default:break;
+  }
+  const std::string_view name=ZydisMnemonicGetString(m);
+  const bool integer=name.starts_with("fi"),pop=name.ends_with("p");
+  const auto operation=name.substr(integer?2:1,name.size()-(integer?2:1)-pop);
+  const auto kind=operation=="add"?CarsX87Op::add:operation=="mul"?CarsX87Op::mul:
+   operation=="sub"?CarsX87Op::sub:operation=="subr"?CarsX87Op::subr:operation=="div"?CarsX87Op::div:CarsX87Op::divr;
+  const unsigned dst=n==2||pop?st(o[0]):0;
+  const auto src=integer?int_load():n==2?cars_x87_get(c,st(o[1])):pop?cars_x87_get(c,0):load();
+  cars_x87_binary(c,dst,src,kind);
+  if(pop)cars_x87_pop(c);
+ }
+ void sse_step(X86Context& c,const Ins& i,const Op* o){
+  const auto m=i.mnemonic;
+  const auto slot=[](const Op& p){return p.reg.value-ZYDIS_REGISTER_XMM0;};
+  const auto load=[&](unsigned n,bool aligned=false)->CarsVec{
+   if(cars::direct::xmm(o[1]))return c.xmm[slot(o[1])];
+   if(cars::direct::r32(o[1]))return {get(c,o[1].reg.value),0,0,0};
+   const auto a=effective(c,o[1]);memory(c,a,n,false);
+   return cars_vec_load(c,rt.base,a,n,aligned);
+  };
+  if(m==ZYDIS_MNEMONIC_LDMXCSR||m==ZYDIS_MNEMONIC_STMXCSR){
+   const auto a=effective(c,o[0]);
+   const auto store=m==ZYDIS_MNEMONIC_STMXCSR;
+   memory(c,a,4,store);
+   if(store)cars_store32(rt.base,a,c.mxcsr);
+   else {
+    const auto value=cars_load32(rt.base,a);
+    if(value&0xffff0000u)throw CarsGuestFault(c.eip_atual,0xc0000096u);
+    c.mxcsr=value;
+   }
+   return;
+  }
+  if(const auto mv=cars::direct::sse_move(m);mv.bytes){
+   if(cars::direct::xmm(o[0])){
+    cars_vec_move(c.xmm[slot(o[0])],load(mv.bytes,mv.aligned),mv.bytes,mv.lane,
+     mv.half||(mv.scalar&&cars::direct::xmm(o[1])));
+   }else if(cars::direct::r32(o[0])){
+    put(c,o[0].reg.value,c.xmm[slot(o[1])][0]);
+   }else{
+    const auto a=effective(c,o[0]);memory(c,a,mv.bytes,true);
+    cars_vec_store(c,rt.base,a,c.xmm[slot(o[1])],mv.bytes,mv.lane,mv.aligned);
+   }
+   return;
+  }
+  switch(m){
+  case ZYDIS_MNEMONIC_CVTTSS2SI:case ZYDIS_MNEMONIC_CVTSS2SI:
+  case ZYDIS_MNEMONIC_CVTTSD2SI:case ZYDIS_MNEMONIC_CVTSD2SI:{
+   const bool dbl=m==ZYDIS_MNEMONIC_CVTTSD2SI||m==ZYDIS_MNEMONIC_CVTSD2SI;
+   const bool trunc=m==ZYDIS_MNEMONIC_CVTTSD2SI||m==ZYDIS_MNEMONIC_CVTTSS2SI;
+   put(c,o[0].reg.value,cars_sse_to_int(c,load(dbl?8:4),dbl,trunc));return;}
+  case ZYDIS_MNEMONIC_PMOVMSKB:put(c,o[0].reg.value,cars_sse_movemask(c.xmm[slot(o[1])]));return;
+  default:break;
+  }
+  const unsigned d=slot(o[0]);
+  switch(m){
+  case ZYDIS_MNEMONIC_MOVHLPS:case ZYDIS_MNEMONIC_MOVLHPS:
+   cars_sse_half_move(c.xmm[d],c.xmm[slot(o[1])],m==ZYDIS_MNEMONIC_MOVHLPS);return;
+  case ZYDIS_MNEMONIC_COMISS:case ZYDIS_MNEMONIC_UCOMISS:
+   cars_sse_compare(c,c.xmm[d],load(4),m==ZYDIS_MNEMONIC_COMISS);return;
+  case ZYDIS_MNEMONIC_COMISD:case ZYDIS_MNEMONIC_UCOMISD:
+   cars_sse_compare64(c,c.xmm[d],load(8),m==ZYDIS_MNEMONIC_COMISD);return;
+  case ZYDIS_MNEMONIC_SHUFPS:cars_sse_shuffle(c.xmm[d],load(16),o[2].imm.value.u&255u);return;
+  case ZYDIS_MNEMONIC_PSHUFD:cars_sse_shuffle_dwords(c.xmm[d],load(16),o[2].imm.value.u&255u);return;
+  case ZYDIS_MNEMONIC_CMPSS:case ZYDIS_MNEMONIC_CMPPS:case ZYDIS_MNEMONIC_CMPPD:
+   cars_sse_cmpmask(c,d,load(m==ZYDIS_MNEMONIC_CMPSS?4:16),
+    m==ZYDIS_MNEMONIC_CMPPD?2:m==ZYDIS_MNEMONIC_CMPSS?1:0,o[2].imm.value.u&7u);return;
+#define CARS_SSE_EXECUTE(name, mnemonic, bytes) \
+  case ZYDIS_MNEMONIC_##mnemonic:cars_sse_binary(c,d,load(bytes),CarsSse::name);return;
+  CARS_SSE_BINARY_FORMS(CARS_SSE_EXECUTE)
+#undef CARS_SSE_EXECUTE
+  default:throw CarsGuestFault(c.eip_atual,0xc000001du);
+  }
+ }
+ void string_step(X86Context& c,const Ins& ins,u32 ip,u32 next){
+  const auto m=ins.mnemonic;
+  const bool repeated=ins.attributes&(ZYDIS_ATTRIB_HAS_REP|ZYDIS_ATTRIB_HAS_REPE|ZYDIS_ATTRIB_HAS_REPNE);
+  c.eip_atual=next;
+  if(repeated&&!c.ecx)return;
+  const unsigned n=ins.operand_width/8;
+  const bool move=m==ZYDIS_MNEMONIC_MOVSB||m==ZYDIS_MNEMONIC_MOVSW||m==ZYDIS_MNEMONIC_MOVSD;
+  const bool load=m==ZYDIS_MNEMONIC_LODSB||m==ZYDIS_MNEMONIC_LODSW||m==ZYDIS_MNEMONIC_LODSD;
+  const bool compare=m==ZYDIS_MNEMONIC_CMPSB||m==ZYDIS_MNEMONIC_CMPSW||m==ZYDIS_MNEMONIC_CMPSD;
+  const bool scan=m==ZYDIS_MNEMONIC_SCASB||m==ZYDIS_MNEMONIC_SCASW||m==ZYDIS_MNEMONIC_SCASD;
+  const bool store=m==ZYDIS_MNEMONIC_STOSB||m==ZYDIS_MNEMONIC_STOSW||m==ZYDIS_MNEMONIC_STOSD;
+  c.eip_atual=ip;
+  if((n!=1&&n!=2&&n!=4)||!(move||load||compare||scan||store))
+   x86_trap(c,ip,"direct context: unsupported string operation");
+  const auto source=c.esi+((ins.attributes&ZYDIS_ATTRIB_HAS_SEGMENT_FS)?cars_fs_base(c):0u);
+  const auto dest=c.edi;
+  const auto delta=c.df?0u-n:n;
+  u32 value=c.eax&mask(n*8);
+  if(move||load||compare){memory(c,source,n,false);value=cars_load_n(rt.base,source,n);}
+  if(move||store){memory(c,dest,n,true);cars_store_n(rt.base,dest,value,n);}
+  if(compare||scan){memory(c,dest,n,false);cars_arit_n(c,value,cars_load_n(rt.base,dest,n),n*8,true);}
+  if(load)c.eax=(c.eax&~mask(n*8))|value;
+  if(move||load||compare)c.esi+=delta;
+  if(move||store||compare||scan)c.edi+=delta;
+  c.eip_atual=next;
+  if(repeated&&--c.ecx&&(!(compare||scan)||
+     (bool(c.zf)!=bool(ins.attributes&ZYDIS_ATTRIB_HAS_REPNE))))c.eip_atual=ip;
+ }
  void step(X86Context& c,u32 ip){
   const auto from=c.eip_atual;
   c.eip_atual=ip;
@@ -188,30 +369,182 @@ public:
     [ip](const auto& r){return ip>=r.first&&ip<r.end;});
   const auto name=region==rt.code_regions.end()?std::string("outside-PE"):region->name;
   if(seen.insert(ip).second&&log){*log<<from<<'\t'<<ip<<'\t'<<name<<'\n';log->flush();}
-  if(region==rt.code_regions.end()||region->name!=".text")
-   x86_trap(c,ip,"direct context: target outside raw .text");
+  if(region==rt.code_regions.end()||(!region->writable&&region->name!=".text"))
+   x86_trap(c,ip,"direct context: target outside admitted executable regions");
   const auto offset=std::size_t(ip-region->first);
-  if(offset>=region->original.size())x86_trap(c,ip,"direct context: no file-backed instruction");
+  if(!region->writable&&offset>=region->original.size())
+   x86_trap(c,ip,"direct context: no file-backed instruction");
   Ins ins{};Op ops[ZYDIS_MAX_OPERAND_COUNT]{};
-  const auto size=std::min<std::size_t>(15,std::min(region->original.size()-offset,std::size_t(region->end-ip)));
-  // Decode from immutable PE bytes, then compare every actual instruction byte.
-  if(!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,region->original.data()+offset,size,&ins,ops)))
-   x86_trap(c,ip,"direct context: invalid/truncated PE instruction");
-  if(!rt.mapped||!rt.mapped(ip,ins.length)||
-     std::memcmp(rt.base+ip,region->original.data()+offset,ins.length)!=0)
+  auto size=std::min<std::size_t>(15,region->end-ip);
+  const auto* bytes=rt.base+ip;
+  if(region->writable){
+   while(size&&(!rt.mapped||!rt.mapped(ip,size)))--size;
+  }else{
+   size=std::min(size,region->original.size()-offset);
+   bytes=region->original.data()+offset;
+  }
+  if(!size||!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes,size,&ins,ops)))
+   x86_trap(c,ip,"direct context: invalid/truncated instruction");
+  if(!region->writable&&(!rt.mapped||!rt.mapped(ip,ins.length)||
+     std::memcmp(rt.base+ip,bytes,ins.length)!=0))
    x86_trap(c,ip,"direct context: PE bytes changed");
   if(!cars::direct::supported(ins,ops)){
-   if(log){*log<<from<<'\t'<<ip<<"\t.text:unsupported:"<<cars::direct::form(ins,ops)<<'\n';log->flush();}
+   if(log){*log<<from<<'\t'<<ip<<'\t'<<name<<":unsupported:"<<cars::direct::form(ins,ops)<<'\n';log->flush();}
    throw CarsGuestFault(ip,0xc000001du);
   }
   const auto next=ip+ins.length;
+  if(cars::direct::string_op(ins)){string_step(c,ins,ip,next);++instructions;return;}
   if(mmx(c,ins,ops)){c.eip_atual=next;++instructions;return;}
+  if(cars::direct::sse_supported(ins,ops)){sse_step(c,ins,ops);c.eip_atual=next;++instructions;return;}
+  if(cars::direct::x87_supported(ins,ops)){x87_step(c,ins,ops);c.eip_atual=next;++instructions;return;}
   auto m=ins.mnemonic;
+  if(const auto flag=cars::direct::flag_condition(m);flag!=ZYDIS_MNEMONIC_INVALID){
+   bool known=false;
+   const bool taken=condition(c,flag,known);
+   if(ins.operand_count_visible==1)write(c,ops[0],taken);
+   else {
+    const auto value=read(c,ops[1]); // CMOV always reads its source.
+    if(taken)write(c,ops[0],value);
+   }
+   c.eip_atual=next;++instructions;return;
+  }
+  if((ins.attributes&ZYDIS_ATTRIB_HAS_LOCK)||(m==ZYDIS_MNEMONIC_XCHG&&ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY)){
+   const auto w=width(c,ops[0]),a=effective(c,ops[0]);
+   memory(c,a,w/8,true);
+   const auto rhs=ins.operand_count_visible==2?read(c,ops[1]):0u;
+   const auto acc=c.eax&mask(w);
+   const auto carry=c.cf;
+   const auto update=[&](u32 old)->u32{
+    switch(m){
+    case ZYDIS_MNEMONIC_XCHG:return rhs;
+    case ZYDIS_MNEMONIC_CMPXCHG:return old==acc?rhs:old;
+    case ZYDIS_MNEMONIC_XADD:case ZYDIS_MNEMONIC_ADD:return old+rhs;
+    case ZYDIS_MNEMONIC_ADC:return old+rhs+carry;
+    case ZYDIS_MNEMONIC_SUB:return old-rhs;
+    case ZYDIS_MNEMONIC_SBB:return old-rhs-carry;
+    case ZYDIS_MNEMONIC_INC:return old+1;
+    case ZYDIS_MNEMONIC_DEC:return old-1;
+    case ZYDIS_MNEMONIC_NEG:return 0u-old;
+    case ZYDIS_MNEMONIC_NOT:return ~old;
+    case ZYDIS_MNEMONIC_AND:return old&rhs;
+    case ZYDIS_MNEMONIC_OR:return old|rhs;
+    case ZYDIS_MNEMONIC_XOR:return old^rhs;
+    default:x86_trap(c,ip,"direct context: unsupported atomic operation");
+    }
+   };
+   const auto old=cars_atomic_update(c,rt.base,a,w/8,update);
+   switch(m){
+   case ZYDIS_MNEMONIC_XADD:case ZYDIS_MNEMONIC_ADD:case ZYDIS_MNEMONIC_ADC:
+    cars_arit_n(c,old,rhs,w,false,m==ZYDIS_MNEMONIC_ADC);
+    if(m==ZYDIS_MNEMONIC_XADD)write(c,ops[1],old);
+    break;
+   case ZYDIS_MNEMONIC_SUB:case ZYDIS_MNEMONIC_SBB:cars_arit_n(c,old,rhs,w,true,m==ZYDIS_MNEMONIC_SBB);break;
+   case ZYDIS_MNEMONIC_INC:case ZYDIS_MNEMONIC_DEC:cars_arit_n(c,old,1,w,m==ZYDIS_MNEMONIC_DEC);c.cf=carry;break;
+   case ZYDIS_MNEMONIC_NEG:cars_arit_n(c,0,old,w,true);break;
+   case ZYDIS_MNEMONIC_AND:case ZYDIS_MNEMONIC_OR:case ZYDIS_MNEMONIC_XOR:cars_logic_n(c,update(old),w);break;
+   case ZYDIS_MNEMONIC_CMPXCHG:
+    cars_arit_n(c,acc,old,w,true);
+    if(!c.zf)c.eax=(c.eax&~mask(w))|old;
+    break;
+   case ZYDIS_MNEMONIC_XCHG:write(c,ops[1],old);break;
+   default:break;
+   }
+   c.eip_atual=next;++instructions;return;
+  }
   switch(m){
   case ZYDIS_MNEMONIC_CWDE:c.eax=std::uint32_t(cars_signed(c.eax,16u));break;
   case ZYDIS_MNEMONIC_CBW:c.eax=(c.eax&0xffff0000u)|(std::uint32_t(cars_signed(c.eax,8u))&65535u);break;
   case ZYDIS_MNEMONIC_CWD:c.edx=(c.edx&0xffff0000u)|((c.eax&0x8000u)?65535u:0u);break;
   case ZYDIS_MNEMONIC_CDQ:c.edx=(c.eax&0x80000000u)?0xffffffffu:0u;break;
+  case ZYDIS_MNEMONIC_BSF:case ZYDIS_MNEMONIC_BSR:{
+   const auto v=read(c,ops[1]);c.zf=!v;
+   if(v)write(c,ops[0],m==ZYDIS_MNEMONIC_BSF?std::countr_zero(v):31-std::countl_zero(v));
+   break;}
+  case ZYDIS_MNEMONIC_BSWAP:{
+   const auto v=read(c,ops[0]);
+   write(c,ops[0],(v>>24)|((v>>8)&0xff00u)|((v<<8)&0xff0000u)|(v<<24));break;}
+  case ZYDIS_MNEMONIC_BT:case ZYDIS_MNEMONIC_BTS:case ZYDIS_MNEMONIC_BTR:case ZYDIS_MNEMONIC_BTC:{
+   const auto w=width(c,ops[0]),bit=read(c,ops[1]);
+   const auto kind=m==ZYDIS_MNEMONIC_BT?0u:m==ZYDIS_MNEMONIC_BTS?1u:m==ZYDIS_MNEMONIC_BTR?2u:3u;
+   if(ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY){
+    auto a=effective(c,ops[0]);
+    if(ops[1].type!=ZYDIS_OPERAND_TYPE_IMMEDIATE){
+     const auto index=cars_signed(bit,w);
+     a+=static_cast<u32>((index>=0?index/w:(index-(w-1))/w)*(w/8));
+    }
+    memory(c,a,w/8,kind!=0);
+    const auto result=cars_bit_op(c,cars_load_n(rt.base,a,w/8),bit,w,kind);
+    if(kind)cars_store_n(rt.base,a,result,w/8);
+   }else{
+    const auto result=cars_bit_op(c,read(c,ops[0]),bit,w,kind);
+    if(kind)write(c,ops[0],result);
+   }
+   break;}
+  case ZYDIS_MNEMONIC_PUSHA:case ZYDIS_MNEMONIC_PUSHAD:case ZYDIS_MNEMONIC_POPA:case ZYDIS_MNEMONIC_POPAD:{
+   const unsigned n=m==ZYDIS_MNEMONIC_PUSHAD||m==ZYDIS_MNEMONIC_POPAD?4:2;
+   const bool popping=m==ZYDIS_MNEMONIC_POPA||m==ZYDIS_MNEMONIC_POPAD;
+   memory(c,popping?c.esp:c.esp-8*n,8*n,!popping);
+   cars_all_registers(c,rt.base,n,popping);break;}
+  case ZYDIS_MNEMONIC_XLAT:{
+   if(ins.attributes&ZYDIS_ATTRIB_HAS_SEGMENT_GS)throw CarsGuestFault(ip,0xc000001du);
+   const auto a=c.ebx+(c.eax&255u)+((ins.attributes&ZYDIS_ATTRIB_HAS_SEGMENT_FS)?cars_fs_base(c):0u);
+   memory(c,a,1,false);put(c,ZYDIS_REGISTER_AL,rt.base[a]);break;}
+  case ZYDIS_MNEMONIC_SALC:put(c,ZYDIS_REGISTER_AL,c.cf?255u:0u);break;
+  case ZYDIS_MNEMONIC_LOOP:case ZYDIS_MNEMONIC_LOOPE:case ZYDIS_MNEMONIC_LOOPNE:
+   if(--c.ecx&&(m==ZYDIS_MNEMONIC_LOOP||(bool(c.zf)==(m==ZYDIS_MNEMONIC_LOOPE)))){
+    c.eip_atual=target(c,ins,ops[0],ip);++instructions;return;
+   }
+   break;
+  case ZYDIS_MNEMONIC_CPUID:cars_cpuid(c);break;
+  case ZYDIS_MNEMONIC_RDTSC:cars_rdtsc(c);break;
+  case ZYDIS_MNEMONIC_LAHF:put(c,ZYDIS_REGISTER_AH,cars_flags(c)&0xd7u);break;
+  case ZYDIS_MNEMONIC_SAHF:cars_set_status_flags(c,c.eax>>8);break;
+  case ZYDIS_MNEMONIC_PUSHF:case ZYDIS_MNEMONIC_PUSHFD:{
+   const unsigned n=m==ZYDIS_MNEMONIC_PUSHFD?4:2;
+   const auto a=c.esp-n;memory(c,a,n,true);
+   cars_store_n(rt.base,a,cars_flags(c),n);c.esp=a;break;}
+  case ZYDIS_MNEMONIC_POPF:case ZYDIS_MNEMONIC_POPFD:{
+   const unsigned n=m==ZYDIS_MNEMONIC_POPFD?4:2;
+   memory(c,c.esp,n,false);
+   const auto f=cars_load_n(rt.base,c.esp,n);c.esp+=n;
+   cars_set_status_flags(c,f);c.df=(f>>10)&1u;c.of=(f>>11)&1u;
+   if(n==4)c.eflags_extra=0x202u|(f&0x240000u);
+   break;}
+  case ZYDIS_MNEMONIC_SHL:case ZYDIS_MNEMONIC_SHR:case ZYDIS_MNEMONIC_SAR:{
+   const auto kind=m==ZYDIS_MNEMONIC_SHL?0u:m==ZYDIS_MNEMONIC_SHR?1u:2u;
+   write(c,ops[0],cars_shift(c,read(c,ops[0]),read(c,ops[1]),kind,width(c,ops[0])));break;}
+  case ZYDIS_MNEMONIC_ROL:case ZYDIS_MNEMONIC_ROR:case ZYDIS_MNEMONIC_RCL:case ZYDIS_MNEMONIC_RCR:
+   write(c,ops[0],cars_rotate(c,read(c,ops[0]),width(c,ops[0]),read(c,ops[1]),
+    m==ZYDIS_MNEMONIC_ROR||m==ZYDIS_MNEMONIC_RCR,m==ZYDIS_MNEMONIC_RCL||m==ZYDIS_MNEMONIC_RCR));break;
+  case ZYDIS_MNEMONIC_SHLD:case ZYDIS_MNEMONIC_SHRD:
+   write(c,ops[0],cars_double_shift(c,read(c,ops[0]),read(c,ops[1]),read(c,ops[2]),width(c,ops[0]),m==ZYDIS_MNEMONIC_SHRD));break;
+  case ZYDIS_MNEMONIC_MUL:case ZYDIS_MNEMONIC_DIV:case ZYDIS_MNEMONIC_IDIV:
+   cars_muldiv(c,read(c,ops[0]),width(c,ops[0]),m==ZYDIS_MNEMONIC_IDIV,m!=ZYDIS_MNEMONIC_MUL);break;
+  case ZYDIS_MNEMONIC_IMUL:
+   if(ins.operand_count_visible==1)cars_muldiv(c,read(c,ops[0]),width(c,ops[0]),true,false);
+   else {
+    const auto first=ins.operand_count_visible-2;
+    write(c,ops[0],cars_imul_width(c,read(c,ops[first]),read(c,ops[first+1]),width(c,ops[0])));
+   }
+   break;
+  case ZYDIS_MNEMONIC_XADD:{
+   const auto lhs=read(c,ops[0]),rhs=read(c,ops[1]);
+   const auto result=cars_arit_n(c,lhs,rhs,width(c,ops[0]),false);
+   if(ops[0].type==ZYDIS_OPERAND_TYPE_MEMORY){
+    write(c,ops[0],result);write(c,ops[1],lhs);
+   }else{
+    write(c,ops[1],lhs);write(c,ops[0],result);
+   }
+   break;}
+  case ZYDIS_MNEMONIC_CMPXCHG:{
+   const auto w=width(c,ops[0]),lhs=read(c,ops[0]),acc=c.eax&mask(w);
+   cars_arit_n(c,acc,lhs,w,true);
+   if(c.zf)write(c,ops[0],read(c,ops[1]));
+   else c.eax=(c.eax&~mask(w))|lhs;
+   break;}
+  case ZYDIS_MNEMONIC_XCHG:{
+   const auto a=read(c,ops[0]),b=read(c,ops[1]);
+   write(c,ops[0],b);write(c,ops[1],a);break;}
   case ZYDIS_MNEMONIC_NOP:break;
   case ZYDIS_MNEMONIC_MOV:write(c,ops[0],read(c,ops[1]));break;
   case ZYDIS_MNEMONIC_MOVZX:write(c,ops[0],read(c,ops[1]));break;
