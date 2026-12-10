@@ -304,7 +304,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         cars_store32(rt.base, peb + 0x08, pe.image_base);
 #ifdef CARS_REAL_D3D9
         rt.heap_end=0x11000000; // 16 MiB bounded COM/shadow arena; stops before the Win32 heap.
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(CARS_DIRECT_CONTEXT)
         rt.heap_arena_end=0x21000000; // 256 MiB demand-paged Win32 heap; not precommitted.
 #endif
 #endif
@@ -504,7 +504,28 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             {
             std::cerr<<"[AOT] Generated CPU functions; optional verified .text direct-context fallback\n";
             ctx.eip_atual=pe.image_base+pe.entry_rva;
-            AotScheduler scheduler(rt,ctx,sentinel);
+            std::function<void(const X86Context&)> observe;
+#ifndef __ANDROID__
+            if(const auto watch=address_from_env("CARS_WATCH_GUEST_DWORD")){
+                if(!rt.mapped(watch,4))throw std::runtime_error("Guest watch address is unmapped");
+                observe=[&rt,watch,prior=cars_load32(rt.base,watch),previous_ip=0u,
+                         previous_tid=0u](const X86Context& current) mutable {
+                    const auto value=cars_load32(rt.base,watch);
+                    const auto tid=cars_load32(rt.base,current.fs_base+0x24);
+                    if(value!=prior){
+                        std::cerr<<"[GUEST-WATCH] address=0x"<<std::hex<<watch
+                                 <<" old=0x"<<prior<<" new=0x"<<value
+                                 <<" previous_eip=0x"<<previous_ip
+                                 <<" current_eip=0x"<<current.eip_atual<<std::dec
+                                 <<" previous_tid="<<previous_tid<<" tid="<<tid<<'\n';
+                        prior=value;
+                    }
+                    previous_ip=current.eip_atual;
+                    previous_tid=tid;
+                };
+            }
+#endif
+            AotScheduler scheduler(rt,ctx,sentinel,std::move(observe));
             scheduler.run(ctx);
 #ifdef CARS_DIRECT_CONTEXT
             std::cerr<<"[AOT-FALLBACK] instructions="<<direct.instructions<<" unique_addresses="<<direct.unique_addresses()<<"\n";

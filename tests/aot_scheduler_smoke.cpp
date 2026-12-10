@@ -2,8 +2,13 @@
 #include <iostream>
 using namespace cars::hle;
 static Runtime* runtime;
-static constexpr u32 main_entry=0x401000,worker_entry=0x401100,end=0x7eff0000;
+static constexpr u32 main_entry=0x401000,worker_entry=0x401100,short_entry=0x401200,end=0x7eff0000;
 static std::shared_ptr<Runtime::SyncObject> done;
+static unsigned released_stacks=0;
+static void short_worker(X86Context& c,uint8_t* b){
+ c.eax=cars_load32(b,c.esp+4);
+ c.eip_atual=cars_load32(b,c.esp);
+}
 static void worker(X86Context& c,uint8_t* b){
  if(cars_load32(b,c.fs_base+0x24)!=12||cars_load32(b,c.esp+4)!=73)throw std::runtime_error("worker TEB/parameter");
  // Model an audio thread that never voluntarily sleeps while polling.
@@ -28,12 +33,26 @@ static void main_fn(X86Context& c,uint8_t* b){
  cars_store32(b,0x100084,2);
  while(!done->signaled)runtime->sleep_thread(c,1);
  if(done->exit_code!=73||cars_load32(b,0x100080)!=73)throw std::runtime_error("worker exit state");
+ for(u32 iteration=1;iteration<=96;++iteration){
+  const u32 tid=12+iteration*4;
+  auto task=std::make_shared<Runtime::SyncObject>();
+  task->tid=tid;task->thread=true;task->event=true;task->manual=true;
+  cars_store32(b,0x101000+0x24,tid);
+  runtime->spawn_thread(c,short_entry,iteration,0x101000,0x202000,iteration,task);
+  while(!task->signaled)runtime->sleep_thread(c,0);
+  if(task->exit_code!=iteration||released_stacks!=iteration)
+   throw std::runtime_error("exited worker lost its status or retained its stack");
+ }
+ if(!done->signaled||done->exit_code!=73||runtime->threads_by_tid.contains(12))
+  throw std::runtime_error("reaping changed an open guest thread handle");
  c.eax=84;c.eip_atual=cars_load32(b,c.esp);c.esp+=4;
 }
 int main(){try{
  GuestSpace mem;mem.map_rw(0x100000,0x2000);mem.map_rw(0x200000,0x2000);
  Runtime rt;runtime=&rt;rt.base=mem.base;
  X86Dispatch dispatch;rt.table=&dispatch;cars_register(dispatch,main_entry,&main_fn);cars_register(dispatch,worker_entry,&worker);
+ cars_register(dispatch,short_entry,&short_worker);
+ rt.release_thread_stack=[](u32 block){if(block!=++released_stacks)throw std::runtime_error("wrong guest stack reclaimed");};
 #if !defined(__ANDROID__)
  dispatch.diagnostic_regions={{0x4500,0x4510},{0xfffffff0u,0x100000000ull}};
  if(cars_diagnostic_address(nullptr,0x4500)||cars_diagnostic_address(&dispatch,0x44ff)||

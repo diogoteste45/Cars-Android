@@ -1389,7 +1389,7 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
         if(all&&std::find(objects.begin(),objects.end(),it->second)!=objects.end())return file_fail(c,b,87,argc,0xffffffffu);
         objects.push_back(it->second);handles.push_back(h);
     }
-    auto ready=[&](const auto& o){return o->event?o->signaled:!o->depth||o->owner==tid;};
+    auto ready=[&](const auto& o){return o->event?o->signaled.load():!o->depth||o->owner==tid;};
     auto available=[&]{return all?std::all_of(objects.begin(),objects.end(),ready):std::any_of(objects.begin(),objects.end(),ready);};
     const bool initially_ready=available();
     auto finish=[&](u32 result){
@@ -1434,8 +1434,7 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
     for(u32 i=0;i<count;++i)if(ready(objects[i])){acquire(objects[i]);return finish(i);}
     return file_fail(c,b,6,argc,0xffffffffu);
 }
-// All x86 threads share one guest address space; the Unicorn executor
-// time-slices separate register files, stacks, TEBs, and TLS.
+// Guest threads share memory and each receives a stack, TEB and TLS.
 void CreateThread(X86Context& c,std::uint8_t* b){
     auto entry=arg(c,b,2),param=arg(c,b,3),flags=arg(c,b,4),out=arg(c,b,5);
     if(!rt().spawn_thread)return file_fail(c,b,120,6);
@@ -1458,7 +1457,18 @@ void CreateThread(X86Context& c,std::uint8_t* b){
     cars_store32(b,teb+0x18,teb);cars_store32(b,teb+0x20,cars_load32(b,cars_fs_base(c)+0x20));
     cars_store32(b,teb+0x24,obj->tid);cars_store32(b,teb+0x30,cars_load32(b,cars_fs_base(c)+0x30));
     rt().tls_tebs.insert(teb);
+    if(!rt().release_thread_stack){
+        rt().release_thread_stack=[](u32 address){
+            const auto it=rt().heap_blocks.find(address);
+            if(it!=rt().heap_blocks.end())heap_erase_block(it);
+        };
+    }
     try{rt().spawn_thread(c,entry,param,teb,top,block,obj);}
+    catch(const std::system_error& error){
+        rt().tls_tebs.erase(teb);heap_erase_block(rt().heap_blocks.find(block));
+        if(error.code()==std::errc::resource_unavailable_try_again)return file_fail(c,b,8,6);
+        throw;
+    }
     catch(...){rt().tls_tebs.erase(teb);heap_erase_block(rt().heap_blocks.find(block));throw;}
     const auto handle=rt().next_sync_handle++;rt().sync_handles.emplace(handle,obj);
     if(out)cars_store32(b,out,obj->tid);

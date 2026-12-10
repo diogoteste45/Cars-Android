@@ -150,7 +150,8 @@ struct Runtime {
     std::map<u32,RegistryHandle> registry_handles;
     u32 next_registry_handle=0x79000000;
     struct SyncObject {
-        bool event=false,manual=false,signaled=false;
+        bool event=false,manual=false;
+        std::atomic<bool> signaled{false};
         u32 owner=0,depth=0;
         bool thread=false;
         u32 tid=0,suspend=0,exit_code=259;
@@ -159,6 +160,7 @@ struct Runtime {
     u32 next_tid=12;
     std::map<u32,std::shared_ptr<SyncObject>> threads_by_tid;
     std::function<void(X86Context&,u32,u32,u32,u32,u32,std::shared_ptr<SyncObject>)> spawn_thread;
+    std::function<void(u32)> release_thread_stack;
     std::function<bool(X86Context&,u32)> defer_wait;
     std::function<void(X86Context&,u32)> sleep_thread;
     std::function<void(X86Context&)> checkpoint_thread;
