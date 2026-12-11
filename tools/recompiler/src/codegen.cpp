@@ -369,6 +369,7 @@ struct X86Dispatch {
  X86Handler direct_fallback{}; // Optional runtime-owned, PE-verified interpreter.
  std::vector<std::pair<std::uint32_t,std::uint64_t>> executable; std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
 struct X86Context { void (*checkpoint)(X86Context&){}; void* checkpoint_user{}; X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){};
+                    bool (*memory_mapped)(void*,std::uint32_t,std::size_t){}; void* memory_user{};
                     void (*observe_edge)(const X86Context&,std::uint32_t,unsigned){};
                     void (*observe_missing)(const X86Context&, const std::uint8_t*, std::uint32_t){};
                     void (*observe_return)(const X86Context&, std::uint32_t, std::uint32_t){};
@@ -379,6 +380,12 @@ struct X86Context { void (*checkpoint)(X86Context&){}; void* checkpoint_user{}; 
                     std::array<CarsX87Value,8> x87{};
                     std::uint16_t x87_control{0x037f},x87_status{};
                     std::uint8_t x87_top{},x87_used{}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{},indirect_target{},block_end{},eflags_extra{0x202u}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
+inline thread_local X86Context* cars_memory_context{};
+struct CarsMemoryScope {
+ X86Context* previous=cars_memory_context;
+ explicit CarsMemoryScope(X86Context& context){cars_memory_context=&context;}
+ ~CarsMemoryScope(){cars_memory_context=previous;}
+};
 [[noreturn]] inline void x86_trap(X86Context& ctx,std::uint32_t eip,const char* text) {ctx.eip_atual=eip;throw std::runtime_error(std::string("Instrução x86 não implementada: ")+text+" em "+std::to_string(eip));}
 inline void cars_register(X86Dispatch& d,std::uint32_t address,X86Handler handler) {auto& p=d.pages[address>>12];if(!p)p=std::make_unique<X86Handler[]>(4096);p[address&4095]=handler;}
 inline X86Handler cars_lookup(X86Context& c,std::uint32_t address) {if(!c.dispatch)return nullptr;auto& p=c.dispatch->pages[address>>12];return p?p[address&4095]:nullptr;}
@@ -477,6 +484,15 @@ struct CarsGuestFault : std::runtime_error {
  std::array<std::uint32_t,15> parameters{};
  CarsGuestFault(std::uint32_t ip,std::uint32_t exception):std::runtime_error("Exceção x86 do convidado (SEH pendente) em "+std::to_string(ip)),address(ip),code(exception){}
 };
+inline void cars_check_memory(std::uint32_t address,unsigned bytes,bool writing) {
+ const auto end=std::uint64_t(address)+bytes;
+ auto* context=cars_memory_context;
+ if(bytes&&end<=0x100000000ull&&
+    (!context||!context->memory_mapped||context->memory_mapped(context->memory_user,address,bytes)))return;
+ CarsGuestFault fault(context?context->eip_atual:0,0xc0000005u);
+ fault.flags=0;fault.parameter_count=2;fault.parameters[0]=writing?1u:0u;fault.parameters[1]=address;
+ throw fault;
+}
 inline std::int64_t cars_signed(std::uint32_t x,unsigned w) {
  const auto mask=(std::uint64_t{1}<<w)-1;
  const auto v=std::uint64_t(x)&mask;
@@ -549,9 +565,10 @@ inline std::uint32_t cars_shift(X86Context& c,std::uint32_t a,std::uint32_t coun
  c.of=n==1?(kind==0?((r&sign)!=0)!=carry:kind==1&&(a&sign)!=0):old_of;
  return r;
 }
-inline std::uint32_t cars_load_n(const std::uint8_t* base,std::uint32_t a,unsigned n) {std::uint32_t v=0;for(unsigned i=0;i<n;++i)v|=std::uint32_t(base[std::uint32_t(a+i)])<<(i*8);return v;}
+inline std::uint32_t cars_load_n(const std::uint8_t* base,std::uint32_t a,unsigned n) {cars_check_memory(a,n,false);std::uint32_t v=0;for(unsigned i=0;i<n;++i)v|=std::uint32_t(base[std::uint32_t(a+i)])<<(i*8);return v;}
 // CMOV lê o operando de memória mesmo quando a condição é falsa.
 inline std::uint32_t cars_read_cmov(const volatile std::uint8_t* base, std::uint32_t a, unsigned n) {
+ cars_check_memory(a,n,false);
  std::uint32_t value = 0;
  for(unsigned i = 0; i < n; ++i) value |= std::uint32_t(base[std::uint32_t(a+i)]) << (i*8);
  return value;
@@ -569,9 +586,10 @@ inline void cars_check_code_write(std::uint32_t address,unsigned bytes) {
 #else
 inline void cars_check_code_write(std::uint32_t,unsigned) {}
 #endif
-inline void cars_store_n(std::uint8_t* base,std::uint32_t a,std::uint32_t v,unsigned n) {cars_check_code_write(a,n);for(unsigned i=0;i<n;++i)base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
+inline void cars_store_n(std::uint8_t* base,std::uint32_t a,std::uint32_t v,unsigned n) {cars_check_memory(a,n,true);cars_check_code_write(a,n);for(unsigned i=0;i<n;++i)base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
 template<class T, class Update>
 inline std::uint32_t cars_atomic_update_t(X86Context& c, std::uint8_t* base, std::uint32_t address, Update update) {
+ cars_check_memory(address,sizeof(T),true);
  auto* data=base+address;
 #if defined(__cpp_lib_atomic_ref)
  constexpr auto alignment=std::atomic_ref<T>::required_alignment;
@@ -1630,7 +1648,7 @@ inline void cars_string(X86Context& c, std::uint8_t* base, StringOp op, unsigned
  }
 }
 inline void cars_store32(std::uint8_t* base,std::uint32_t a,std::uint32_t v) {cars_store_n(base,a,v,4);}
-inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {return std::uint32_t(base[a]) | (std::uint32_t(base[std::uint32_t(a+1)])<<8) | (std::uint32_t(base[std::uint32_t(a+2)])<<16) | (std::uint32_t(base[std::uint32_t(a+3)])<<24);}
+inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {return cars_load_n(base,a,4);}
 inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,std::uint32_t slot,std::uint32_t initial){auto actual=cars_load32(base,slot);if(c.observe_thunk)c.observe_thunk(c,slot);if(actual!=initial&&c.observe_slot_change)c.observe_slot_change(c,slot,initial,actual);return actual;}
 )CARS";
  std::vector<std::pair<u64,u64>> ranges;

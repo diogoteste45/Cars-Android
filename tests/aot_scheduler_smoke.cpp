@@ -5,9 +5,14 @@ static Runtime* runtime;
 static constexpr u32 main_entry=0x401000,worker_entry=0x401100,short_entry=0x401200,end=0x7eff0000;
 static std::shared_ptr<Runtime::SyncObject> done;
 static unsigned released_stacks=0;
+static constexpr u32 unmapped_entry=0x401300;
 static void short_worker(X86Context& c,uint8_t* b){
  c.eax=cars_load32(b,c.esp+4);
  c.eip_atual=cars_load32(b,c.esp);
+}
+static void unmapped_worker(X86Context& c,uint8_t* b){
+ (void)cars_load32(b,0x90000000u);
+ c.eip_atual=end;
 }
 static void worker(X86Context& c,uint8_t* b){
  if(cars_load32(b,c.fs_base+0x24)!=12||cars_load32(b,c.esp+4)!=73)throw std::runtime_error("worker TEB/parameter");
@@ -52,7 +57,9 @@ int main(){try{
  Runtime rt;runtime=&rt;rt.base=mem.base;
  X86Dispatch dispatch;rt.table=&dispatch;cars_register(dispatch,main_entry,&main_fn);cars_register(dispatch,worker_entry,&worker);
  cars_register(dispatch,short_entry,&short_worker);
+ cars_register(dispatch,unmapped_entry,&unmapped_worker);
  rt.release_thread_stack=[](u32 block){if(block!=++released_stacks)throw std::runtime_error("wrong guest stack reclaimed");};
+ rt.mapped=[&](u32 address,std::size_t bytes){return mem.mapped(address,bytes);};
 #if !defined(__ANDROID__)
  dispatch.diagnostic_regions={{0x4500,0x4510},{0xfffffff0u,0x100000000ull}};
  if(cars_diagnostic_address(nullptr,0x4500)||cars_diagnostic_address(&dispatch,0x44ff)||
@@ -65,6 +72,14 @@ int main(){try{
  done=std::make_shared<Runtime::SyncObject>();done->tid=12;done->thread=true;done->event=true;done->manual=true;done->suspend=1;
  {AotScheduler scheduler(rt,main,end);scheduler.run(main);}
  if(main.eax!=84||main.eip_atual!=end||rt.aot_cooperative||rt.checkpoint_thread)throw std::runtime_error("main exit");
+ X86Context fault;fault.dispatch=&dispatch;fault.fs_base=0x100000;fault.esp=0x200ff0;fault.eip_atual=unmapped_entry;
+ bool caught=false;
+ try{AotScheduler scheduler(rt,fault,end);scheduler.run(fault);}
+ catch(const CarsGuestFault& e){
+  caught=e.code==0xc0000005u&&e.address==unmapped_entry&&e.parameter_count==2&&
+         e.parameters[0]==0&&e.parameters[1]==0x90000000u;
+ }
+ if(!caught)throw std::runtime_error("unmapped AOT load did not become a guest access violation");
  std::cout<<"AOT stackful scheduling: passed\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -37,6 +37,7 @@ class AotScheduler {
   if(auto reason=stop_reason())throw GuestExit{static_cast<int>(reason)};
  }
  void execute(X86Context& c){
+  CarsMemoryScope memory_scope(c);
   while(c.eip_atual!=end){
    if(auto reason=stop_reason())throw GuestExit{static_cast<int>(reason)};
    x86_icall(c,rt.base,c.eip_atual);
@@ -111,6 +112,7 @@ class AotScheduler {
  void spawn(X86Context& parent,u32 entry,u32 param,u32 teb,u32 top,u32 block,std::shared_ptr<Runtime::SyncObject> obj){
   auto t=std::make_shared<Task>();
   t->context.checkpoint=parent.checkpoint;t->context.checkpoint_user=parent.checkpoint_user;
+  t->context.memory_mapped=parent.memory_mapped;t->context.memory_user=parent.memory_user;
   t->context.dispatch=parent.dispatch;t->context.block_end=end;t->context.fs_base=teb;t->context.esp=top-8;t->context.eip_atual=entry;
   t->context.observe_icall=parent.observe_icall;t->context.observe_edge=parent.observe_edge;t->context.observe_missing=parent.observe_missing;
   t->context.observe_return=parent.observe_return;t->context.observe_slot_change=parent.observe_slot_change;t->context.observe_thunk=parent.observe_thunk;
@@ -137,6 +139,11 @@ public:
  AotScheduler(Runtime& runtime,X86Context& main,u32 sentinel,
               std::function<void(const X86Context&)> observe={}):rt(runtime),end(sentinel),
   main_tid(cars_load32(rt.base,main.fs_base+0x24)),active(main_tid){
+  main.memory_user=&rt;
+  main.memory_mapped=[](void* user,u32 address,std::size_t bytes){
+   const auto& runtime=*static_cast<Runtime*>(user);
+   return !runtime.mapped||runtime.mapped(address,bytes);
+  };
   auto t=std::make_shared<Task>();
   t->object=std::make_shared<Runtime::SyncObject>();t->object->thread=true;t->object->event=true;t->object->manual=true;t->object->tid=main_tid;
   t->last_run=Clock::now();
