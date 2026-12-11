@@ -905,7 +905,13 @@ template<bool Texture> void gfx_lock_rect(X86Context& c,std::uint8_t* b){
     enter(c,Texture?"IDirect3DTexture9::LockRect":"IDirect3DSurface9::LockRect");
     auto& o=object(GFX_A(0),Texture?ComObject::Texture:ComObject::Surface);
     const u32 level=Texture?GFX_A(1):0,out=GFX_A(Texture?2:1),rect=GFX_A(Texture?3:2),flags=GFX_A(Texture?4:3);
-    if(o.locked_native||rect||!gfx_range(out,8))return GFX_RET(D3DERR_INVALIDCALL,n);
+    if(!gfx_range(out,8))return GFX_RET(D3DERR_INVALIDCALL,n);
+    // Some retail callers keep using D3DLOCKED_RECT even when LockRect fails.
+    // Never leave the previous descriptor fields as a stale pitch/pointer: a
+    // null result turns that guest bug into a bounded access violation instead
+    // of silently copying texture bytes over an unrelated guest allocation.
+    cars_store32(b,out,0);cars_store32(b,out+4,0);
+    if(o.locked_native||rect)return GFX_RET(D3DERR_INVALIDCALL,n);
     D3DSURFACE_DESC desc{};D3DLOCKED_RECT lock{};HRESULT hr;
     auto unlock=[&](){if constexpr(Texture)return static_cast<IDirect3DTexture9*>(o.real)->UnlockRect(level);else return static_cast<IDirect3DSurface9*>(o.real)->UnlockRect();};
     if constexpr(Texture){auto* t=static_cast<IDirect3DTexture9*>(o.real);hr=t->GetLevelDesc(level,&desc);if(SUCCEEDED(hr))hr=t->LockRect(level,&lock,nullptr,flags);}
