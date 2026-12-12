@@ -98,6 +98,12 @@ struct Window final : cars::hle::WindowBackend {
         deadline=std::max(now,deadline+interval);
         delay=static_cast<cars::hle::u32>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline-now).count());
     }
+    unsigned vertex_budget() const override {
+        const int status=thermal_status.load(std::memory_order_relaxed);
+        if(status>=2)return 1;
+        const auto available=std::thread::hardware_concurrency();
+        return std::min(available?available:1u,status==1?4u:8u);
+    }
     cars::hle::u32 frame_interval_ms() const override {return delay;}
     void read_keyboard(std::array<uint8_t,256>& dik,std::array<uint8_t,256>& vk) override {
         dik.fill(0);vk.fill(0);

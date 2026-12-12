@@ -4,7 +4,7 @@
 // bypass. Read-only code is verified against the PE. Writable executable
 // regions are interpreted from live memory. No persistent instruction cache.
 #include "hle.hpp"
-#include "transform_group.hpp"
+#include "vertex_batch.hpp"
 #include "missing_collector.hpp"
 #include "visited_addresses.hpp"
 #include <Zydis/Zydis.h>
@@ -866,6 +866,12 @@ private:
   return false;
  }
 #include "cars_groups.inc"
+#if __has_include("cars_vertex.inc")
+ ParallelRanges ranges;
+ std::vector<VertexTransform> vertices=std::vector<VertexTransform>(512);
+ std::uint64_t applied=0,declined=0;
+#include "cars_vertex.inc"
+#endif
 #endif
 public:
  void step(X86Context& c,u32 ip,bool aot_gap=false){
@@ -877,6 +883,9 @@ public:
 #ifdef __ANDROID__
    if(instructions>=next_report){
     next_report=instructions+33554432;
+#if defined(CARS_SOFTFLOAT) && __has_include("cars_groups.inc") && __has_include("cars_vertex.inc")
+    report_vertices();
+#endif
     std::fprintf(stderr,"[CPU] interpreted=%llu l1_hits=%llu decode_hits=%llu compact=%llu\n",
        (unsigned long long)instructions,(unsigned long long)recent_hits,(unsigned long long)decode_hits,(unsigned long long)compact_hits);
    }
@@ -890,6 +899,12 @@ public:
 #endif
   }
 #if defined(__ANDROID__) && defined(CARS_SOFTFLOAT) && __has_include("cars_groups.inc")
+#if __has_include("cars_vertex.inc")
+  if(!aot_gap&&is_vertex_start(ip)&&!rt.trace&&!rt.verify&&!rt.missing_collector&&!log){
+   if(vertex_step(c,ip))return;
+   ++declined;
+  }
+#endif
   if(!aot_gap&&grouped(c,ip))return;
 #endif
   auto& line=recent[(ip^(ip>>16))&65535u];
