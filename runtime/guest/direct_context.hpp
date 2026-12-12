@@ -5,6 +5,7 @@
 // regions are decoded from guest memory without saving or recompiling bytes.
 #include "hle.hpp"
 #include "missing_collector.hpp"
+#include "visited_addresses.hpp"
 #include <Zydis/Zydis.h>
 #include "cars/direct_forms.hpp"
 #include <algorithm>
@@ -20,7 +21,7 @@ class DirectContext {
  Runtime& rt;
  ZydisDecoder decoder{};
  static inline std::atomic<DirectContext*> current{nullptr};
- std::set<u32> seen;
+ VisitedAddresses seen;
  using Op=ZydisDecodedOperand;
  using Ins=ZydisDecodedInstruction;
  // Decoded operands only, never register values or effective addresses.
@@ -394,7 +395,7 @@ public:
   const auto& name=region==rt.code_regions.end()?outside:region->name;
   auto& slot=cache[(ip^(ip>>12)) % cache.size()];
   const bool known=slot.valid && slot.ip==ip;
-  if(!known&&seen.insert(ip).second&&log){*log<<from<<'\t'<<ip<<'\t'<<name<<'\n';log->flush();}
+  if(!known&&seen.mark(ip)&&log){*log<<from<<'\t'<<ip<<'\t'<<name<<'\n';log->flush();}
   if(region==rt.code_regions.end()||(!region->writable&&region->name!=".text"))
    x86_trap(c,ip,"direct context: target outside admitted executable regions");
   const auto offset=std::size_t(ip-region->first);

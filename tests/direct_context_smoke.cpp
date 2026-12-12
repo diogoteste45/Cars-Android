@@ -3,6 +3,11 @@
 #include <iostream>
 using namespace cars::hle;
 int main(){try{
+ VisitedAddresses visited;
+ constexpr u32 edges[]={0,1,63,64,16383,16384,0x7fffff,0x800000,0x80000000,0xffffffff};
+ for(auto ip:edges)if(!visited.mark(ip))throw std::runtime_error("coverage alias");
+ for(auto ip:edges)if(visited.mark(ip))throw std::runtime_error("duplicate coverage");
+ if(visited.size()!=std::size(edges))throw std::runtime_error("coverage count");
  std::vector<std::uint8_t> mem(0x4000);
  // mov eax,5; add eax,7; push eax; pop ebx; cmp ebx,12; jnz bad; ret
  const std::vector<std::uint8_t> pe={0xb8,5,0,0,0,0x83,0xc0,7,0x50,0x5b,0x83,0xfb,12,0x75,1,0xc3,0xcc};
