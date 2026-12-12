@@ -270,7 +270,10 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
                address%rt.vm_page_size||size%rt.vm_page_size)return false;
             return mmap(gs.base+address,size,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED|MAP_NORESERVE,-1,0)!=MAP_FAILED;
         };
-        rt.mapped=[&gs,&rt](u32 a,std::size_t n){return gs.mapped(a,n)||rt.vm_mapped(a,n);};
+        rt.mapped=[&gs,&rt](u32 a,std::size_t n){
+            if(a>=Runtime::vm_begin&&a<Runtime::vm_end)return rt.vm_mapped(a,n);
+            return gs.mapped(a,n);
+        };
         rt.image_base = pe.image_base;
         rt.image_size = pe.image_size;
         rt.game_root = std::filesystem::canonical(std::filesystem::absolute(pe_path).parent_path());

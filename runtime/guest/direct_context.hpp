@@ -19,6 +19,7 @@
 namespace cars::hle {
 class DirectContext {
  Runtime& rt;
+ std::uint64_t code_limit=0;
  ZydisDecoder decoder{};
  static inline std::atomic<DirectContext*> current{nullptr};
  VisitedAddresses seen;
@@ -42,7 +43,16 @@ class DirectContext {
  };
  // Session-local L1. The backing vectors have stable storage after prepare().
  // A tag alone is insufficient: a four-way slot can be reassigned.
- struct Recent {u32 ip=0;Slot* entry=nullptr;};
+ enum class Fast : std::uint8_t { Generic, Copy, Constant, Load, Store, Address,
+     Push, Pop, Add, Sub, Compare, Test, Xor };
+ struct Recent {
+  u32 ip=0;
+  Fast op=Fast::Generic;
+  std::uint8_t dst=0,src=0,length=0;
+  Slot* entry=nullptr;
+  u32 immediate=0;
+ };
+ std::uint64_t compact_hits=0;
  std::uint64_t recent_hits=0;
  std::vector<Recent> recent=std::vector<Recent>(16384);
  static bool permanent(const X86Context& c,u32 a,unsigned n){
@@ -159,6 +169,7 @@ class DirectContext {
   if(!n||std::uint64_t(address)+n>0x100000000ull||(!permanent(c,address,n)&&(!rt.mapped||!rt.mapped(address,n))))
    x86_trap(c,c.eip_atual,"direct context: unmapped memory");
   if(!writing)return;
+  if(address>=code_limit)return;
   const auto end=std::uint64_t(address)+n;
   for(const auto& region:rt.code_regions){
    if(address>=region.end||end<=region.first)continue;
@@ -170,22 +181,116 @@ class DirectContext {
   if(o.size!=8&&o.size!=16&&o.size!=32)x86_trap(c,c.eip_atual,"direct context: operand width");
   return o.size;
  }
+ // The interpreter has already validated the complete access in memory().
+ // Use unaligned little-endian loads/stores once, without another TLS lookup.
+ u32 read_word(X86Context& c,u32 a,unsigned n){
+  memory(c,a,n,false);
+  u32 v=0;
+  switch(n){
+   case 1:return rt.base[a];
+   case 2:std::memcpy(&v,rt.base+a,2);return v;
+   case 4:std::memcpy(&v,rt.base+a,4);return v;
+   default:x86_trap(c,c.eip_atual,"direct context: load width");
+  }
+ }
+ void write_word(X86Context& c,u32 a,u32 v,unsigned n){
+  memory(c,a,n,true);
+  cars_check_code_write(a,n);
+  switch(n){
+   case 1:rt.base[a]=std::uint8_t(v);return;
+   case 2:std::memcpy(rt.base+a,&v,2);return;
+   case 4:std::memcpy(rt.base+a,&v,4);return;
+   default:x86_trap(c,c.eip_atual,"direct context: store width");
+  }
+ }
  u32 read(X86Context& c,const Op& o){
   switch(o.type){
   case ZYDIS_OPERAND_TYPE_REGISTER:return get(c,o.reg.value);
   case ZYDIS_OPERAND_TYPE_IMMEDIATE:return static_cast<u32>(o.imm.is_signed?o.imm.value.s:o.imm.value.u);
   case ZYDIS_OPERAND_TYPE_MEMORY:{
-   auto n=width(c,o)/8,a=effective(c,o);memory(c,a,n,false);return cars_load_n(rt.base,a,n);}
+   auto n=width(c,o)/8,a=effective(c,o);return read_word(c,a,n);}
   default:x86_trap(c,c.eip_atual,"direct context: operand read");
   }
  }
  void write(X86Context& c,const Op& o,u32 value){
   if(o.type==ZYDIS_OPERAND_TYPE_REGISTER){put(c,o.reg.value,value);return;}
-  if(o.type==ZYDIS_OPERAND_TYPE_MEMORY){auto n=width(c,o)/8,a=effective(c,o);memory(c,a,n,true);cars_store_n(rt.base,a,value,n);return;}
+  if(o.type==ZYDIS_OPERAND_TYPE_MEMORY){auto n=width(c,o)/8,a=effective(c,o);write_word(c,a,value,n);return;}
   x86_trap(c,c.eip_atual,"direct context: operand write");
  }
- void push(X86Context& c,u32 v){const auto a=c.esp-4;memory(c,a,4,true);cars_store32(rt.base,a,v);c.esp=a;}
- u32 pop(X86Context& c){memory(c,c.esp,4,false);auto v=cars_load32(rt.base,c.esp);c.esp+=4;return v;}
+ void push(X86Context& c,u32 v){const auto a=c.esp-4;write_word(c,a,v,4);c.esp=a;}
+ u32 pop(X86Context& c){auto v=read_word(c,c.esp,4);c.esp+=4;return v;}
+ // Cache operand shapes, never the content of a register or an address
+ // computed from it. Only scalar unprefixed 32-bit forms use this path.
+ static void specialize(Recent& line,Slot& slot,u32 ip){
+  line.ip=ip;line.entry=&slot;
+  const auto& d=slot.decoded;
+  const auto& i=d.ins;
+  line.length=i.length;
+  if(d.family!=Family::Integer||i.operand_width!=32||i.address_width!=32||
+     i.raw.prefix_count||!i.operand_count_visible)return;
+  const auto& a=d.ops[0];
+  const auto& b=d.ops[1];
+  const auto gpr=[](const Op& o){
+   return o.type==ZYDIS_OPERAND_TYPE_REGISTER&&o.size==32&&
+          o.reg.value>=ZYDIS_REGISTER_EAX&&o.reg.value<=ZYDIS_REGISTER_EDI;
+  };
+  const auto simple=[](const Op& o){
+   return o.type==ZYDIS_OPERAND_TYPE_MEMORY&&o.size==32&&
+          (o.mem.segment==ZYDIS_REGISTER_DS||o.mem.segment==ZYDIS_REGISTER_SS)&&
+          o.mem.base>=ZYDIS_REGISTER_EAX&&o.mem.base<=ZYDIS_REGISTER_EDI&&
+          o.mem.index==ZYDIS_REGISTER_NONE;
+  };
+  if(i.mnemonic==ZYDIS_MNEMONIC_MOV&&simple(a)&&gpr(b)){
+   line.dst=a.mem.base-ZYDIS_REGISTER_EAX;line.src=b.reg.value-ZYDIS_REGISTER_EAX;
+   line.immediate=u32(a.mem.disp.value);line.op=Fast::Store;return;
+  }
+  if(!gpr(a))return;
+  line.dst=a.reg.value-ZYDIS_REGISTER_EAX;
+  if(i.mnemonic==ZYDIS_MNEMONIC_PUSH){line.op=Fast::Push;return;}
+  if(i.mnemonic==ZYDIS_MNEMONIC_POP){line.op=Fast::Pop;return;}
+  if(i.operand_count_visible!=2)return;
+  if(i.mnemonic==ZYDIS_MNEMONIC_MOV&&b.type==ZYDIS_OPERAND_TYPE_IMMEDIATE){
+   line.immediate=u32(b.imm.value.u);line.op=Fast::Constant;return;
+  }
+  if((i.mnemonic==ZYDIS_MNEMONIC_MOV||i.mnemonic==ZYDIS_MNEMONIC_LEA)&&simple(b)){
+   line.src=b.mem.base-ZYDIS_REGISTER_EAX;line.immediate=u32(b.mem.disp.value);
+   line.op=i.mnemonic==ZYDIS_MNEMONIC_LEA?Fast::Address:Fast::Load;return;
+  }
+  if(!gpr(b))return;
+  line.src=b.reg.value-ZYDIS_REGISTER_EAX;
+  switch(i.mnemonic){
+   case ZYDIS_MNEMONIC_MOV:line.op=Fast::Copy;break;
+   case ZYDIS_MNEMONIC_ADD:line.op=Fast::Add;break;
+   case ZYDIS_MNEMONIC_SUB:line.op=Fast::Sub;break;
+   case ZYDIS_MNEMONIC_CMP:line.op=Fast::Compare;break;
+   case ZYDIS_MNEMONIC_TEST:line.op=Fast::Test;break;
+   case ZYDIS_MNEMONIC_XOR:line.op=Fast::Xor;break;
+   default:break;
+  }
+ }
+ void compact(X86Context& c,const Recent& line){
+  static constexpr u32 X86Context::*regs[]={&X86Context::eax,&X86Context::ecx,&X86Context::edx,&X86Context::ebx,
+      &X86Context::esp,&X86Context::ebp,&X86Context::esi,&X86Context::edi};
+  auto& dst=c.*regs[line.dst];
+  const u32 src=c.*regs[line.src];
+  switch(line.op){
+   case Fast::Copy:dst=src;break;
+   case Fast::Constant:dst=line.immediate;break;
+   case Fast::Load:dst=read_word(c,src+line.immediate,4);break;
+   case Fast::Store:write_word(c,dst+line.immediate,src,4);break;
+   case Fast::Address:dst=src+line.immediate;break;
+   case Fast::Push:push(c,dst);break;
+   case Fast::Pop:dst=pop(c);break;
+   case Fast::Add:dst=cars_arit_n(c,dst,src,32,false);break;
+   case Fast::Sub:dst=cars_arit_n(c,dst,src,32,true);break;
+   case Fast::Compare:cars_arit_n(c,dst,src,32,true);break;
+   case Fast::Xor:dst=cars_logic_n(c,dst^src,32);break;
+   case Fast::Test:cars_logic_n(c,dst&src,32);break;
+   default:x86_trap(c,line.ip,"invalid compact operand");
+  }
+  c.eip_atual=line.ip+line.length;
+  ++compact_hits;++instructions;
+ }
  static bool condition(X86Context& c,ZydisMnemonic m,bool& known){
   known=true;
   switch(m){
@@ -276,6 +381,9 @@ public:
  std::ostream* log=nullptr;
  std::uint64_t instructions=0, decode_hits=0;
  explicit DirectContext(Runtime& r):rt(r){
+  // Executable regions are fixed at PE admission, before the session.
+  for(const auto& region:rt.code_regions)
+   code_limit=std::max<std::uint64_t>(code_limit,region.end);
   if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))
    throw std::runtime_error("Cannot initialize x86 decoder");
  }
@@ -643,8 +751,8 @@ public:
    rt.window->load_progress(instructions,decode_hits);
 #ifdef __ANDROID__
    if(instructions&&!(instructions&0x1ffffffu))
-    std::fprintf(stderr,"[CPU] interpreted=%llu l1_hits=%llu decode_hits=%llu\n",
-       (unsigned long long)instructions,(unsigned long long)recent_hits,(unsigned long long)decode_hits);
+    std::fprintf(stderr,"[CPU] interpreted=%llu l1_hits=%llu decode_hits=%llu compact=%llu\n",
+       (unsigned long long)instructions,(unsigned long long)recent_hits,(unsigned long long)decode_hits,(unsigned long long)compact_hits);
 #endif
   }
   auto& line=recent[(ip^(ip>>14))&16383u];
@@ -654,11 +762,12 @@ public:
   if(line.ip==ip&&cached&&cached->valid&&cached->ip==ip&&!aot_gap&&
      same_bytes(*cached,rt.base+ip)){
    ++recent_hits;++decode_hits;
+   if(line.op!=Fast::Generic){compact(c,line);return;}
   }else{
    line={};
    cached=validate(c,ip,from,aot_gap);
    if(!cached)return;
-   if(!aot_gap&&permanent(c,ip,cached->decoded.ins.length))line={ip,cached};
+   if(!aot_gap&&permanent(c,ip,cached->decoded.ins.length))specialize(line,*cached,ip);
   }
   auto& result=cached->decoded;
   const auto& ins=result.ins;

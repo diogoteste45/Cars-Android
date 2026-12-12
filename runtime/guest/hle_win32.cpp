@@ -2490,10 +2490,11 @@ void VirtualAlloc(X86Context& c,std::uint8_t* b){
         for(u32 p=start;p<start+size;p+=page){
             if(it->second.pages.contains(p))continue;
             if(!rt().vm_apply(p,page,protect)){
-                if(reserve){rt().vm_apply(start,size,0);map.erase(it);}
+                if(reserve){rt().vm_mark(start,size,false);rt().vm_apply(start,size,0);map.erase(it);}
                 return file_fail(c,b,8,4);
             }
             it->second.pages.emplace(p,protect);
+            rt().vm_mark(p,page,protect!=1);
         }
     }
     ret(c,b,start,4);
@@ -2506,6 +2507,7 @@ void VirtualFree(X86Context& c,std::uint8_t* b){
         auto it=map.find(address);
         if(bytes||it==map.end()||rt().file_views.contains(address))return file_fail(c,b,487,3);
         if(!rt().vm_apply(address,it->second.size,0))return file_fail(c,b,8,3);
+        rt().vm_mark(address,it->second.size,false);
         map.erase(it);return ret(c,b,1,3);
     }
     if(type!=0x4000)return file_fail(c,b,87,3);
@@ -2517,6 +2519,7 @@ void VirtualFree(X86Context& c,std::uint8_t* b){
     if(length>0xffffffffu||vm_find(start,static_cast<u32>(length))!=it)return file_fail(c,b,487,3);
     const auto size=static_cast<u32>(length);
     if(!rt().vm_apply(start,size,0))return file_fail(c,b,8,3);
+    rt().vm_mark(start,size,false);
     for(u32 p=start;p<start+size;p+=page)it->second.pages.erase(p);
     ret(c,b,1,3);
 }
@@ -2533,6 +2536,7 @@ void VirtualProtect(X86Context& c,std::uint8_t* b){
     // Write the output while the caller's buffer is still writable.
     cars_store32(b,old,previous);
     if(!rt().vm_apply(start,size,protect))return file_fail(c,b,87,4);
+    rt().vm_mark(start,size,protect!=1);
     for(u32 p=start;p<start+size;p+=page)it->second.pages.at(p)=protect;
     ret(c,b,1,4);
 }
@@ -2834,6 +2838,7 @@ void MapViewOfFile(X86Context& c,std::uint8_t* b){
     if(!rt().vm_map_file(addr,rounded,*it->second.file,offset))return file_fail(c,b,5,5);
     try{rt().vm_allocations.emplace(addr,std::move(region));rt().file_views.insert(addr);}
     catch(...){rt().vm_unmap_file(addr,rounded);rt().vm_allocations.erase(addr);throw;}
+    rt().vm_mark(addr,rounded,true);
     ret(c,b,addr,5);
 }
 void UnmapViewOfFile(X86Context& c,std::uint8_t* b){
@@ -2841,6 +2846,7 @@ void UnmapViewOfFile(X86Context& c,std::uint8_t* b){
     if(!rt().file_views.contains(addr)||!rt().vm_unmap_file)return file_fail(c,b,487,1);
     auto it=rt().vm_allocations.find(addr);
     if(it==rt().vm_allocations.end()||!rt().vm_unmap_file(addr,it->second.size))return file_fail(c,b,487,1);
+    rt().vm_mark(addr,it->second.size,false);
     rt().vm_allocations.erase(it);rt().file_views.erase(addr);ret(c,b,1,1);
 }
 // x86 global unwind for the ordinary registration-chain case. The handler

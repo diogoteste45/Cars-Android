@@ -100,10 +100,27 @@ struct Runtime {
     struct FileMapping {std::shared_ptr<int> file;std::uint64_t size;};
     std::map<u32,FileMapping> mapping_handles;
     u32 next_mapping_handle=0x77000000;
+    // One byte per 4 KiB subpage, including on 16 KiB Android kernels.
+    // Only single-subpage hits skip the allocation and protection trees.
+    // Guest VM mutations are serialized by the cooperative scheduler.
+#ifdef __ANDROID__
+    std::vector<std::uint8_t> vm_access=std::vector<std::uint8_t>((vm_end-vm_begin)>>12);
+#endif
+    void vm_mark(u32 address,u32 n,bool accessible){
+#ifdef __ANDROID__
+        if(address<vm_begin||address>=vm_end||n>vm_end-address||((address|n)&4095))return;
+        std::fill_n(vm_access.begin()+((address-vm_begin)>>12),n>>12,accessible?1:0);
+#else
+        (void)address;(void)n;(void)accessible;
+#endif
+    }
     bool vm_mapped(u32 address,std::size_t n) const {
         if(!n)return true;
         const auto end=std::uint64_t(address)+n;
-        if(end>vm_end)return false;
+        if(address<vm_begin||address>=vm_end||n>vm_end-address)return false;
+#ifdef __ANDROID__
+        if(n<=4096u-(address&4095u)&&vm_access[(address-vm_begin)>>12])return true;
+#endif
         auto it=vm_allocations.upper_bound(address);
         if(it==vm_allocations.begin())return false;
         --it;
