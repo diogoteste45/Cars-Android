@@ -157,7 +157,13 @@ public:
    if(observe)observe(c);
    if(auto reason=stop_reason())throw GuestExit{static_cast<int>(reason)};
    const auto tid=cars_load32(rt.base,c.fs_base+0x24);
-   if(Clock::now()-tasks.at(tid)->last_run>=std::chrono::milliseconds(2))yield(c,0);
+   const auto slice=Clock::now()-tasks.at(tid)->last_run;
+   if(slice>=std::chrono::milliseconds(2)){
+    if(rt.trace&&slice>=std::chrono::milliseconds(100))
+     std::fprintf(stderr,"[LONG-SLICE] tid=%u frame=%u ms=%lld next=0x%08X\n",tid,rt.presents,
+        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(slice).count()),c.eip_atual);
+    yield(c,0);
+   }
   };
   main.checkpoint_user=this;
   main.checkpoint=[](X86Context& c){auto* self=static_cast<AotScheduler*>(c.checkpoint_user);if(self)self->rt.checkpoint_thread(c);};

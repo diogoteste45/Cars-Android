@@ -406,7 +406,14 @@ void dev_present(X86Context& c, std::uint8_t* b) {
         ++r.verified;
     }
     if(r.window)if(const auto stop=r.window->stop_reason())throw GuestExit{stop};
+    using Clock = std::chrono::steady_clock;
+    const auto before = r.trace ? Clock::now() : Clock::time_point{};
     const HRESULT hr = dev->Present(src_g ? &s : nullptr, dst_g ? &d : nullptr, static_cast<HWND>(native_hwnd(wnd_g)), nullptr);
+    if (r.trace) {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-before).count();
+        if (ms >= 100) std::fprintf(stderr,"[SLOW-PRESENT] frame=%u ms=%lld hr=0x%08X\n",
+                                   r.presents, static_cast<long long>(ms), static_cast<u32>(hr));
+    }
     if (FAILED(hr)) throw std::runtime_error("Present falhou: HRESULT 0x" + hx(static_cast<u32>(hr)));
     ++r.presents;
     if(r.measure_thunks){std::lock_guard lock(r.thunk_mutex);++r.thunk_frame;}

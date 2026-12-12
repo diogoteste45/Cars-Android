@@ -157,6 +157,16 @@ struct Runtime {
     struct SyncObject {
         bool event=false,manual=false;
         std::atomic<bool> signaled{false};
+        // Diagnostic only. Repeated DirectSound notifications coalesce while
+        // the event is pending, so preserve the earliest outstanding edge.
+        std::atomic<std::int64_t> audio_edge_us{0};
+        void signal_audio() {
+            if (!signaled.load()) {
+                const auto now = std::chrono::steady_clock::now().time_since_epoch();
+                audio_edge_us.store(std::chrono::duration_cast<std::chrono::microseconds>(now).count());
+            }
+            signaled.store(true);
+        }
         u32 owner=0,depth=0;
         bool thread=false;
         u32 tid=0,suspend=0,exit_code=259;

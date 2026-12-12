@@ -55,6 +55,16 @@ static void main_fn(X86Context& c,uint8_t* b){
 int main(){try{
  GuestSpace mem;mem.map_rw(0x100000,0x2000);mem.map_rw(0x200000,0x2000);
  Runtime rt;runtime=&rt;rt.base=mem.base;
+ Runtime::SyncObject audio;
+ audio.signal_audio();
+ const auto edge=audio.audio_edge_us.load();
+ std::this_thread::sleep_for(std::chrono::milliseconds(1));
+ audio.signal_audio();
+ if(!audio.signaled||!edge||audio.audio_edge_us!=edge)
+  throw std::runtime_error("repeated notification replaced first audio edge");
+ audio.signaled=false;
+ audio.signal_audio();
+ if(audio.audio_edge_us<=edge)throw std::runtime_error("audio edge did not renew");
  X86Dispatch dispatch;rt.table=&dispatch;cars_register(dispatch,main_entry,&main_fn);cars_register(dispatch,worker_entry,&worker);
  cars_register(dispatch,short_entry,&short_worker);
  cars_register(dispatch,unmapped_entry,&unmapped_worker);

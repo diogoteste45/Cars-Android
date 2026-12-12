@@ -1364,6 +1364,7 @@ void event_state(X86Context& c,std::uint8_t* b,bool signaled){
     std::lock_guard lock(rt().sync_mutex);
     const auto it=rt().sync_handles.find(arg(c,b,0));
     if(it==rt().sync_handles.end()||!it->second->event||it->second->thread)return file_fail(c,b,6,1);
+    if(!signaled)it->second->audio_edge_us.store(0);
     it->second->signaled=signaled;if(signaled)rt().sync_cv.notify_all();ret(c,b,1,1);
 }
 void SetEvent(X86Context& c,std::uint8_t* b){event_state(c,b,true);}
@@ -1392,6 +1393,7 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
     auto ready=[&](const auto& o){return o->event?o->signaled.load():!o->depth||o->owner==tid;};
     auto available=[&]{return all?std::all_of(objects.begin(),objects.end(),ready):std::any_of(objects.begin(),objects.end(),ready);};
     const bool initially_ready=available();
+    std::int64_t audio_delay_us=-1;
     auto finish=[&](u32 result){
         if(rt().trace){
             const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-began).count();
@@ -1404,6 +1406,7 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
                     std::cerr<<"0x"<<std::hex<<handles[i]<<std::dec<<':'<<(o.thread?"thread":o.event?(o.manual?"manual-event":"auto-event"):"mutex")
                              <<":signaled="<<o.signaled<<":owner="<<o.owner<<":depth="<<o.depth;
                 }
+                if(audio_delay_us>=0)std::cerr<<" audio_ready_ms="<<audio_delay_us/1000.0;
                 std::cerr<<" result="<<result<<" blocked_ms="<<elapsed/1000.0<<" seq="<<seq<<"\n";
             }
         }
@@ -1429,7 +1432,16 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
             if(!rt().sync_cv.wait_for(lock,std::chrono::milliseconds(timeout),available))return finish(258);
         }
     }
-    auto acquire=[&](auto& o){if(o->event){if(!o->manual)o->signaled=false;}else{o->owner=tid;++o->depth;}};
+    auto acquire=[&](auto& o){
+        if(!o->event){o->owner=tid;++o->depth;return;}
+        const auto edge=o->manual?o->audio_edge_us.load():o->audio_edge_us.exchange(0);
+        if(!o->manual)o->signaled=false;
+        if(rt().trace&&edge){
+            const auto now=std::chrono::steady_clock::now().time_since_epoch();
+            const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(now).count()-edge;
+            if(elapsed>audio_delay_us)audio_delay_us=elapsed;
+        }
+    };
     if(all){for(auto& o:objects)acquire(o);return finish(0);}
     for(u32 i=0;i<count;++i)if(ready(objects[i])){acquire(objects[i]);return finish(i);}
     return file_fail(c,b,6,argc,0xffffffffu);

@@ -19,7 +19,7 @@ struct SoundObject {
     u32 parent=0,listener_handle=0,notify_handle=0;
     std::vector<SoundNotification> notifications;
     void signal_stop(){
-        for(const auto& n:notifications)if(n.offset==ds_notify_stop)n.event->signaled.store(true);
+        for(const auto& n:notifications)if(n.offset==ds_notify_stop)n.event->signal_audio();
     }
     void signal_positions(double first,double end){
         const double bytes=pcm.size();
@@ -27,7 +27,7 @@ struct SoundObject {
             if(n.offset==ds_notify_stop)continue;
             double offset=n.offset;
             if(loop&&offset<first)offset+=bytes*std::ceil((first-offset)/bytes);
-            if(offset>=first&&offset<end)n.event->signaled.store(true);
+            if(offset>=first&&offset<end)n.event->signal_audio();
         }
     }
     u32 refs=1,flags=0,shadow=0,lock_offset=0,lock_first=0,lock_second=0,cooperative=1,frequency=44100;
