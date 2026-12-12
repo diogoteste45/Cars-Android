@@ -38,9 +38,46 @@ class DirectContext {
   std::array<std::uint8_t,ZYDIS_MAX_INSTRUCTION_LENGTH> bytes;
   u32 ip;
   bool valid;
+  bool visited;
  };
  std::vector<Slot> cache = std::vector<Slot>(4096);
  static_assert(sizeof(Slot)*4096 <= 8*1024*1024);
+ // A small open-addressed directory keeps frequently reused decodes
+ // independent of the direct-mapped fallback. Zero denotes an empty bucket.
+ std::vector<std::uint16_t> buckets;
+ std::vector<Slot> startup;
+ unsigned bucket(u32 ip) const {
+  unsigned k=(ip*2654435761u)>>16;
+  while(buckets[k]&&startup[buckets[k]-1].ip!=ip)k=(k+1)&65535u;
+  return k;
+ }
+ Slot& slot_for(u32 ip){
+  if(!buckets.empty()){
+   const auto id=buckets[bucket(ip)];
+   if(id)return startup[id-1];
+  }
+  return cache[(ip^(ip>>12)) % cache.size()];
+ }
+ bool decode(Slot& slot,u32 ip,const std::uint8_t* bytes,std::size_t size){
+   auto& result=slot.decoded;
+   slot.valid=false;
+   result={};
+   if(!size||!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes,size,&result.ins,result.ops)))
+    return false;
+   result.supported=cars::direct::supported(result.ins,result.ops);
+   if(result.supported){
+    const auto& i=result.ins;
+    const auto& o=result.ops;
+    result.family=cars::direct::string_op(i)?Family::String:
+      cars::direct::mmx_supported(i,o)?Family::Mmx:
+      cars::direct::sse_supported(i,o)?Family::Sse:
+      cars::direct::x87_supported(i,o)?Family::X87:Family::Integer;
+   }
+   std::memcpy(slot.bytes.data(),bytes,result.ins.length);
+   slot.ip=ip;
+   slot.valid=true;
+   return true;
+ }
  struct Register {u32* ptr;unsigned shift,width;};
  static Register reg(X86Context& c,ZydisRegister id) {
   u32* p[]={&c.eax,&c.ecx,&c.edx,&c.ebx,&c.esp,&c.ebp,&c.esi,&c.edi};
@@ -193,6 +230,32 @@ public:
  explicit DirectContext(Runtime& r):rt(r){
   if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))
    throw std::runtime_error("Cannot initialize x86 decoder");
+ }
+ // Only file-backed bytes may be decoded ahead of entry. Dynamic code
+ // stays interpreted and all slots remain subject to the live-byte check.
+ std::size_t prepare(const u32* addresses,std::size_t count){
+  if(!count||count>24576||!buckets.empty())return 0;
+  startup.reserve(count);
+  buckets.resize(65536);
+  std::size_t ready=0;
+  for(std::size_t j=0;j<count;++j){
+   const u32 ip=addresses[j];
+   const auto k=bucket(ip);
+   if(buckets[k])continue;
+   for(const auto& region:rt.code_regions){
+    if(ip<region.first||ip>=region.end||(!region.writable&&region.name!=".text"))continue;
+    auto& slot=startup.emplace_back();
+    slot.ip=ip;
+    buckets[k]=static_cast<std::uint16_t>(startup.size());
+    const auto off=std::size_t(ip-region.first);
+    if(off>=region.original.size())break;
+    const auto n=std::min<std::size_t>(15,region.original.size()-off);
+    if(!rt.mapped||!rt.mapped(ip,n)||std::memcmp(rt.base+ip,region.original.data()+off,n))break;
+    if(decode(slot,ip,rt.base+ip,n)&&slot.decoded.supported)++ready;
+    break;
+   }
+  }
+  return ready;
  }
  struct Session {
   DirectContext& engine;
@@ -407,9 +470,9 @@ public:
     [ip](const auto& r){return ip>=r.first&&ip<r.end;});
   static const std::string outside="outside-PE";
   const auto& name=region==rt.code_regions.end()?outside:region->name;
-  auto& slot=cache[(ip^(ip>>12)) % cache.size()];
+  auto& slot=slot_for(ip);
   const bool known=slot.valid && slot.ip==ip;
-  if(!known&&seen.mark(ip)&&log){*log<<from<<'\t'<<ip<<'\t'<<name<<'\n';if((seen.size()&1023)==0)log->flush();}
+  if((!known||!slot.visited)&&seen.mark(ip)&&log){*log<<from<<'\t'<<ip<<'\t'<<name<<'\n';if((seen.size()&1023)==0)log->flush();}
   if(region==rt.code_regions.end()||(!region->writable&&region->name!=".text"))
    x86_trap(c,ip,"direct context: target outside admitted executable regions");
   const auto offset=std::size_t(ip-region->first);
@@ -429,23 +492,10 @@ public:
      std::memcmp(bytes,slot.bytes.data(),result.ins.length)==0){
    ++decode_hits;
   }else{
-   slot.valid=false;
-   result={};
-   if(!size||!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes,size,&result.ins,result.ops)))
+   if(!decode(slot,ip,bytes,size))
     x86_trap(c,ip,"direct context: invalid/truncated instruction");
-   result.supported=cars::direct::supported(result.ins,result.ops);
-   if(result.supported){
-    const auto& i=result.ins;
-    const auto& o=result.ops;
-    result.family=cars::direct::string_op(i)?Family::String:
-      cars::direct::mmx_supported(i,o)?Family::Mmx:
-      cars::direct::sse_supported(i,o)?Family::Sse:
-      cars::direct::x87_supported(i,o)?Family::X87:Family::Integer;
-   }
-   std::memcpy(slot.bytes.data(),bytes,result.ins.length);
-   slot.ip=ip;
-   slot.valid=true;
   }
+  slot.visited=true;
   const auto& ins=result.ins;
   const auto& ops=result.ops;
   const bool supported=result.supported;

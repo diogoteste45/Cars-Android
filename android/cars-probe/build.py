@@ -7,6 +7,31 @@ import subprocess
 import zipfile
 
 
+def warm_index(paths, gen):
+    # Address hints never extend AOT coverage. Guest bytes are checked at runtime.
+    seen = set()
+    for path in paths:
+        with path.open(encoding="utf-8") as stream:
+            if stream.readline().split() != ["eip_before_step", "target", "section"]:
+                raise ValueError("Expected missing-blocks TSV")
+            for line in stream:
+                fields = line.rstrip().split("\t")
+                if len(fields) != 3 or not fields[1].isascii() or not fields[1].isdigit():
+                    raise ValueError("Invalid startup trace")
+                ip = int(fields[1])
+                if not 0 < ip <= 0xffffffff:
+                    raise ValueError("Invalid guest address")
+                seen.add(ip)
+                if len(seen) >= 24576:
+                    break
+        if len(seen) >= 24576:
+            break
+    if seen:
+        (gen / "cars_startup_index.inc").write_text(
+            "".join(f"{ip}u,\n" for ip in sorted(seen)), encoding="ascii")
+    return len(seen)
+
+
 def run(*args):
     subprocess.run([str(x) for x in args], check=True)
 
@@ -14,6 +39,8 @@ def run(*args):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--exe', type=Path, required=True)
+    p.add_argument('--startup-trace', type=Path, action='append', default=[],
+                   help='Private interpreter address hints, outside the checkout')
     p.add_argument('--recompiler', type=Path, required=True)
     p.add_argument('--ndk', type=Path, required=True)
     p.add_argument('--build-tools', type=Path, required=True)
@@ -59,7 +86,7 @@ def main():
         p.error('CI accepts only the synthetic fixture.exe')
     if a.dynamic_generations and not a.writes_audit:
         p.error('--dynamic-generations requires --writes-audit')
-    for checkpoint in (a.writes_audit, a.dynamic_generations):
+    for checkpoint in (a.writes_audit, a.dynamic_generations, *a.startup_trace):
         if checkpoint and (not a.private_game or not checkpoint.is_file() or root in checkpoint.resolve().parents):
             p.error('Audit inputs require a local game build and must be files outside the checkout')
     if bool(a.legacy_dxvk) != bool(a.legacy_license):
@@ -75,6 +102,8 @@ def main():
     if a.dynamic_generations:
         extra.extend(('--dynamic-generations', a.dynamic_generations.resolve()))
     run(a.recompiler.resolve(), '--emit', exe, config, out / 'report.json', gen, *extra)
+    if a.startup_trace:
+        print('Private startup hints:', warm_index(a.startup_trace, gen))
     ndk = a.ndk.resolve()
     # Discover the actual host tools, including community ARM64-host NDKs.
     # The selected compiler must execute on this host; do not silently use

@@ -473,6 +473,22 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
 
         std::cerr<<"[IMPORTS] total="<<std::dec<<pe.imports.size()
                  <<" unresolved="<<rt.unresolved_imports.size()<<" before_entry=1\n";
+#if defined(__ANDROID__) && defined(CARS_DIRECT_CONTEXT) && __has_include("cars_startup_index.inc")
+        if(!emulate){
+            static constexpr u32 hints[]={
+#include "cars_startup_index.inc"
+            };
+            const auto start=std::chrono::steady_clock::now();
+            try{
+                const auto ready=direct.prepare(hints,std::size(hints));
+                const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now()-start).count();
+                std::cerr<<"[PREDECODE] hints="<<std::size(hints)<<" ready="<<ready<<" ms="<<ms<<"\n";
+            }catch(const std::bad_alloc&){
+                std::cerr<<"[PREDECODE] skipped due to memory pressure\n";
+            }
+        }
+#endif
         X86Context ctx; ctx.dispatch = table.get(); ctx.fs_base = teb;
         if(rt.measure_thunks)ctx.observe_thunk=&measure_thunk;
         if (rt.trace) {
