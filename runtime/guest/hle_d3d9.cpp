@@ -140,7 +140,13 @@ void com_release(X86Context& c, std::uint8_t* b) {
         else if(it->second.kind==ComObject::Texture)static_cast<IDirect3DTexture9*>(it->second.real)->UnlockRect(it->second.locked_level);
         else if(it->second.kind==ComObject::Surface)static_cast<IDirect3DSurface9*>(it->second.real)->UnlockRect();
     }
-    if (it->second.guest_refs == 1) release_rect_shadow(it->second);
+    if (it->second.guest_refs == 1) {
+        const auto& obj = it->second;
+        if (obj.kind == ComObject::VertexBuffer || obj.kind == ComObject::IndexBuffer)
+            rt().free_buffer_shadows.emplace(obj.shadow_capacity, obj.shadow);
+        else
+            release_rect_shadow(it->second);
+    }
     const ULONG n = static_cast<IUnknown*>(it->second.real)->Release();
     if (--it->second.guest_refs == 0) { cars_store32(b, g, 0); rt().com.erase(it); }     // vtbl zerada: uso após Release vira trap, não UB silencioso
     ret(c, b, static_cast<u32>(n), 1);
@@ -469,8 +475,9 @@ void dev_draw_primitive_up(X86Context& c, std::uint8_t* b) {
 constexpr u32 invalid_call = static_cast<u32>(D3DERR_INVALIDCALL);
 
 bool can_allocate_buffer(Runtime& r, u32 length) {
-    return length && r.heap_end - r.heap >= 8 &&
-        ((std::uint64_t{length} + 3u) & ~std::uint64_t{3}) <= r.heap_end - r.heap - 8;
+    if (!length || r.heap > r.heap_end || r.heap_end - r.heap < 8) return false;
+    if (r.free_buffer_shadows.lower_bound(length) != r.free_buffer_shadows.end()) return true;
+    return ((std::uint64_t{length} + 3u) & ~std::uint64_t{3}) <= r.heap_end - r.heap - 8;
 }
 
 void register_buffer(ComObject::Kind kind, IUnknown* native, u32 length, u32 usage, u32 out) {
@@ -485,8 +492,16 @@ void register_buffer(ComObject::Kind kind, IUnknown* native, u32 length, u32 usa
     auto& obj = object(guest, kind);
     obj.size = length;
     obj.usage = usage;
-    obj.shadow = r.heap;
-    r.heap += (length + 3u) & ~3u;
+    auto reusable = r.free_buffer_shadows.lower_bound(length);
+    if (reusable != r.free_buffer_shadows.end()) {
+        obj.shadow = reusable->second;
+        obj.shadow_capacity = reusable->first;
+        r.free_buffer_shadows.erase(reusable);
+    } else {
+        obj.shadow = r.heap;
+        obj.shadow_capacity = (length + 3u) & ~3u;
+        r.heap += obj.shadow_capacity;
+    }
     cars_store32(r.base, out, guest);
 }
 

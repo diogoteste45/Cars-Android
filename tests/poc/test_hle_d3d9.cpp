@@ -301,10 +301,14 @@ int main() {
     CHECK(invoke(dev, 57, {dev, 7, 0}) == D3D_OK);
     CHECK(invoke(dev, 81, {dev, D3DPT_TRIANGLELIST, 2, 2}) == D3D_OK && mock->dev->buffered_draws == 1);
     CHECK(invoke(vb, 2, {vb}) == 0 && cars_load32(b, vb) == 0);
+    // Only the COM header fits. Reuse the released vertex storage for indices.
+    rt.heap_end = rt.heap + 8;
     CHECK(invoke(dev, 27, {dev, 128, 0, D3DFMT_INDEX16, D3DPOOL_DEFAULT, outp, 0}) == D3D_OK);
+    rt.heap_end = arena_end;
     const u32 ib = cars_load32(b, outp);
     CHECK(invoke(ib, 11, {ib, 20, 12, outp, 0}) == D3D_OK);
     const u32 index_shadow = cars_load32(b, outp);
+    CHECK(index_shadow - 20 == shadow - 4);
     CHECK(index_shadow >= 0x10000000 && index_shadow < rt.heap_end && cars_load32(b, index_shadow)==0xcdcdcdcdu);
     cars_store32(b, index_shadow, 1);
     CHECK(invoke(ib, 12, {ib}) == D3D_OK);
