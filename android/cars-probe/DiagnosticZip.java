@@ -7,7 +7,7 @@ final class DiagnosticZip {
     static void write(File root,OutputStream target) throws IOException {
         if(target==null)throw new IOException("Destino indisponível");
         try(ZipOutputStream zip=new ZipOutputStream(target)){
-            for(String name:new String[]{"cars-startup.txt","vulkan-run/native-crash.txt","vulkan-run/missing-blocks.tsv","vulkan-run/vulkan.jsonl","vulkan-run/terminate.log"}){
+            for(String name:new String[]{"cars-startup.txt","vulkan-run/native-crash.txt","vulkan-run/missing-blocks.tsv","vulkan-run/missing-items.log","vulkan-run/vulkan.jsonl","vulkan-run/terminate.log"}){
                 File f=new File(root,name);
                 if(!f.isFile())continue;
                 zip.putNextEntry(new ZipEntry(name));

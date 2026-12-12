@@ -4,6 +4,7 @@
 // bypass. Read-only code is verified against the PE. Writable executable
 // regions are decoded from guest memory without saving or recompiling bytes.
 #include "hle.hpp"
+#include "missing_collector.hpp"
 #include <Zydis/Zydis.h>
 #include "cars/direct_forms.hpp"
 #include <algorithm>
@@ -187,6 +188,11 @@ public:
   if(!self||b!=self->rt.base)x86_trap(c,c.eip_atual,"direct context unavailable");
   self->step(c,c.indirect_target);
  }
+ static void dispatch_aot_gap(X86Context& c,std::uint8_t* b){
+  auto* self=current.load();
+  if(!self||b!=self->rt.base)x86_trap(c,c.eip_atual,"direct context unavailable");
+  self->step(c,c.indirect_target,true);
+ }
  void x87_step(X86Context& c,const Ins& i,const Op* o){
   const auto m=i.mnemonic;
   const auto n=i.operand_count_visible;
@@ -362,7 +368,7 @@ public:
   if(repeated&&--c.ecx&&(!(compare||scan)||
      (bool(c.zf)!=bool(ins.attributes&ZYDIS_ATTRIB_HAS_REPNE))))c.eip_atual=ip;
  }
- void step(X86Context& c,u32 ip){
+ void step(X86Context& c,u32 ip,bool aot_gap=false){
   const auto from=c.eip_atual;
   c.eip_atual=ip;
   const auto region=std::find_if(rt.code_regions.begin(),rt.code_regions.end(),
@@ -388,7 +394,26 @@ public:
   if(!region->writable&&(!rt.mapped||!rt.mapped(ip,ins.length)||
      std::memcmp(rt.base+ip,bytes,ins.length)!=0))
    x86_trap(c,ip,"direct context: PE bytes changed");
-  if(!cars::direct::supported(ins,ops)){
+  const bool supported=cars::direct::supported(ins,ops);
+  if(aot_gap||!supported){
+   if(rt.missing_collector){
+    const bool can_skip=!supported && ins.meta.branch_type==ZYDIS_BRANCH_TYPE_NONE &&
+      (ins.meta.category==ZYDIS_CATEGORY_X87_ALU || ins.meta.category==ZYDIS_CATEGORY_SSE ||
+       ins.meta.category==ZYDIS_CATEGORY_MMX || ins.meta.category==ZYDIS_CATEGORY_DATAXFER ||
+       ins.meta.category==ZYDIS_CATEGORY_BINARY || ins.meta.category==ZYDIS_CATEGORY_LOGICAL);
+    std::string hex_bytes;
+    constexpr char digits[]="0123456789abcdef";
+    for(unsigned j=0;j<ins.length;++j){
+     hex_bytes+=digits[bytes[j]>>4];
+     hex_bytes+=digits[bytes[j]&15];
+    }
+    rt.missing_collector->record("opcode="+cars::direct::form(ins,ops),
+      std::string(aot_gap?"source=aot":"source=direct")+" bytes="+hex_bytes+" size="+std::to_string(ins.length)+" section="+name+
+      " eip="+std::to_string(ip)+" from="+std::to_string(from)+(supported?" action=interpret":can_skip?" action=skip":" action=stop"));
+    if(can_skip){c.eip_atual=ip+ins.length;++instructions;return;}
+   }
+  }
+  if(!supported){
    if(log){*log<<from<<'\t'<<ip<<'\t'<<name<<":unsupported:"<<cars::direct::form(ins,ops)<<'\n';log->flush();}
    throw CarsGuestFault(ip,0xc000001du);
   }

@@ -1,5 +1,6 @@
 // cars_poc_run <jogo.exe> <libdxvk_d3d9.so>: mapeia o PE32 no espaço convidado, liga as importações ao dispatch e executa o entry recompilado.
 #include "hle.hpp"
+#include "missing_collector.hpp"
 #include "seh.hpp"
 #include "aot_scheduler.hpp"
 #ifdef CARS_DIRECT_CONTEXT
@@ -210,16 +211,24 @@ void missing_import(X86Context& ctx, std::uint8_t* base) {
     const auto& pending = cars::hle::g_rt->unresolved_imports;
     const auto it = pending.find(ctx.indirect_target);
     if (it == pending.end()) throw std::runtime_error("Thunk de importação sem identificação");
-    if (cars::hle::g_rt->lenient_imports) {
-        const auto key = cars::hle::lower(it->second);
+    auto& rt = *cars::hle::g_rt;
+    const auto key = cars::hle::lower(it->second);
+    if (rt.lenient_imports || rt.missing_collector) {
         for (const auto& abi : cars::hle::import_abi) {
             if (cars::hle::lower(std::string(abi.name)) != key) continue;
-            std::cerr << "[FALTA] " << it->second << " (chamado de 0x" << std::hex
-                      << ctx.eip_atual << std::dec << ")\n";
+            if (rt.missing_collector)
+                rt.missing_collector->record("import=" + key,
+                    "bytes=- size=0 eip=" + std::to_string(ctx.eip_atual) + " action=return-default");
+            else
+                std::cerr << "[FALTA] " << it->second << " (chamado de 0x" << std::hex
+                          << ctx.eip_atual << std::dec << ")\n";
             cars::hle::return_missing_import(ctx, base, abi);
             return;
         }
     }
+    if (rt.missing_collector)
+        rt.missing_collector->record("import=" + key,
+            "bytes=- size=0 eip=" + std::to_string(ctx.eip_atual) + " action=stop-unknown-abi");
     throw std::runtime_error("Import sem HLE chamado: " + it->second +
                              " (EIP convidado " + std::to_string(ctx.eip_atual) + ")");
 }
@@ -232,7 +241,13 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         hle::GuestSpace gs;
         gs.map_rw(pe.image_base, pe.image_size);
         if (auto h = pe.view(0); !h.empty()) std::memcpy(gs.base + pe.image_base, h.data(), h.size());
-        hle::Runtime rt; rt.base = gs.base; rt.lenient_imports = lenient_imports;
+        MissingCollector collector;
+        hle::Runtime rt;
+        if (const char* path = std::getenv("CARS_MISSING_COLLECTOR")) {
+            if (!collector.open(path)) throw std::runtime_error("Cannot open CARS_MISSING_COLLECTOR");
+            rt.missing_collector = &collector;
+        }
+        rt.base = gs.base; rt.lenient_imports = lenient_imports;
         rt.measure_thunks=std::getenv("CARS_MEASURE_THUNKS")!=nullptr;
         ThunkReport thunk_report{rt};
         const long host_page=sysconf(_SC_PAGESIZE);
@@ -378,6 +393,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             }
             direct.log=missing_log.is_open()?&missing_log:nullptr;
             table->direct_fallback=&DirectContext::dispatch;
+            if(rt.missing_collector) table->collect_aot_gap=&DirectContext::dispatch_aot_gap;
         }
 #endif
 

@@ -76,7 +76,10 @@ struct ComObject {
     u32 locked_pitch=0, locked_level=0, shadow_capacity=0;
 };
 
+class MissingCollector;
+
 struct Runtime {
+    MissingCollector* missing_collector = nullptr;
     std::uint8_t* base = nullptr;
     std::function<bool(u32,std::size_t)> mapped;
     // Isolated guest virtual allocations. Never expose executable host pages.

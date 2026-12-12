@@ -367,7 +367,8 @@ struct X86Dispatch {
  std::vector<std::pair<std::uint32_t,std::uint64_t>> diagnostic_regions;
 #endif
  X86Handler direct_fallback{}; // Optional runtime-owned, PE-verified interpreter.
- std::vector<std::pair<std::uint32_t,std::uint64_t>> executable; std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
+ std::vector<std::pair<std::uint32_t,std::uint64_t>> executable; std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20);
+ X86Handler collect_aot_gap{}; };
 struct X86Context { void (*checkpoint)(X86Context&){}; void* checkpoint_user{}; X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){};
                     bool (*memory_mapped)(void*,std::uint32_t,std::size_t){}; void* memory_user{};
                     void (*observe_edge)(const X86Context&,std::uint32_t,unsigned){};
@@ -1685,7 +1686,10 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
   if(raw[end]||n<65536||n>20000000)throw std::runtime_error("CARS_AOT_UNIT_BYTES must be 65536..20000000");
   limit=static_cast<std::size_t>(n);
  }
- constexpr std::string_view prologue="#include \"cars_runtime.hpp\"\n#define T(a,m) x86_trap(ctx,a,#m)\n"
+ const std::string prologue=std::string("#include \"cars_runtime.hpp\"\n")+
+ (a.block_mode ? "#define T(a,m) do { if(ctx.dispatch && ctx.dispatch->collect_aot_gap) { ctx.indirect_target=a; return ctx.dispatch->collect_aot_gap(ctx,base); } x86_trap(ctx,a,#m); } while(false)\n"
+               : "#define T(a,m) x86_trap(ctx,a,#m)\n")+
+
  "#if defined(__clang__)\n#define CARS_BLOCK_TRANSFER(f,target) [[clang::musttail]] return f(ctx,base)\n"
  "#else\n#define CARS_BLOCK_TRANSFER(f,target) do { (void)f; ctx.eip_atual=target; return; } while(false)\n#endif\n";
 

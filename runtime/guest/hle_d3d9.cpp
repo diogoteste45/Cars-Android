@@ -1,4 +1,5 @@
 #include "hle.hpp"
+#include "missing_collector.hpp"
 #include <d3d9.h>
 #include <array>
 #include <bit>
@@ -982,7 +983,20 @@ template<bool Texture> void gfx_unlock_rect(X86Context& c,std::uint8_t* b){
 #undef GFX_NEW
 
 // ---- slots sem implementação: trap explícito, nunca sucesso silencioso
-template <unsigned Iface, unsigned Slot> void unimplemented(X86Context& c, std::uint8_t*) {
+template <unsigned Iface, unsigned Slot> void unimplemented(X86Context& c, std::uint8_t* b) {
+    if (rt().missing_collector) {
+        // Known HRESULT-only setters can be skipped without synthesizing objects
+        // or leaving output pointers uninitialized. Includes the COM this word.
+        constexpr unsigned words = Iface == 1 && (Slot == 55 || Slot == 71) ? 3 :
+                                   Iface == 1 && Slot == 73 ? 2 : 0;
+        rt().missing_collector->record("com=" + std::to_string(Iface) + "/" + std::to_string(Slot),
+            "bytes=- size=0 eip=" + hx(c.eip_atual) +
+            (words ? " action=return-s-ok" : " action=stop-no-fallback"));
+        if constexpr (words) {
+            ret(c, b, S_OK, words);
+            return;
+        }
+    }
     throw std::runtime_error(std::string(Iface == 9 ? "IDirect3DQuery9" : Iface == 8 ? "IDirect3DPixelShader9" : Iface == 7 ? "IDirect3DVertexShader9" : Iface == 6 ? "IDirect3DVertexDeclaration9" : Iface == 5 ? "IDirect3DSurface9" : Iface == 4 ? "IDirect3DTexture9" : Iface == 3 ? "IDirect3DIndexBuffer9" : Iface == 2 ? "IDirect3DVertexBuffer9" : Iface == 1 ? "IDirect3DDevice9" : "IDirect3D9") + " slot " + std::to_string(Slot) + " não implementado (eip=0x" + hx(c.eip_atual) + ")");
 }
 template <unsigned Iface, unsigned... I> std::array<X86Handler, sizeof...(I)> traps(std::integer_sequence<unsigned, I...>) {

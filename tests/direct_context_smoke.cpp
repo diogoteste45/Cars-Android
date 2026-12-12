@@ -109,6 +109,30 @@ int main(){try{
  direct.step(c,c.eip_atual);
  if(cars_x87_to_double(cars_x87_get(c,0))!=-1||(cars_x87_status(c)&0x4700u)!=0x4000)
   throw std::runtime_error("FPREM1 result or quotient flags");
+ // FXTRACT is decoded but missing. The collector advances over both sites and deduplicates.
+ const std::vector<std::uint8_t> gaps={0xd9,0xf4,0xd9,0xf4,0x90,0x0f,0x0b};
+ std::copy(gaps.begin(),gaps.end(),mem.begin()+entry);
+ rt.code_regions[0]={".text",entry,entry+static_cast<u32>(gaps.size()),gaps};
+ MissingCollector collector;
+ const char* log_path="direct-context-missing-test.log";
+ if(!collector.open(log_path))throw std::runtime_error("cannot open collector log");
+ rt.missing_collector=&collector;
+ direct.step(c,entry);
+ if(c.eip_atual!=entry+2)throw std::runtime_error("collector did not advance to second site");
+ direct.step(c,c.eip_atual);
+ if(c.eip_atual!=entry+4)throw std::runtime_error("collector did not deduplicate and advance");
+ direct.step(c,c.eip_atual,true);
+ if(c.eip_atual!=entry+5)throw std::runtime_error("AOT gap did not use interpreter");
+ if(!rejected(c.eip_atual))throw std::runtime_error("collector accepted UD2");
+ std::ifstream missing(log_path);
+ std::string line;
+ if(!std::getline(missing,line)||line.find("fxtract")==std::string::npos||
+    line.find("bytes=d9f4 size=2")==std::string::npos||line.find("action=skip")==std::string::npos)
+  throw std::runtime_error("invalid collector instruction log");
+ if(!std::getline(missing,line)||line.find("action=interpret")==std::string::npos||
+    !std::getline(missing,line)||line.find("action=stop")==std::string::npos||
+    std::getline(missing,line))
+  throw std::runtime_error("collector deduplication or stop log missing");
  std::cout<<"Verified direct-context dispatch, flags, stack, logging, and byte guard passed\n";
  return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

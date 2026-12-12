@@ -59,6 +59,9 @@ public class MainActivity extends Activity {
         renderer.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,legacyAvailable?new String[]{"DXVK 3.1.1 (Vulkan 1.3)","DXVK 1.9.2b (experimental)"}:new String[]{"DXVK 3.1.1 (Vulkan 1.3)"}));
         panel.addView(renderer);
         if(!legacyAvailable){TextView legacyNotice=new TextView(this);legacyNotice.setText("DXVK 1.9.2b ainda não está empacotado.");panel.addView(legacyNotice);}
+        android.widget.CheckBox collect=new android.widget.CheckBox(this);
+        collect.setText("Coletar instruções ausentes (experimental)");
+        panel.addView(collect);
         Button run=new Button(this);run.setText("Executar com Vulkan");panel.addView(run);
         run.setOnClickListener(v->{
             if(!Environment.isExternalStorageManager()){status.setText("Conceda acesso aos arquivos.");return;}
@@ -71,7 +74,7 @@ public class MainActivity extends Activity {
                 getPreferences(0).edit().putString("folder",dir.getAbsolutePath()).apply();
                 String driver=driverIds[drivers.getSelectedItemPosition()];
                 getPreferences(0).edit().putString("driver",driver).apply();
-                startActivity(new Intent(this,ProbeActivity.class).putExtra("game",exe.getCanonicalPath()).putExtra("driver",driver).putExtra("backend",renderer.getSelectedItemPosition()==1?"legacy":"modern"));
+                startActivity(new Intent(this,ProbeActivity.class).putExtra("collectMissing",collect.isChecked()).putExtra("game",exe.getCanonicalPath()).putExtra("driver",driver).putExtra("backend",renderer.getSelectedItemPosition()==1?"legacy":"modern"));
             }catch(Exception e){status.setText("Falha: "+e.getMessage());}
         });
         Button logs=new Button(this);logs.setText("Exportar último diagnóstico");panel.addView(logs);

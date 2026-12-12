@@ -141,7 +141,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_requestStop(JNIEnv*,jobject,
     lifecycle_cv.notify_all();
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject,jstring input,jstring logfile,jobject surface,jstring libdir,jstring driverdir,jstring mode,jstring diagdir,jstring backend) {
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject,jstring input,jstring logfile,jobject surface,jstring libdir,jstring driverdir,jstring mode,jstring diagdir,jstring backend,jboolean collect_missing) {
     std::lock_guard guard(runtime_mutex);
     try{
         auto path=utf(env,input),dir=utf(env,diagdir),libs=utf(env,libdir),driver=utf(env,driverdir),selection=utf(env,mode);
@@ -152,6 +152,12 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             setenv("CARS_TRACE","1",1);
             unsetenv("CARS_CPU_UNICORN");
             setenv("CARS_MISSING_BLOCKS",(dir+"/missing-blocks.tsv").c_str(),1);
+            if(collect_missing) {
+                if(setenv("CARS_MISSING_COLLECTOR",(dir+"/missing-items.log").c_str(),1)!=0)
+                    throw std::runtime_error("Cannot configure missing instruction collector");
+            } else {
+                unsetenv("CARS_MISSING_COLLECTOR");
+            }
             std::cerr<<"[CPU] Static ARM64 AOT; PE-verified direct-context fallback (initial integer subset)\n";
             const auto graphics=utf(env,backend);
             if(graphics!="modern"&&graphics!="legacy")throw std::runtime_error("Invalid graphics backend");
