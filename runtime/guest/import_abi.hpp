@@ -1,6 +1,8 @@
 #pragma once
 #include "cars_runtime.hpp"
 #include <string_view>
+#include <string>
+#include <unordered_map>
 
 namespace cars::hle {
 struct ImportAbi {
@@ -18,6 +20,21 @@ inline constexpr ImportAbi import_abi[] = {
 #undef CARS_GRAPHICS
 #undef CARS_MISSING
 };
+std::string lower(std::string s);
+
+// Preserve the first declared signature, just like the previous linear scan.
+// Trace callers already normalize their event key, including dynamically bound APIs.
+inline const ImportAbi* find_import_abi(const std::string& normalized_name) {
+    static const auto index = [] {
+        std::unordered_map<std::string, const ImportAbi*> entries;
+        for (const auto& abi : import_abi)
+            entries.try_emplace(lower(std::string(abi.name)), &abi);
+        return entries;
+    }();
+    const auto it = index.find(normalized_name);
+    return it == index.end() ? nullptr : it->second;
+}
+
 // Apenas para sondagem: APIs ausentes continuam sem implementação.
 inline void return_missing_import(X86Context& ctx, std::uint8_t* base, const ImportAbi& abi) {
     cars_store32(base, cars_fs_base(ctx) + 0x34, 120); // ERROR_CALL_NOT_IMPLEMENTED

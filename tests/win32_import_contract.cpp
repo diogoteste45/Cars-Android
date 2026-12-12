@@ -829,7 +829,12 @@ int main() {
         assert(caught);
     }
     unsigned signatures = 0;
+    assert(find_import_abi("unknown.dll!no_signature") == nullptr);
     for (const auto& abi : import_abi) {
+        const auto key = lower(std::string(abi.name));
+        const auto* indexed = find_import_abi(key);
+        assert(indexed && lower(std::string(indexed->name)) == key);
+        assert(indexed->words == abi.words && indexed->callee_pops == abi.callee_pops);
         ++signatures;
         ctx.esp = 64;
         ctx.eax = 0xffffffff;

@@ -186,21 +186,21 @@ void trace_api(const X86Context& ctx, std::uint32_t target) {
     const auto it = labels.find(target);
     if (it == labels.end()) return;
     auto& r=*cars::hle::g_rt;
-    std::ostringstream event;event<<"api\t"<<cars::hle::lower(it->second);
-    bool known=false;
-    for(const auto& abi:cars::hle::import_abi){
-        if(cars::hle::lower(std::string(abi.name))!=cars::hle::lower(it->second))continue;
-        known=true;
-        for(unsigned i=0;i<abi.words;++i){
+    const auto key = cars::hle::lower(it->second);
+    std::ostringstream event;
+    event << "api\t" << key;
+    if (const auto* abi = cars::hle::find_import_abi(key)) {
+        for (unsigned i=0; i<abi->words; ++i) {
             const auto at=std::uint64_t(ctx.esp)+4+4*i;
             if(at>0xffffffffull||!r.mapped(static_cast<std::uint32_t>(at),4)){event<<"\t?";continue;}
             event<<'\t'<<cars_load32(r.base,static_cast<std::uint32_t>(at));
         }
-        break;
+    } else {
+        event << "\t?";
     }
-    if(!known)event<<"\t?";
-    if(r.equivalence.is_open())r.equivalence<<event.str()<<'\n';
-    r.recent_api_calls.push_back(event.str()+" eip="+std::to_string(ctx.eip_atual)+" esp="+std::to_string(ctx.esp));
+    const auto line = event.str();
+    if(r.equivalence.is_open())r.equivalence<<line<<'\n';
+    r.recent_api_calls.push_back(line+" eip="+std::to_string(ctx.eip_atual)+" esp="+std::to_string(ctx.esp));
     if(r.recent_api_calls.size()>50)r.recent_api_calls.pop_front();
     auto count=++r.api_trace_counts[target];
     if(!std::getenv("CARS_TRACE_FULL")&&count>8&&(count&(count-1)))return;
@@ -214,15 +214,14 @@ void missing_import(X86Context& ctx, std::uint8_t* base) {
     auto& rt = *cars::hle::g_rt;
     const auto key = cars::hle::lower(it->second);
     if (rt.lenient_imports || rt.missing_collector) {
-        for (const auto& abi : cars::hle::import_abi) {
-            if (cars::hle::lower(std::string(abi.name)) != key) continue;
+        if (const auto* abi = cars::hle::find_import_abi(key)) {
             if (rt.missing_collector)
                 rt.missing_collector->record("import=" + key,
                     "bytes=- size=0 eip=" + std::to_string(ctx.eip_atual) + " action=return-default");
             else
                 std::cerr << "[FALTA] " << it->second << " (chamado de 0x" << std::hex
                           << ctx.eip_atual << std::dec << ")\n";
-            cars::hle::return_missing_import(ctx, base, abi);
+            cars::hle::return_missing_import(ctx, base, *abi);
             return;
         }
     }
