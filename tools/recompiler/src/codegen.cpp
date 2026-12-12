@@ -357,6 +357,8 @@ struct X86Dispatch {
  std::vector<std::pair<std::uint32_t,std::uint64_t>> diagnostic_regions;
 #endif
  X86Handler direct_fallback{}; // Optional runtime-owned, PE-verified interpreter.
+ // Immutable mappings established before the first guest thread starts.
+ std::array<std::pair<std::uint64_t,std::uint64_t>,8> permanent{};
  std::vector<std::pair<std::uint32_t,std::uint64_t>> executable; std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20);
  X86Handler collect_aot_gap{}; };
 struct X86Context { void (*checkpoint)(X86Context&){}; void* checkpoint_user{}; X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){};
@@ -478,6 +480,14 @@ struct CarsGuestFault : std::runtime_error {
 inline void cars_check_memory(std::uint32_t address,unsigned bytes,bool writing) {
  const auto end=std::uint64_t(address)+bytes;
  auto* context=cars_memory_context;
+#if defined(__ANDROID__) && defined(CARS_AOT_ONLY)
+ if(bytes&&context&&context->dispatch){
+  for(const auto& [lo,hi]:context->dispatch->permanent){
+   if(!hi)break;
+   if(address>=lo&&end<=hi)return;
+  }
+ }
+#endif
  if(bytes&&end<=0x100000000ull&&
     (!context||!context->memory_mapped||context->memory_mapped(context->memory_user,address,bytes)))return;
  CarsGuestFault fault(context?context->eip_atual:0,0xc0000005u);

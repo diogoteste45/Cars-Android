@@ -337,6 +337,11 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
 #endif
         auto table = std::make_unique<X86Dispatch>();          // 8 MiB: fora da pilha do host
 #ifndef CARS_UNICORN_ONLY
+#if defined(__ANDROID__) && defined(CARS_AOT_ONLY)
+        // Keep the generic validator for dynamic VM, file views and all misses.
+        std::copy_n(gs.ranges.begin(),std::min(gs.ranges.size(),table->permanent.size()),
+                    table->permanent.begin());
+#endif
         if(!emulate)cars_registrar_funcoes(*table);
 #endif                         // funções geradas, por endereço x86
 #if defined(CARS_HOST_MIXED) && defined(CARS_HAS_UNICORN) && !defined(__ANDROID__)
