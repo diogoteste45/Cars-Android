@@ -95,6 +95,32 @@ struct GuestPresentParams {
 static_assert(sizeof(GuestPresentParams) == 56, "layout x86 de D3DPRESENT_PARAMETERS");
 static_assert(sizeof(RECT) == 16 && sizeof(D3DRECT) == 16, "RECT/D3DRECT precisam de 4 x int32");
 
+// pBits is valid only until UnlockRect. The native resource owns the pixels
+// between locks, so even live surfaces can share storage at different times.
+bool acquire_rect_shadow(ComObject& resource, u32 bytes) {
+    auto& runtime = rt();
+    const u32 padded = (bytes + 3u) & ~3u;
+    auto available = runtime.free_rect_shadows.lower_bound(padded);
+    if (available != runtime.free_rect_shadows.end()) {
+        resource.shadow = available->second;
+        resource.shadow_capacity = available->first;
+        runtime.free_rect_shadows.erase(available);
+        return true;
+    }
+    if (padded > runtime.heap_end - runtime.heap) return false;
+    resource.shadow = runtime.heap;
+    resource.shadow_capacity = padded;
+    runtime.heap += padded;
+    return true;
+}
+
+void release_rect_shadow(ComObject& resource) {
+    if (!resource.shadow_capacity) return;
+    rt().free_rect_shadows.emplace(resource.shadow_capacity, resource.shadow);
+    resource.shadow = 0;
+    resource.shadow_capacity = 0;
+}
+
 // ---- IUnknown
 void com_addref(X86Context& c, std::uint8_t* b) {
     enter(c, "IUnknown::AddRef");
@@ -114,6 +140,7 @@ void com_release(X86Context& c, std::uint8_t* b) {
         else if(it->second.kind==ComObject::Texture)static_cast<IDirect3DTexture9*>(it->second.real)->UnlockRect(it->second.locked_level);
         else if(it->second.kind==ComObject::Surface)static_cast<IDirect3DSurface9*>(it->second.real)->UnlockRect();
     }
+    if (it->second.guest_refs == 1) release_rect_shadow(it->second);
     const ULONG n = static_cast<IUnknown*>(it->second.real)->Release();
     if (--it->second.guest_refs == 0) { cars_store32(b, g, 0); rt().com.erase(it); }     // vtbl zerada: uso após Release vira trap, não UB silencioso
     ret(c, b, static_cast<u32>(n), 1);
@@ -955,10 +982,9 @@ template<bool Texture> void gfx_lock_rect(X86Context& c,std::uint8_t* b){
     else if(fmt>255){unlock();return fail(D3DERR_NOTAVAILABLE,"unsupported-format");}
     const auto bytes=std::uint64_t(lock.Pitch>0?lock.Pitch:0)*rows;
     if(!lock.pBits||!bytes||bytes>8u*1024u*1024u){unlock();return fail(D3DERR_INVALIDCALL,"invalid-native-layout");}
-    if(bytes>o.shadow_capacity){
-        const auto padded=(bytes+3)&~std::uint64_t(3);
-        if(padded>rt().heap_end-rt().heap){unlock();return fail(E_OUTOFMEMORY,"guest-shadow-heap");}
-        o.shadow=rt().heap;rt().heap+=static_cast<u32>(padded);o.shadow_capacity=static_cast<u32>(padded);
+    if (!acquire_rect_shadow(o, static_cast<u32>(bytes))) {
+        unlock();
+        return fail(E_OUTOFMEMORY, "guest-shadow-heap");
     }
     o.lock_started=std::chrono::steady_clock::now();
     o.locked_native=lock.pBits;o.locked_pitch=static_cast<u32>(lock.Pitch);o.locked_level=level;o.lock_size=static_cast<u32>(bytes);o.lock_flags=flags;
@@ -971,7 +997,10 @@ template<bool Texture> void gfx_unlock_rect(X86Context& c,std::uint8_t* b){
     if(!o.locked_native||(Texture&&GFX_A(1)!=o.locked_level))return GFX_RET(D3DERR_INVALIDCALL,n);
     if(!(o.lock_flags&D3DLOCK_READONLY))std::memcpy(o.locked_native,b+o.shadow,o.lock_size);
     HRESULT hr;if constexpr(Texture)hr=static_cast<IDirect3DTexture9*>(o.real)->UnlockRect(o.locked_level);else hr=static_cast<IDirect3DSurface9*>(o.real)->UnlockRect();
-    o.locked_native=nullptr;o.lock_size=0;GFX_RET(hr,n);
+    o.locked_native = nullptr;
+    o.lock_size = 0;
+    release_rect_shadow(o);
+    GFX_RET(hr,n);
 }
 #undef GFX_BEGIN
 #undef GFX_RET

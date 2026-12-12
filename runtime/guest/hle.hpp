@@ -226,6 +226,8 @@ struct Runtime {
     } desktop;
     bool quit_pending=false;u32 quit_message=0;
     std::unordered_map<u32, ComObject> com;
+    // Free guest LockRect ranges, keyed by capacity in bytes.
+    std::multimap<u32, u32> free_rect_shadows;
     u32 vtbl_d3d9 = 0, vtbl_dev = 0, vtbl_vb = 0, vtbl_ib = 0;
     std::array<u32,6> vtbl_extra{};
     struct CodeRegion {

@@ -256,6 +256,22 @@ int main() {
     CHECK(invoke(surface, 13, {surface, locked_rect, 0, D3DLOCK_READONLY}) == D3D_OK);
     CHECK(cars_load32(b, cars_load32(b, locked_rect + 4)) == 0x12345678);
     CHECK(invoke(surface, 14, {surface}) == D3D_OK);
+    // Another surface must be able to lock after the previous UnlockRect,
+    // even when only the COM handle fits at the end of the arena.
+    const u32 arena_end = rt.heap_end;
+    rt.heap_end = rt.heap + 8;
+    CHECK(invoke(dev, 18, {dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, outp}) == D3D_OK);
+    const u32 second_surface = cars_load32(b, outp);
+    CHECK(invoke(second_surface, 13, {second_surface, locked_rect, 0, D3DLOCK_DISCARD}) == D3D_OK);
+    const u32 reused = cars_load32(b, locked_rect + 4);
+    CHECK(reused == pixels && cars_load32(b, reused) == 0);
+    CHECK(invoke(surface, 13, {surface, locked_rect, 0, 0}) == static_cast<u32>(E_OUTOFMEMORY));
+    CHECK(cars_load32(b, locked_rect + 4) == 0);
+    CHECK(invoke(second_surface, 2, {second_surface}) == 0);
+    CHECK(invoke(surface, 13, {surface, locked_rect, 0, D3DLOCK_READONLY}) == D3D_OK);
+    CHECK(cars_load32(b, cars_load32(b, locked_rect + 4)) == 0x12345678);
+    CHECK(invoke(surface, 14, {surface}) == D3D_OK);
+    rt.heap_end = arena_end;
     CHECK(invoke(surface, 2, {surface}) == 0);
 
     CHECK(invoke(dev, 26, {dev, 128, D3DUSAGE_DYNAMIC, 0x44, D3DPOOL_DEFAULT, outp, 0}) == D3D_OK);
