@@ -22,7 +22,7 @@ class ParallelRanges {
  std::array<std::thread,7> workers;
  unsigned created=0,remaining=0,lanes=1,size=0;
  std::uint64_t generation=0;
- bool closing=false;
+ bool closing=false,pending=false;
  void* data=nullptr;
  Fn fn=nullptr;
  void slice(unsigned id) noexcept {
@@ -52,17 +52,33 @@ public:
  unsigned max_lanes=1;
  std::uint64_t parallel_items=0,serial_items=0,batch_us=0;
  ~ParallelRanges(){
+  join();
   {std::lock_guard lock(mutex);closing=true;}
   work.notify_all();
   for(auto& t:workers)if(t.joinable())t.join();
  }
+ // Only the submitting thread calls these functions. The returned
+ // prefix is ready for immediate consumption. join() publishes the rest.
+ void join(){
+  if(!pending)return;
+  const auto begin=std::chrono::steady_clock::now();
+  std::unique_lock lock(mutex);
+  finished.wait(lock,[this]{return remaining==0;});
+  pending=false;
+  batch_us+=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-begin).count();
+ }
  void run(void* arg,Fn callback,unsigned n,unsigned budget){
+  start(arg,callback,n,budget);
+  join();
+ }
+ unsigned start(void* arg,Fn callback,unsigned n,unsigned budget){
+  join();
   const auto begin=std::chrono::steady_clock::now();
   const unsigned wanted=std::min({8u,budget,n/24});
   if(wanted<2){
    serial_items+=n;callback(arg,0,n);
    batch_us+=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-begin).count();
-   return;
+   return n;
   }
   std::unique_lock lock(mutex);
   while(created+1<wanted){
@@ -76,8 +92,9 @@ public:
   remaining=lanes-1;size=n;data=arg;fn=callback;++generation;
   lock.unlock();work.notify_all();
   slice(0);
-  lock.lock();finished.wait(lock,[this]{return remaining==0;});
+  pending=lanes>1;
   batch_us+=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-begin).count();
+  return n/lanes;
  }
 };
 }

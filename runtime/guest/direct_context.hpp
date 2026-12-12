@@ -938,8 +938,7 @@ private:
  }
 #include "cars_groups.inc"
 #if __has_include("cars_vertex.inc")
- ParallelRanges ranges;
- std::vector<VertexTransform> vertices=std::vector<VertexTransform>(512);
+ VertexStream vertex_stream;
  std::uint64_t applied=0,declined=0;
 #include "cars_vertex.inc"
 #endif

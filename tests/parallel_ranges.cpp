@@ -15,7 +15,10 @@ int main(){
  for(unsigned round=0;round<100;++round){
   for(unsigned budget:{1u,4u,8u,2u,1u,8u}){
    for(unsigned n:{0u,1u,23u,47u,48u,191u,192u,257u,512u}){
-    pool.run(&data,Synthetic::apply,n,budget);
+    unsigned ready=pool.start(&data,Synthetic::apply,n,budget);
+    if(ready>n)return 3;
+    for(unsigned i=0;i<ready;++i)if(data.visits[i]!=1)return 4;
+    pool.join();
     total+=n;
     for(unsigned i=0;i<data.visits.size();++i)
      if(data.visits[i].exchange(0)!=unsigned(i<n))return 1;

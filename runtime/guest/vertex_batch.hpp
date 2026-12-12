@@ -65,5 +65,33 @@ struct VertexTransform {
   }
  }
 };
+
+// Both contributions for one vertex belong to the same lane. The guest
+// consumes the leading slice while other cores finish the remaining ones.
+// The owner must revalidate each snapshot before committing any result.
+struct VertexStream {
+ static constexpr unsigned capacity=256;
+ std::array<VertexTransform,capacity*2> items{};
+ std::array<bool,capacity> secondary{};
+ ParallelRanges ranges;
+ unsigned ready=0,count=0;
+ std::uint64_t early=0;
+ void reset(){ranges.join();secondary.fill(false);ready=count=0;}
+ static void execute(void* data,unsigned low,unsigned high) noexcept {
+  auto& s=*static_cast<VertexStream*>(data);
+  for(unsigned i=low;i<high;++i)
+   VertexTransform::execute(s.items.data(),2*i,2*i+1+unsigned(s.secondary[i]));
+ }
+ void submit(unsigned n,unsigned budget){
+  if(n>capacity)throw std::out_of_range("vertex batch");
+  count=n;ready=ranges.start(this,execute,n,budget);
+ }
+ const VertexTransform* get(unsigned index,bool second){
+  if(index>=count||(second&&!secondary[index]))return nullptr;
+  if(index>=ready){ranges.join();ready=count;}
+  else if(ready<count)++early;
+  return &items[2*index+unsigned(second)];
+ }
+};
 }
 #endif
