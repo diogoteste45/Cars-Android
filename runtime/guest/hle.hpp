@@ -75,9 +75,11 @@ struct ComObject {
     void* locked_native = nullptr;
     std::chrono::steady_clock::time_point lock_started{};
     u32 locked_pitch=0, locked_level=0, shadow_capacity=0;
+    bool multithreaded_device=false;
 };
 
 class MissingCollector;
+class PresentWorker;
 
 struct Runtime {
     MissingCollector* missing_collector = nullptr;
@@ -255,6 +257,8 @@ struct Runtime {
     bool lenient_imports = false;
     bool unicorn_execution=false;
     bool aot_cooperative=false;
+    std::shared_ptr<PresentWorker> present_worker;
+    bool presenting=false;
     bool trace = false, verify = false;               // CARS_TRACE, CARS_VERIFY
     u32 text_begin = 0, text_end = 0;                 // faixa do .text recompilado (prova de origem)
     bool verify_triangle = false, verify_indexed_quad = false;

@@ -3,6 +3,7 @@
 #include "hle.hpp"
 #include <d3d9.h>
 #include <cstdio>
+#include <thread>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -101,7 +102,17 @@ struct MockDevice : IDirect3DDevice9 {
     S(84) S(85) S(86) S(87) S(88)
     HRESULT DrawPrimitiveUP(unsigned, UINT, const void*, UINT) override { return -1; }
     HRESULT SetFVF(DWORD) override { return -1; }
-    HRESULT Present(const RECT*, const RECT*, HWND w, const void*) override { ++presents; present_wnd = w; return 0; }
+    bool slow = false;
+    std::atomic<bool> audio_ran{false};
+    HRESULT Present(const RECT*, const RECT*, HWND w, const void*) override {
+        ++presents; present_wnd = w;
+        if (slow) {
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);
+            while(!audio_ran && std::chrono::steady_clock::now()<deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return 0;
+    }
     HRESULT GetDeviceCaps(D3DCAPS9* out) override { if(!out)return D3DERR_INVALIDCALL;*out={};out->DeviceType=D3DDEVTYPE_HAL;out->MaxStreams=4;return S_OK; }
     HRESULT GetBackBuffer(UINT, UINT, D3DBACKBUFFER_TYPE, IDirect3DSurface9** o) override { auto* s = new MockSurface; s->px.assign(64, back); *o = s; return 0; }
     HRESULT GetRenderTargetData(IDirect3DSurface9* a, IDirect3DSurface9* b) override { static_cast<MockSurface*>(b)->px = static_cast<MockSurface*>(a)->px; return 0; }
@@ -218,8 +229,8 @@ int main() {
     CHECK(cars_load32(b,outp)==0);
     CHECK(query(16,{d3d,0,1,hwnd,0x20,pp,0})==static_cast<u32>(D3DERR_INVALIDCALL));
     const u32 f[14] = {640, 480, 22, 1, 0, 0, 1, hwnd, 1, 0, 0, 0, 0, 0}; for (int i = 0; i < 14; ++i) cars_store32(b, pp + 4 * i, f[i]);
-    CHECK(call_stdcall(c, b, cars_load32(b, vt + 0x40), {d3d, 0, 1, hwnd, 0x20, pp, outp}, RET) == 0);   // CreateDevice
-    CHECK(mock->adapter == 0 && mock->type == D3DDEVTYPE_HAL && mock->flags == 0x20 && mock->focus == &win.dummy);
+    CHECK(call_stdcall(c, b, cars_load32(b, vt + 0x40), {d3d, 0, 1, hwnd, 0x24, pp, outp}, RET) == 0);   // CreateDevice
+    CHECK(mock->adapter == 0 && mock->type == D3DDEVTYPE_HAL && mock->flags == 0x24 && mock->focus == &win.dummy);
     CHECK(mock->pp.BackBufferWidth == 640 && mock->pp.BackBufferHeight == 480 && mock->pp.BackBufferFormat == D3DFMT_X8R8G8B8);
     CHECK(mock->pp.BackBufferCount == 1 && mock->pp.SwapEffect == D3DSWAPEFFECT_DISCARD && mock->pp.Windowed == 1 && mock->pp.hDeviceWindow == &win.dummy);
     CHECK(sizeof(D3DPRESENT_PARAMETERS) == 64 && sizeof(u32) * 14 == 56);                              // host x64 != guest x86: por isso a conversão é campo a campo
@@ -235,6 +246,34 @@ int main() {
         CHECK(call_stdcall(c, b, cars_load32(b, dvt + 0x44), {dev, 0, 0, 0, 0}, RET) == 0);
     }
     CHECK(mock->dev->clears == 120 && mock->dev->presents == 120 && rt.presents == 120 && rt.verified == 120 && win.pumped == 120);
+    // A slow multithreaded Present must let the cooperative audio guest run.
+    rt.verify=false;
+    rt.aot_cooperative=true;
+    mock->dev->slow=true;
+    rt.sleep_thread=[&](X86Context&,u32 ms){
+        CHECK(ms==1);
+        mock->dev->audio_ran=true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    CHECK(call_stdcall(c,b,cars_load32(b,dvt+0x44),{dev,0,0,0,0},RET)==0);
+    CHECK(mock->dev->audio_ran && rt.presents==121 && mock->dev->presents==121);
+    // Simulate shutdown while the driver owns a call. No native work may
+    // outlive the device and a cancelled Present must not increment frames.
+    mock->dev->audio_ran=false;
+    rt.sleep_thread=[&](X86Context&,u32){
+        mock->dev->audio_ran=true;
+        throw GuestExit{7};
+    };
+    const auto saved=c;
+    bool cancelled=false;
+    try { call_stdcall(c,b,cars_load32(b,dvt+0x44),{dev,0,0,0,0},RET); }
+    catch(const GuestExit& e){cancelled=e.code==7;}
+    CHECK(cancelled && !rt.presenting && rt.presents==121 && mock->dev->presents==122);
+    c=saved;
+    rt.sleep_thread={};
+    rt.aot_cooperative=false;
+    rt.verify=true;
+    mock->dev->slow=false;
     auto invoke = [&](u32 self, unsigned slot, std::initializer_list<u32> args) {
         return call_stdcall(c, b, cars_load32(b, cars_load32(b, self) + 4 * slot), args, RET);
     };

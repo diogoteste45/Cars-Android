@@ -8,11 +8,63 @@
 #include <cstring>
 #include <cstdlib>
 #include <iostream>
+#include <future>
+#include <thread>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 namespace cars::hle {
+// One native call in flight, never a queue of frames. Only the active
+// guest touches Runtime. The worker sees copied arguments and the native
+// device, whose Release is serialized with other guest graphics calls.
+class PresentWorker {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::packaged_task<HRESULT()> job;
+    bool closing=false;
+    std::thread worker;
+    void loop() {
+        for (;;) {
+            std::packaged_task<HRESULT()> next;
+            {
+                std::unique_lock lock(mutex);
+                cv.wait(lock,[&]{return closing || job.valid();});
+                if (closing) return;
+                next=std::move(job);
+            }
+            next();
+        }
+    }
+public:
+    PresentWorker():worker([this]{loop();}) {}
+    ~PresentWorker() {
+        { std::lock_guard lock(mutex); closing=true; }
+        cv.notify_one();
+        worker.join();
+    }
+    template<class Present>
+    HRESULT run(Runtime& r, X86Context& c, Present present) {
+        std::packaged_task<HRESULT()> call(std::move(present));
+        auto result=call.get_future();
+        { std::lock_guard lock(mutex); job=std::move(call); }
+        cv.notify_one();
+        r.presenting=true;
+        try {
+            // Fast calls avoid a guest context switch. For slow calls park
+            // only this guest, preserving the original synchronous HRESULT.
+            if(result.wait_for(std::chrono::milliseconds(1))!=std::future_status::ready)
+                do { r.sleep_thread(c,1); }
+                while(result.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready);
+        } catch (...) {
+            result.wait();
+            r.presenting=false;
+            throw;
+        }
+        r.presenting=false;
+        return result.get();
+    }
+};
 Runtime* g_rt = nullptr;
 std::string lower(std::string s) { for (auto& c : s) c = char(std::tolower(static_cast<unsigned char>(c))); return s; }
 namespace {
@@ -26,6 +78,7 @@ void ret(X86Context& c, std::uint8_t* b, u32 eax, unsigned nargs) {
 }
 void enter(X86Context& c, const char* name) {
     auto& r = rt();
+    while(r.presenting) r.sleep_thread(c,1);
     const bool at_thunk=c.eip_atual>=0x7f000000u&&c.eip_atual<r.thunk;
     if(r.unicorn_execution||at_thunk){
         // Unicorn and the portable AOT dispatcher stop at the registered thunk.
@@ -306,7 +359,10 @@ void d3d9_create_device(X86Context& c, std::uint8_t* b) {
         g.MultiSampleType = h.MultiSampleType; g.SwapEffect = h.SwapEffect; g.Windowed = h.Windowed;
         g.PresentationInterval = h.PresentationInterval;                                       // hDeviceWindow permanece o handle convidado
         write_guest(b, pp_g, &g, sizeof g);
-        cars_store32(b, out_g, make_object(ComObject::Device, dev));                          // só o endereço convidado vai para a memória do convidado
+        const auto handle=make_object(ComObject::Device, dev);
+        constexpr DWORD multithreaded=0x4; // D3DCREATE_MULTITHREADED
+        rt().com.at(handle).multithreaded_device=(flags & multithreaded)!=0;
+        cars_store32(b, out_g, handle);
     } else cars_store32(b, out_g, 0);
     ret(c, b, static_cast<u32>(hr), 7);
 }
@@ -408,7 +464,14 @@ void dev_present(X86Context& c, std::uint8_t* b) {
     if(r.window)if(const auto stop=r.window->stop_reason())throw GuestExit{stop};
     using Clock = std::chrono::steady_clock;
     const auto before = r.trace ? Clock::now() : Clock::time_point{};
-    const HRESULT hr = dev->Present(src_g ? &s : nullptr, dst_g ? &d : nullptr, static_cast<HWND>(native_hwnd(wnd_g)), nullptr);
+    const auto window=static_cast<HWND>(native_hwnd(wnd_g));
+    const auto present=[=] {
+        return dev->Present(src_g ? &s : nullptr, dst_g ? &d : nullptr, window, nullptr);
+    };
+    const bool cooperative=r.aot_cooperative && r.sleep_thread && !r.verify &&
+        object(arg(c,b,0),ComObject::Device).multithreaded_device && !std::getenv("CARS_SYNC_PRESENT");
+    if(cooperative && !r.present_worker) r.present_worker=std::make_shared<PresentWorker>();
+    const HRESULT hr=cooperative ? r.present_worker->run(r,c,present) : present();
     if (r.trace) {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-before).count();
         if (ms >= 100) std::fprintf(stderr,"[SLOW-PRESENT] frame=%u ms=%lld hr=0x%08X\n",
