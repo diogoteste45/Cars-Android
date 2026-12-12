@@ -40,6 +40,39 @@ class DirectContext {
   bool valid;
   bool visited;
  };
+ // Session-local L1. The backing vectors have stable storage after prepare().
+ // A tag alone is insufficient: a four-way slot can be reassigned.
+ struct Recent {u32 ip=0;Slot* entry=nullptr;};
+ std::uint64_t recent_hits=0;
+ std::vector<Recent> recent=std::vector<Recent>(16384);
+ static bool permanent(const X86Context& c,u32 a,unsigned n){
+#if defined(__ANDROID__) && defined(CARS_AOT_ONLY)
+  if(c.dispatch){
+   const auto end=std::uint64_t(a)+n;
+   for(const auto& [lo,hi]:c.dispatch->permanent){
+    if(!hi)break;
+    if(a>=lo&&end<=hi)return true;
+   }
+  }
+#endif
+  return false;
+ }
+ static bool same_bytes(const Slot& slot,const std::uint8_t* live){
+  const auto n=slot.decoded.ins.length;
+  const auto* ref=slot.bytes.data();
+  // Constant lengths let ARM64 compare unaligned words without overreading.
+  switch(n){
+  case 1:return *live==*ref;
+  case 2:return !std::memcmp(live,ref,2);
+  case 3:return !std::memcmp(live,ref,3);
+  case 4:return !std::memcmp(live,ref,4);
+  case 5:return !std::memcmp(live,ref,5);
+  case 6:return !std::memcmp(live,ref,6);
+  case 7:return !std::memcmp(live,ref,7);
+  case 8:return !std::memcmp(live,ref,8);
+  default:return !std::memcmp(live,ref,n);
+  }
+ }
  // Four choices per set keep unrelated hot paths from repeatedly
  // evicting one another. Keep tags together and validate bytes on every hit.
  static constexpr unsigned sets=4096, ways=4;
@@ -70,6 +103,10 @@ class DirectContext {
   return cache[set*ways+i];
  }
  bool decode(Slot& slot,u32 ip,const std::uint8_t* bytes,std::size_t size){
+   if(slot.valid){
+    auto& old=recent[(slot.ip^(slot.ip>>14))&16383u];
+    if(old.entry==&slot)old={};
+   }
    auto& result=slot.decoded;
    slot.valid=false;
    result={};
@@ -91,11 +128,11 @@ class DirectContext {
  }
  struct Register {u32* ptr;unsigned shift,width;};
  static Register reg(X86Context& c,ZydisRegister id) {
-  u32* p[]={&c.eax,&c.ecx,&c.edx,&c.ebx,&c.esp,&c.ebp,&c.esi,&c.edi};
-  if(id>=ZYDIS_REGISTER_EAX&&id<=ZYDIS_REGISTER_EDI)return {p[id-ZYDIS_REGISTER_EAX],0,32};
-  if(id>=ZYDIS_REGISTER_AX&&id<=ZYDIS_REGISTER_DI)return {p[id-ZYDIS_REGISTER_AX],0,16};
-  if(id>=ZYDIS_REGISTER_AL&&id<=ZYDIS_REGISTER_BL)return {p[id-ZYDIS_REGISTER_AL],0,8};
-  if(id>=ZYDIS_REGISTER_AH&&id<=ZYDIS_REGISTER_BH)return {p[id-ZYDIS_REGISTER_AH],8,8};
+  static constexpr u32 X86Context::*p[]={&X86Context::eax,&X86Context::ecx,&X86Context::edx,&X86Context::ebx,&X86Context::esp,&X86Context::ebp,&X86Context::esi,&X86Context::edi};
+  if(id>=ZYDIS_REGISTER_EAX&&id<=ZYDIS_REGISTER_EDI)return {&(c.*p[id-ZYDIS_REGISTER_EAX]),0,32};
+  if(id>=ZYDIS_REGISTER_AX&&id<=ZYDIS_REGISTER_DI)return {&(c.*p[id-ZYDIS_REGISTER_AX]),0,16};
+  if(id>=ZYDIS_REGISTER_AL&&id<=ZYDIS_REGISTER_BL)return {&(c.*p[id-ZYDIS_REGISTER_AL]),0,8};
+  if(id>=ZYDIS_REGISTER_AH&&id<=ZYDIS_REGISTER_BH)return {&(c.*p[id-ZYDIS_REGISTER_AH]),8,8};
   x86_trap(c,c.eip_atual,"direct context: unsupported register");
  }
  static u32 mask(unsigned w){return w==32?0xffffffffu:(1u<<w)-1u;}
@@ -119,7 +156,7 @@ class DirectContext {
   return a;
  }
  void memory(X86Context& c,u32 address,unsigned n,bool writing){
-  if(!n||std::uint64_t(address)+n>0x100000000ull||!rt.mapped||!rt.mapped(address,n))
+  if(!n||std::uint64_t(address)+n>0x100000000ull||(!permanent(c,address,n)&&(!rt.mapped||!rt.mapped(address,n))))
    x86_trap(c,c.eip_atual,"direct context: unmapped memory");
   if(!writing)return;
   const auto end=std::uint64_t(address)+n;
@@ -374,11 +411,23 @@ public:
 #undef CARS_X87_NATIVE
   default:break;
   }
-  const std::string_view name=ZydisMnemonicGetString(m);
-  const bool integer=name.starts_with("fi"),pop=name.ends_with("p");
-  const auto operation=name.substr(integer?2:1,name.size()-(integer?2:1)-pop);
-  const auto kind=operation=="add"?CarsX87Op::add:operation=="mul"?CarsX87Op::mul:
-   operation=="sub"?CarsX87Op::sub:operation=="subr"?CarsX87Op::subr:operation=="div"?CarsX87Op::div:CarsX87Op::divr;
+  // Select arithmetic without formatting or parsing mnemonics in the hot path.
+  bool integer=false,pop=false;
+  CarsX87Op kind;
+  switch(m){
+#define CARS_ARITHMETIC(op,kindName) \
+  case ZYDIS_MNEMONIC_F##op:kind=CarsX87Op::kindName;break; \
+  case ZYDIS_MNEMONIC_F##op##P:kind=CarsX87Op::kindName;pop=true;break; \
+  case ZYDIS_MNEMONIC_FI##op:kind=CarsX87Op::kindName;integer=true;break;
+  CARS_ARITHMETIC(ADD,add)
+  CARS_ARITHMETIC(MUL,mul)
+  CARS_ARITHMETIC(SUB,sub)
+  CARS_ARITHMETIC(SUBR,subr)
+  CARS_ARITHMETIC(DIV,div)
+  CARS_ARITHMETIC(DIVR,divr)
+#undef CARS_ARITHMETIC
+  default:x86_trap(c,c.eip_atual,"direct context: unsupported x87 arithmetic");
+  }
   const unsigned dst=n==2||pop?st(o[0]):0;
   const auto src=integer?int_load():n==2?cars_x87_get(c,st(o[1])):pop?cars_x87_get(c,0):load();
   cars_x87_binary(c,dst,src,kind);
@@ -465,6 +514,30 @@ public:
   const auto delta=c.df?0u-n:n;
   u32 value=c.eax&mask(n*8);
 #ifdef __ANDROID__
+  // Advance over a proven continuing prefix. Execute the last comparison
+  // explicitly so every flag and the stopping condition come from guest arithmetic.
+  if(repeated&&!c.df&&n==1&&c.ecx>=16&&!rt.trace&&!rt.verify&&(scan||compare)){
+   const bool until_equal=ins.attributes&ZYDIS_ATTRIB_HAS_REPNE;
+   auto span=std::min(c.ecx,4096u-(dest&4095u));
+   if(compare)span=std::min(span,4096u-(source&4095u));
+   if(span>=16&&permanent(c,dest,span)&&(!compare||permanent(c,source,span))){
+    const auto* d=rt.base+dest;
+    u32 skip=0;
+    if(scan&&until_equal){
+     const auto* hit=static_cast<const std::uint8_t*>(std::memchr(d,value,span));
+     skip=hit?u32(hit-d):span-1;
+    }else if(compare&&!until_equal&&!std::memcmp(rt.base+source,d,span)){
+     skip=span-1;
+    }
+    if(skip){
+     if(compare){value=rt.base[source+skip];c.esi+=skip+1;}
+     cars_arit_n(c,value,d[skip],8,true);
+     c.edi+=skip+1;c.ecx-=skip+1;
+     c.eip_atual=c.ecx&&(bool(c.zf)!=until_equal)?ip:next;
+     return;
+    }
+   }
+  }
   // Plain forward REP copies and fills only. For overlaps, fault boundaries,
   // code writes and reverse traversal preserve the scalar instruction order.
   if(repeated&&!c.df&&c.ecx>=8&&(move||store)&&!rt.trace&&!rt.verify&&rt.mapped){
@@ -501,9 +574,8 @@ public:
   if(repeated&&--c.ecx&&(!(compare||scan)||
      (bool(c.zf)!=bool(ins.attributes&ZYDIS_ATTRIB_HAS_REPNE))))c.eip_atual=ip;
  }
- void step(X86Context& c,u32 ip,bool aot_gap=false){
-  const auto from=c.eip_atual;
-  c.eip_atual=ip;
+private:
+ Slot* validate(X86Context& c,u32 ip,u32 from,bool aot_gap){
   const auto region=std::find_if(rt.code_regions.begin(),rt.code_regions.end(),
     [ip](const auto& r){return ip>=r.first&&ip<r.end;});
   static const std::string outside="outside-PE";
@@ -516,7 +588,6 @@ public:
   const auto offset=std::size_t(ip-region->first);
   if(!region->writable&&offset>=region->original.size())
    x86_trap(c,ip,"direct context: no file-backed instruction");
-  if((instructions & 0xfffffu)==0 && rt.window)rt.window->load_progress(instructions,decode_hits);
   auto size=std::min<std::size_t>(15,region->end-ip);
   const auto* bytes=rt.base+ip;
   if(region->writable){
@@ -555,13 +626,43 @@ public:
     rt.missing_collector->record("opcode="+cars::direct::form(ins,ops),
       std::string(aot_gap?"source=aot":"source=direct")+" bytes="+hex_bytes+" size="+std::to_string(ins.length)+" section="+name+
       " eip="+std::to_string(ip)+" from="+std::to_string(from)+(supported?" action=interpret":can_skip?" action=skip":" action=stop"));
-    if(can_skip){c.eip_atual=ip+ins.length;++instructions;return;}
+    if(can_skip){c.eip_atual=ip+ins.length;++instructions;return nullptr;}
    }
   }
   if(!supported){
    if(log){*log<<from<<'\t'<<ip<<'\t'<<name<<":unsupported:"<<cars::direct::form(ins,ops)<<'\n';log->flush();}
    throw CarsGuestFault(ip,0xc000001du);
   }
+  return &slot;
+ }
+public:
+ void step(X86Context& c,u32 ip,bool aot_gap=false){
+  const auto from=c.eip_atual;
+  c.eip_atual=ip;
+  if((instructions & 0xfffffu)==0 && rt.window){
+   rt.window->load_progress(instructions,decode_hits);
+#ifdef __ANDROID__
+   if(instructions&&!(instructions&0x1ffffffu))
+    std::fprintf(stderr,"[CPU] interpreted=%llu l1_hits=%llu decode_hits=%llu\n",
+       (unsigned long long)instructions,(unsigned long long)recent_hits,(unsigned long long)decode_hits);
+#endif
+  }
+  auto& line=recent[(ip^(ip>>14))&16383u];
+  Slot* cached=line.entry;
+  // Only a successful slow admission of permanent bytes populates L1.
+  // Writable code is compared against live memory on every execution too.
+  if(line.ip==ip&&cached&&cached->valid&&cached->ip==ip&&!aot_gap&&
+     same_bytes(*cached,rt.base+ip)){
+   ++recent_hits;++decode_hits;
+  }else{
+   line={};
+   cached=validate(c,ip,from,aot_gap);
+   if(!cached)return;
+   if(!aot_gap&&permanent(c,ip,cached->decoded.ins.length))line={ip,cached};
+  }
+  auto& result=cached->decoded;
+  const auto& ins=result.ins;
+  const auto& ops=result.ops;
   const auto next=ip+ins.length;
   if(result.family==Family::String){string_step(c,ins,ip,next);++instructions;return;}
   if(result.family==Family::Mmx&&mmx(c,ins,ops)){c.eip_atual=next;++instructions;return;}
