@@ -244,7 +244,6 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             if(!native)throw std::runtime_error("Android surface unavailable");
             Window window(native);
             if(const int reason=window.stop_reason()){std::cerr<<"[STOP] cancelled before guest start reason="<<reason<<"\n";return env->NewStringUTF("Execution cancelled before guest start");}
-            std::cerr<<"[PACE] adaptive renderer target 30 FPS, 15 FPS at moderate thermal status\n";
             const std::string library=libs+(graphics=="legacy"?"/libdxvk_d3d9_legacy.so":"/libdxvk_d3d9.so");
             std::cerr<<"[GRAPHICS] selected backend="<<graphics<<"\n";
             dxvk.handle=dlopen(library.c_str(),RTLD_NOW|RTLD_LOCAL);

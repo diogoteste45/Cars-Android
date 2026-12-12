@@ -254,7 +254,7 @@ public class ProbeActivity extends Activity {
         try(BufferedReader in=new BufferedReader(new InputStreamReader(new FileInputStream(log),"UTF-8"))){
             String line;while((line=in.readLine())!=null){
                 if(line.startsWith("[API]"))calls++;
-                else if(line.startsWith("[DIALOG]")||line.startsWith("[ERRO]")||line.startsWith("[MEM-FAULT]")||line.startsWith("[STACK]")||line.startsWith("[EXIT]")||line.startsWith("[STOP]")||line.startsWith("[LIFECYCLE]")||line.startsWith("[THERMAL]")||line.contains("Estado na interrupção")||line.startsWith("[SEH]")||line.startsWith("[FALTA]")){
+                else if(line.startsWith("[CARS] Excecao")||line.startsWith("[DIALOG]")||line.startsWith("[ERRO]")||line.startsWith("[MEM-FAULT]")||line.startsWith("[STACK]")||line.startsWith("[EXIT]")||line.startsWith("[STOP]")||line.startsWith("[LIFECYCLE]")||line.startsWith("[THERMAL]")||line.contains("Estado na interrupção")||line.startsWith("[SEH]")||line.startsWith("[FALTA]")){
                     if(errors.size()==20)errors.removeFirst();errors.addLast(line);
                 }else if(line.startsWith("[FILE]")||line.startsWith("[REG]")||line.startsWith("[SYNC]")||line.startsWith("[DRIVE]")||line.startsWith("[RESOURCE]")||line.startsWith("[WINDOW]")||line.startsWith("[SYSTEM]")||line.startsWith("[DEBUG]")||line.startsWith("[D3D9]")||line.startsWith("[GRAPHICS]")||line.contains("sem HLE")||line.contains("caminho não encontrado")){
                     if(files.size()==24)files.removeFirst();files.addLast(line);
@@ -291,7 +291,7 @@ public class ProbeActivity extends Activity {
         SurfaceView surface=new SurfaceView(this);
         if(android.os.Build.VERSION.SDK_INT>=34)surface.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
         // Smaller internal framebuffer; Android scales the surface to fill the screen.
-        int height=getIntent().getIntExtra("height",480);
+        int height=Math.max(480,getIntent().getIntExtra("height",720));
         surface.getHolder().setFixedSize(((height*16/9)+1)&~1,height);
         panel.addView(surface,new FrameLayout.LayoutParams(-1,-1));
         getSystemService(InputManager.class).registerInputDeviceListener(devices,ui);
@@ -357,15 +357,28 @@ public class ProbeActivity extends Activity {
         }
         text.setText("Executando o início do Cars em ARM64…\n\nCarregando • proteção térmica ativa");
         surface.getHolder().addCallback(new SurfaceHolder.Callback(){
-            public void surfaceCreated(SurfaceHolder holder){
-                if(started)return;
+            public void surfaceCreated(SurfaceHolder holder){}
+            public void surfaceChanged(SurfaceHolder holder,int format,int w,int h){
+                if(started||finished||isFinishing())return;
+                // Wait for the configured buffer geometry before DXVK enumerates modes.
+                if(w<640||h<480){
+                    holder.setFixedSize(((height*16/9)+1)&~1,height);
+                    ui.postDelayed(()->{
+                        if(started||finished||isFinishing()||isDestroyed())return;
+                        finished=true;
+                        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        pad.setVisibility(View.GONE);
+                        text.setText("Vídeo indisponível em "+w+" × "+h+". Volte ao launcher e selecione 720p.");
+                    },3000);
+                    return;
+                }
                 started=true;
                 final Surface target=holder.getSurface();
                 new Thread(() -> {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.76 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.77 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");
@@ -394,7 +407,6 @@ public class ProbeActivity extends Activity {
             });
         },"cars-runtime").start();
             }
-            public void surfaceChanged(SurfaceHolder h,int f,int w,int height){}
             public void surfaceDestroyed(SurfaceHolder h){if(started&&!finished)requestStop(24);}
         });
     }

@@ -117,7 +117,11 @@ public class MainActivity extends Activity {
         drivers.setAdapter(adapter);panel.addView(drivers);
         String saved=getPreferences(0).getString("driver",driverIds[0]);
         for(int i=0;i<driverIds.length;i++)if(driverIds[i].equals(saved))drivers.setSelection(i);
-        Spinner quality=choice(panel,new String[]{"480p  ·  Equilibrado","360p  ·  Desempenho","540p  ·  Qualidade","720p  ·  Alta definição"},"quality",0);
+        // Preserve previous 480/540/720 selections. Replace the undersized
+        // 360p surface with 720p so DXVK can expose PC display modes.
+        int oldQuality=getPreferences(0).getInt("quality",3);
+        int initial=oldQuality==0?0:oldQuality==2?1:2;
+        Spinner quality=choice(panel,new String[]{"480p  ·  Equilibrado","540p  ·  Qualidade","720p  ·  Alta definição"},"videoMode",initial);
         Spinner cap=choice(panel,new String[]{"30 FPS  ·  Estável","60 FPS  ·  Desempenho"},"cap",0);
         final boolean legacyAvailable=new File(getApplicationInfo().nativeLibraryDir,"libdxvk_d3d9_legacy.so").isFile();
         Spinner renderer=new Spinner(this);
@@ -150,14 +154,14 @@ public class MainActivity extends Activity {
                 getPreferences(0).edit().putString("folder",dir.getAbsolutePath()).apply();
                 String driver=driverIds[drivers.getSelectedItemPosition()];
                 getPreferences(0).edit().putString("driver",driver)
-                    .putInt("cap",cap.getSelectedItemPosition()).putInt("quality",quality.getSelectedItemPosition()).putInt("layout",layout.getSelectedItemPosition())
+                    .putInt("cap",cap.getSelectedItemPosition()).putInt("videoMode",quality.getSelectedItemPosition()).putInt("layout",layout.getSelectedItemPosition())
                     .putInt("opacity",opacity.getSelectedItemPosition()).putInt("size",size.getSelectedItemPosition())
                     .putBoolean("meter",meter.isChecked()).apply();
                 startActivity(new Intent(this,ProbeActivity.class).putExtra("meter",meter.isChecked())
                     .putExtra("gpu",gpu.isEmpty()?"GPU":gpu).putExtra("layout",layout.getSelectedItemPosition())
                     .putExtra("opacity",opacity.getSelectedItemPosition()).putExtra("size",size.getSelectedItemPosition())
                     .putExtra("cap",cap.getSelectedItemPosition()==1?60:30)
-                    .putExtra("height",new int[]{480,360,540,720}[quality.getSelectedItemPosition()])
+                    .putExtra("height",new int[]{480,540,720}[quality.getSelectedItemPosition()])
                     .putExtra("collectMissing",collect.isChecked()).putExtra("game",gamePath).putExtra("driver",driver).putExtra("backend",renderer.getSelectedItemPosition()==1?"legacy":"modern"));
                 });
             }catch(Exception e){runOnUiThread(()->{run.setEnabled(true);status.setText("Falha: "+e.getMessage());});}
