@@ -1,5 +1,6 @@
 // cars_poc_run <jogo.exe> <libdxvk_d3d9.so>: mapeia o PE32 no espaço convidado, liga as importações ao dispatch e executa o entry recompilado.
 #include "hle.hpp"
+#include "missing_collector.hpp"
 #include "seh.hpp"
 #include "aot_scheduler.hpp"
 #ifdef CARS_DIRECT_CONTEXT
@@ -22,18 +23,17 @@
 #include <fstream>
 #include <sstream>
 #include <unistd.h>
-#ifndef __ANDROID__
 #include <cerrno>
+#include <fcntl.h>
 #include <signal.h>
-#endif
 
 namespace {
-#ifndef __ANDROID__
+volatile sig_atomic_t snapshot_fd = -1;
 thread_local const X86Context* active_guest = nullptr;
 void signal_snapshot(int number, siginfo_t* info, void*) {
     const auto saved_errno = errno;
     const auto* ctx = active_guest;
-    if (ctx) {
+    {
         char line[256];
         auto* cursor = line;
         const auto append = [&](const char* value) {
@@ -44,9 +44,10 @@ void signal_snapshot(int number, siginfo_t* info, void*) {
             for (unsigned i = width; i > 0; --i)
                 *cursor++ = "0123456789abcdef"[(value >> ((i - 1) * 4)) & 15];
         };
-        append("[CARS] Snapshot Linux");
+        append("[CARS] Snapshot nativo");
         hex(" sinal=0x", static_cast<unsigned>(number), 2);
         if (number != SIGUSR1 && info) hex(" host_va=0x", reinterpret_cast<std::uintptr_t>(info->si_addr), sizeof(std::uintptr_t) * 2);
+        if (ctx) {
         hex(" EIP=0x", ctx->eip_atual, 8);
         hex(" EAX=0x", ctx->eax, 8);
         hex(" EBX=0x", ctx->ebx, 8);
@@ -56,35 +57,52 @@ void signal_snapshot(int number, siginfo_t* info, void*) {
         hex(" EDI=0x", ctx->edi, 8);
         hex(" EBP=0x", ctx->ebp, 8);
         hex(" ESP=0x", ctx->esp, 8);
+        }
         *cursor++ = '\n';
-        (void)write(STDERR_FILENO, line, static_cast<std::size_t>(cursor - line));
+        const int fd = snapshot_fd >= 0 ? snapshot_fd : STDERR_FILENO;
+        (void)write(fd, line, static_cast<std::size_t>(cursor - line));
     }
     errno = saved_errno;
-    if (number != SIGUSR1) (void)kill(getpid(), number); // SA_RESETHAND restaura o tratamento fatal.
+    if (number != SIGUSR1) (void)raise(number); // SA_RESETHAND restaura o tratamento fatal.
 }
 class GuestSignalProbe {
-    static constexpr int signals[] = {SIGUSR1, SIGSEGV, SIGBUS, SIGILL, SIGFPE};
-    struct sigaction previous[5]{};
-    bool installed[5]{};
+    static constexpr int signals[] = {SIGUSR1, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP};
+    struct sigaction previous[7]{};
+    bool installed[7]{};
+    std::vector<std::uint8_t> alternate;
+    stack_t previous_stack{};
+    bool stack_installed = false;
 public:
     explicit GuestSignalProbe(const X86Context* context) {
         if (!context) return;
+        alternate.resize(64 * 1024);
+        stack_t stack{};
+        stack.ss_sp = alternate.data();
+        stack.ss_size = alternate.size();
+        stack_installed = sigaltstack(&stack, &previous_stack) == 0;
+        if (const char* path = std::getenv("CARS_NATIVE_CRASH"))
+            snapshot_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
         active_guest = context;
-        for (unsigned i = 0; i < 5; ++i) {
+        for (unsigned i = 0; i < 7; ++i) {
+#ifdef __ANDROID__
+            if (signals[i] == SIGUSR1) continue;
+#endif
             struct sigaction action {};
             sigemptyset(&action.sa_mask);
             action.sa_sigaction = &signal_snapshot;
-            action.sa_flags = SA_SIGINFO | (signals[i] == SIGUSR1 ? SA_RESTART : SA_RESETHAND);
+            action.sa_flags = SA_SIGINFO | SA_ONSTACK | (signals[i] == SIGUSR1 ? SA_RESTART : SA_RESETHAND);
             installed[i] = sigaction(signals[i], &action, &previous[i]) == 0;
         }
     }
     ~GuestSignalProbe() {
-        for (unsigned i = 0; i < 5; ++i)
+        for (unsigned i = 0; i < 7; ++i)
             if (installed[i]) sigaction(signals[i], &previous[i], nullptr);
         active_guest = nullptr;
+        if (snapshot_fd >= 0) close(snapshot_fd);
+        snapshot_fd = -1;
+        if (stack_installed) sigaltstack(&previous_stack, nullptr);
     }
 };
-#endif
 void log_registers(const X86Context& ctx) {
     std::cerr << std::hex << " EIP=0x" << ctx.eip_atual << " EAX=0x" << ctx.eax
               << " EBX=0x" << ctx.ebx << " ECX=0x" << ctx.ecx << " EDX=0x" << ctx.edx
@@ -112,7 +130,7 @@ void trace_winmain(X86Context& ctx, std::uint8_t* base) {
 }
 void trace_missing(const X86Context& ctx, const std::uint8_t* base, std::uint32_t target) {
     const auto& rt = *cars::hle::g_rt;
-    for(const auto& api:rt.recent_api_calls)std::cerr<<"[RECENT-API] "<<api<<"\n";
+    rt.recent_api_calls.dump(std::cerr);
     if(const char* file=std::getenv("CARS_MISSING_EDGES")){std::ofstream log(file,std::ios::app);log<<"missing\t"<<ctx.eip_atual<<'\t'<<target<<"\n";}
     std::cerr << "[CARS] Alvo indireto 0x" << std::hex << target << " desde 0x" << ctx.eip_atual << std::dec;
     for (const auto& section : rt.code_regions) {
@@ -168,22 +186,14 @@ void trace_api(const X86Context& ctx, std::uint32_t target) {
     const auto it = labels.find(target);
     if (it == labels.end()) return;
     auto& r=*cars::hle::g_rt;
-    std::ostringstream event;event<<"api\t"<<cars::hle::lower(it->second);
-    bool known=false;
-    for(const auto& abi:cars::hle::import_abi){
-        if(cars::hle::lower(std::string(abi.name))!=cars::hle::lower(it->second))continue;
-        known=true;
-        for(unsigned i=0;i<abi.words;++i){
-            const auto at=std::uint64_t(ctx.esp)+4+4*i;
-            if(at>0xffffffffull||!r.mapped(static_cast<std::uint32_t>(at),4)){event<<"\t?";continue;}
-            event<<'\t'<<cars_load32(r.base,static_cast<std::uint32_t>(at));
-        }
-        break;
-    }
-    if(!known)event<<"\t?";
-    if(r.equivalence.is_open())r.equivalence<<event.str()<<'\n';
-    r.recent_api_calls.push_back(event.str()+" eip="+std::to_string(ctx.eip_atual)+" esp="+std::to_string(ctx.esp));
-    if(r.recent_api_calls.size()>50)r.recent_api_calls.pop_front();
+    const auto key = cars::hle::lower(it->second);
+    const auto* abi = cars::hle::find_import_abi(key);
+    r.recent_api_calls.record(key, ctx.eip_atual, ctx.esp,
+        abi ? std::optional<unsigned>(abi->words) : std::nullopt,
+        [&](std::uint32_t at)->std::optional<std::uint32_t> {
+            if (!r.mapped(at,4)) return std::nullopt;
+            return cars_load32(r.base,at);
+        }, r.equivalence.is_open() ? &r.equivalence : nullptr);
     auto count=++r.api_trace_counts[target];
     if(!std::getenv("CARS_TRACE_FULL")&&count>8&&(count&(count-1)))return;
     std::cerr << "[API] " << it->second << " count="<<count<<" tid="<<cars_load32(r.base,ctx.fs_base+0x24);
@@ -193,16 +203,23 @@ void missing_import(X86Context& ctx, std::uint8_t* base) {
     const auto& pending = cars::hle::g_rt->unresolved_imports;
     const auto it = pending.find(ctx.indirect_target);
     if (it == pending.end()) throw std::runtime_error("Thunk de importação sem identificação");
-    if (cars::hle::g_rt->lenient_imports) {
-        const auto key = cars::hle::lower(it->second);
-        for (const auto& abi : cars::hle::import_abi) {
-            if (cars::hle::lower(std::string(abi.name)) != key) continue;
-            std::cerr << "[FALTA] " << it->second << " (chamado de 0x" << std::hex
-                      << ctx.eip_atual << std::dec << ")\n";
-            cars::hle::return_missing_import(ctx, base, abi);
+    auto& rt = *cars::hle::g_rt;
+    const auto key = cars::hle::lower(it->second);
+    if (rt.lenient_imports || rt.missing_collector) {
+        if (const auto* abi = cars::hle::find_import_abi(key)) {
+            if (rt.missing_collector)
+                rt.missing_collector->record("import=" + key,
+                    "bytes=- size=0 eip=" + std::to_string(ctx.eip_atual) + " action=return-default");
+            else
+                std::cerr << "[FALTA] " << it->second << " (chamado de 0x" << std::hex
+                          << ctx.eip_atual << std::dec << ")\n";
+            cars::hle::return_missing_import(ctx, base, *abi);
             return;
         }
     }
+    if (rt.missing_collector)
+        rt.missing_collector->record("import=" + key,
+            "bytes=- size=0 eip=" + std::to_string(ctx.eip_atual) + " action=stop-unknown-abi");
     throw std::runtime_error("Import sem HLE chamado: " + it->second +
                              " (EIP convidado " + std::to_string(ctx.eip_atual) + ")");
 }
@@ -215,7 +232,13 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         hle::GuestSpace gs;
         gs.map_rw(pe.image_base, pe.image_size);
         if (auto h = pe.view(0); !h.empty()) std::memcpy(gs.base + pe.image_base, h.data(), h.size());
-        hle::Runtime rt; rt.base = gs.base; rt.lenient_imports = lenient_imports;
+        MissingCollector collector;
+        hle::Runtime rt;
+        if (const char* path = std::getenv("CARS_MISSING_COLLECTOR")) {
+            if (!collector.open(path)) throw std::runtime_error("Cannot open CARS_MISSING_COLLECTOR");
+            rt.missing_collector = &collector;
+        }
+        rt.base = gs.base; rt.lenient_imports = lenient_imports;
         rt.measure_thunks=std::getenv("CARS_MEASURE_THUNKS")!=nullptr;
         ThunkReport thunk_report{rt};
         const long host_page=sysconf(_SC_PAGESIZE);
@@ -265,7 +288,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             if (n) std::memcpy(gs.base + pe.image_base + s.rva, v.data(), n);
             if (s.executable()) {
                 const u32 b = pe.image_base + s.rva, e = b + std::max(s.virtual_size, s.raw_size);
-                rt.code_regions.push_back({s.name, b, e, v.first(n)});
+                rt.code_regions.push_back({s.name, b, e, v.first(n), (s.characteristics & 0x80000000u) != 0});
                 rt.text_begin = rt.text_begin ? std::min(rt.text_begin, b) : b; rt.text_end = std::max(rt.text_end, e);
             }
         }
@@ -287,7 +310,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         cars_store32(rt.base, peb + 0x08, pe.image_base);
 #ifdef CARS_REAL_D3D9
         rt.heap_end=0x11000000; // 16 MiB bounded COM/shadow arena; stops before the Win32 heap.
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(CARS_DIRECT_CONTEXT)
         rt.heap_arena_end=0x21000000; // 256 MiB demand-paged Win32 heap; not precommitted.
 #endif
 #endif
@@ -361,6 +384,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             }
             direct.log=missing_log.is_open()?&missing_log:nullptr;
             table->direct_fallback=&DirectContext::dispatch;
+            if(rt.missing_collector) table->collect_aot_gap=&DirectContext::dispatch_aot_gap;
         }
 #endif
 
@@ -400,6 +424,10 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             if(!rt.equivalence)throw std::runtime_error("Cannot open equivalence trace");
         }
         rt.trace = std::getenv("CARS_TRACE") != nullptr || std::getenv("CARS_COVERAGE") != nullptr || rt.equivalence.is_open(); rt.verify = std::getenv("CARS_VERIFY") != nullptr;
+#if defined(__ANDROID__) && defined(CARS_DIRECT_CONTEXT)
+        if (!emulate && !rt.trace && !rt.verify && !rt.missing_collector && !direct.log)
+            table->direct_fallback=&DirectContext::dispatch_batch;
+#endif
         rt.verify_triangle = rt.verify && std::getenv("CARS_VERIFY_TRIANGLE") != nullptr;
         rt.verify_indexed_quad = rt.verify && std::getenv("CARS_VERIFY_INDEXED_QUAD") != nullptr;
         if (const char* m = std::getenv("CARS_EXPECT_MUL")) rt.expect_mul = std::atoi(m);
@@ -443,6 +471,8 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             cars_store32(rt.base, imp.iat_va, thunk);
         }
 
+        std::cerr<<"[IMPORTS] total="<<std::dec<<pe.imports.size()
+                 <<" unresolved="<<rt.unresolved_imports.size()<<" before_entry=1\n";
         X86Context ctx; ctx.dispatch = table.get(); ctx.fs_base = teb;
         if(rt.measure_thunks)ctx.observe_thunk=&measure_thunk;
         if (rt.trace) {
@@ -472,9 +502,7 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         try {
             if (rt.trace) std::cerr << "[CARS] Entrada PE 0x" << std::hex << pe.image_base + pe.entry_rva
                                     << std::dec << ", imports sem HLE=" << rt.unresolved_imports.size() << '\n';
-#ifndef __ANDROID__
-            const GuestSignalProbe signals(rt.trace ? &ctx : nullptr);
-#endif
+            const GuestSignalProbe signals(&ctx);
 #ifdef CARS_HAS_UNICORN
             if(emulate){std::cerr<<"[UNICORN] Original PE32 CPU backend\n";hle::UnicornCpu cpu(rt,gs,teb,sentinel);cpu.run(ctx,pe.image_base+pe.entry_rva);}
 #if defined(CARS_HOST_MIXED) && !defined(__ANDROID__)
@@ -489,7 +517,28 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             {
             std::cerr<<"[AOT] Generated CPU functions; optional verified .text direct-context fallback\n";
             ctx.eip_atual=pe.image_base+pe.entry_rva;
-            AotScheduler scheduler(rt,ctx,sentinel);
+            std::function<void(const X86Context&)> observe;
+#ifndef __ANDROID__
+            if(const auto watch=address_from_env("CARS_WATCH_GUEST_DWORD")){
+                if(!rt.mapped(watch,4))throw std::runtime_error("Guest watch address is unmapped");
+                observe=[&rt,watch,prior=cars_load32(rt.base,watch),previous_ip=0u,
+                         previous_tid=0u](const X86Context& current) mutable {
+                    const auto value=cars_load32(rt.base,watch);
+                    const auto tid=cars_load32(rt.base,current.fs_base+0x24);
+                    if(value!=prior){
+                        std::cerr<<"[GUEST-WATCH] address=0x"<<std::hex<<watch
+                                 <<" old=0x"<<prior<<" new=0x"<<value
+                                 <<" previous_eip=0x"<<previous_ip
+                                 <<" current_eip=0x"<<current.eip_atual<<std::dec
+                                 <<" previous_tid="<<previous_tid<<" tid="<<tid<<'\n';
+                        prior=value;
+                    }
+                    previous_ip=current.eip_atual;
+                    previous_tid=tid;
+                };
+            }
+#endif
+            AotScheduler scheduler(rt,ctx,sentinel,std::move(observe));
             scheduler.run(ctx);
 #ifdef CARS_DIRECT_CONTEXT
             std::cerr<<"[AOT-FALLBACK] instructions="<<direct.instructions<<" unique_addresses="<<direct.unique_addresses()<<"\n";

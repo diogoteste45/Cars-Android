@@ -32,7 +32,7 @@ static void audio(X86Context& c,std::uint8_t* b){
   if(call(c,"waitformultipleobjects",{2,0x100100,0,0xffffffffu})!=0)throw std::runtime_error("manual event wait");
   ++polls;
   if(observed<pcm.size()){
-   const auto value=pcm[observed];if(observed&&value==pcm[observed-1])++duplicates;++observed;
+   const auto value=pcm[observed];if(value!=observed+1)++duplicates;++observed;
   }
  }
  c.eax=0;c.eip_atual=end;

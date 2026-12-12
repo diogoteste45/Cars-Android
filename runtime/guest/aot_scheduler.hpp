@@ -3,6 +3,7 @@
 #include <thread>
 #include <exception>
 #include <algorithm>
+#include <system_error>
 
 namespace cars::hle {
 // Stackful cooperative AOT execution. Every guest thread owns a host C++
@@ -15,6 +16,7 @@ class AotScheduler {
  struct Task {
   X86Context context{};
   std::shared_ptr<Runtime::SyncObject> object;
+  u32 stack_allocation=0;
   Clock::time_point wake{}, last_run{};
   std::function<bool()> wait_ready;
   std::thread worker;
@@ -35,6 +37,7 @@ class AotScheduler {
   if(auto reason=stop_reason())throw GuestExit{static_cast<int>(reason)};
  }
  void execute(X86Context& c){
+  CarsMemoryScope memory_scope(c);
   while(c.eip_atual!=end){
    if(auto reason=stop_reason())throw GuestExit{static_cast<int>(reason)};
    x86_icall(c,rt.base,c.eip_atual);
@@ -89,8 +92,12 @@ class AotScheduler {
    t->last_run=Clock::now();
   }
   u32 code=0;
-  try{execute(t->context);code=t->context.eax;}
-  catch(const GuestThreadExit& e){code=e.code;}
+  try{
+   try{execute(t->context);code=t->context.eax;}
+   catch(const GuestThreadExit& e){code=e.code;}
+   rt.tls_tebs.erase(t->context.fs_base);
+   if(t->stack_allocation&&rt.release_thread_stack)rt.release_thread_stack(t->stack_allocation);
+  }
   catch(const Cancel&){return;}
   catch(...){
    std::lock_guard lock(mutex);
@@ -100,40 +107,63 @@ class AotScheduler {
   std::unique_lock lock(mutex);
   if(closing)return;
   t->object->exit_code=code;t->object->signaled=true;
-  rt.tls_tebs.erase(t->context.fs_base);
   select(lock,tid);
  }
- void spawn(X86Context& parent,u32 entry,u32 param,u32 teb,u32 top,std::shared_ptr<Runtime::SyncObject> obj){
+ void spawn(X86Context& parent,u32 entry,u32 param,u32 teb,u32 top,u32 block,std::shared_ptr<Runtime::SyncObject> obj){
   auto t=std::make_shared<Task>();
   t->context.checkpoint=parent.checkpoint;t->context.checkpoint_user=parent.checkpoint_user;
+  t->context.memory_mapped=parent.memory_mapped;t->context.memory_user=parent.memory_user;
   t->context.dispatch=parent.dispatch;t->context.block_end=end;t->context.fs_base=teb;t->context.esp=top-8;t->context.eip_atual=entry;
   t->context.observe_icall=parent.observe_icall;t->context.observe_edge=parent.observe_edge;t->context.observe_missing=parent.observe_missing;
   t->context.observe_return=parent.observe_return;t->context.observe_slot_change=parent.observe_slot_change;t->context.observe_thunk=parent.observe_thunk;
-  t->object=obj;
+  t->object=obj;t->stack_allocation=block;
   cars_store32(rt.base,top-8,end);cars_store32(rt.base,top-4,param);
   std::lock_guard lock(mutex);
-  if(tasks.size()>=64)throw std::runtime_error("AOT guest thread limit");
+  // An exited thread's Win32 handle keeps its exit code and signaled state.
+  // Only the scheduler's host thread needs joining here.
+  for(auto it=tasks.begin();it!=tasks.end();){
+   auto& finished=*it->second;
+   if(!finished.object->signaled){++it;continue;}
+   finished.worker.join();
+   rt.threads_by_tid.erase(it->first);
+   rt.wait_trace_counts.erase(it->first);
+   it=tasks.erase(it);
+  }
+  if(tasks.size()>=64)throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
   if(!tasks.emplace(obj->tid,t).second)throw std::runtime_error("Duplicate AOT thread");
   rt.threads_by_tid[obj->tid]=obj;
   try{t->worker=std::thread([this,t]{worker(t);});}
   catch(...){tasks.erase(obj->tid);rt.threads_by_tid.erase(obj->tid);throw;}
  }
 public:
- AotScheduler(Runtime& runtime,X86Context& main,u32 sentinel):rt(runtime),end(sentinel),
+ AotScheduler(Runtime& runtime,X86Context& main,u32 sentinel,
+              std::function<void(const X86Context&)> observe={}):rt(runtime),end(sentinel),
   main_tid(cars_load32(rt.base,main.fs_base+0x24)),active(main_tid){
+  main.memory_user=&rt;
+  main.memory_mapped=[](void* user,u32 address,std::size_t bytes){
+   const auto& runtime=*static_cast<Runtime*>(user);
+   return !runtime.mapped||runtime.mapped(address,bytes);
+  };
   auto t=std::make_shared<Task>();
   t->object=std::make_shared<Runtime::SyncObject>();t->object->thread=true;t->object->event=true;t->object->manual=true;t->object->tid=main_tid;
   t->last_run=Clock::now();
   tasks.emplace(main_tid,t);rt.threads_by_tid[main_tid]=t->object;
   rt.aot_cooperative=true;
-  rt.spawn_thread=[this](X86Context& p,u32 entry,u32 param,u32 teb,u32 top,u32,std::shared_ptr<Runtime::SyncObject> obj){spawn(p,entry,param,teb,top,std::move(obj));};
+  rt.spawn_thread=[this](X86Context& p,u32 entry,u32 param,u32 teb,u32 top,u32 block,std::shared_ptr<Runtime::SyncObject> obj){spawn(p,entry,param,teb,top,block,std::move(obj));};
   rt.sleep_thread=[this](X86Context& c,u32 ms){yield(c,ms);};
   rt.block_thread=[this](X86Context& c,Clock::time_point until,std::function<bool()> ready){park(c,until,std::move(ready));};
   // Called only by the active guest, before taking any HLE/audio mutex.
-  rt.checkpoint_thread=[this](X86Context& c){
+  rt.checkpoint_thread=[this,observe=std::move(observe)](X86Context& c){
+   if(observe)observe(c);
    if(auto reason=stop_reason())throw GuestExit{static_cast<int>(reason)};
    const auto tid=cars_load32(rt.base,c.fs_base+0x24);
-   if(Clock::now()-tasks.at(tid)->last_run>=std::chrono::milliseconds(2))yield(c,0);
+   const auto slice=Clock::now()-tasks.at(tid)->last_run;
+   if(slice>=std::chrono::milliseconds(2)){
+    if(rt.trace&&slice>=std::chrono::milliseconds(100))
+     std::fprintf(stderr,"[LONG-SLICE] tid=%u frame=%u ms=%lld next=0x%08X\n",tid,rt.presents,
+        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(slice).count()),c.eip_atual);
+    yield(c,0);
+   }
   };
   main.checkpoint_user=this;
   main.checkpoint=[](X86Context& c){auto* self=static_cast<AotScheduler*>(c.checkpoint_user);if(self)self->rt.checkpoint_thread(c);};

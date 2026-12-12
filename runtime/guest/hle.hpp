@@ -1,5 +1,6 @@
 #pragma once
 #include <deque>
+#include "api_history.hpp"
 #include <fstream>
 // HLE do convidado x86: espaço de 4 GiB, objetos COM de 32 bits e thunks no X86Dispatch.
 // Inclui o cars_runtime.hpp produzido por `carsrecomp --emit` (X86Context, X86Dispatch, cars_register...).
@@ -36,6 +37,9 @@ struct WindowBackend {                                // única fronteira com SD
     virtual void* create(const char* title, int x, int y, int w, int h) = 0;  // HWND nativo do DXVK Native
     virtual void pump() = 0;
     virtual void presented() {}
+    virtual void file_read(std::uint32_t) {}
+    virtual void load_progress(std::uint64_t, std::uint64_t) {}
+    virtual void archive_opened(bool) {}
     virtual void read_keyboard(std::array<std::uint8_t,256>&,std::array<std::uint8_t,256>&) {}
     virtual int stop_reason() const { return 0; }
     virtual u32 frame_interval_ms() const { return 0; }
@@ -72,10 +76,16 @@ struct ComObject {
     u32 lock_offset = 0, lock_size = 0, lock_flags = 0;
     u32 index_buffer = 0;
     void* locked_native = nullptr;
+    std::chrono::steady_clock::time_point lock_started{};
     u32 locked_pitch=0, locked_level=0, shadow_capacity=0;
+    bool multithreaded_device=false;
 };
 
+class MissingCollector;
+class PresentWorker;
+
 struct Runtime {
+    MissingCollector* missing_collector = nullptr;
     std::uint8_t* base = nullptr;
     std::function<bool(u32,std::size_t)> mapped;
     // Isolated guest virtual allocations. Never expose executable host pages.
@@ -138,6 +148,10 @@ struct Runtime {
     struct FindCursor {std::vector<std::filesystem::path> paths;std::size_t next=0;};
     std::map<u32,FindCursor> find_handles;
     std::map<u32,std::shared_ptr<int>> file_handles;
+    // One read-only descriptor per archive for the lifetime of this game.
+    // Each CreateFile gets an independent cursor; DuplicateHandle shares it.
+    std::map<std::pair<std::filesystem::path,std::string>,std::shared_ptr<int>> archives;
+    std::map<u32,std::shared_ptr<std::int64_t>> archive_positions;
     std::set<u32> overlapped_handles;
     struct IoCompletion {u32 handle,overlap,callback,error,bytes;};
     std::map<u32,std::vector<IoCompletion>> io_completions;
@@ -150,7 +164,18 @@ struct Runtime {
     std::map<u32,RegistryHandle> registry_handles;
     u32 next_registry_handle=0x79000000;
     struct SyncObject {
-        bool event=false,manual=false,signaled=false;
+        bool event=false,manual=false;
+        std::atomic<bool> signaled{false};
+        // Diagnostic only. Repeated DirectSound notifications coalesce while
+        // the event is pending, so preserve the earliest outstanding edge.
+        std::atomic<std::int64_t> audio_edge_us{0};
+        void signal_audio() {
+            if (!signaled.load()) {
+                const auto now = std::chrono::steady_clock::now().time_since_epoch();
+                audio_edge_us.store(std::chrono::duration_cast<std::chrono::microseconds>(now).count());
+            }
+            signaled.store(true);
+        }
         u32 owner=0,depth=0;
         bool thread=false;
         u32 tid=0,suspend=0,exit_code=259;
@@ -159,6 +184,7 @@ struct Runtime {
     u32 next_tid=12;
     std::map<u32,std::shared_ptr<SyncObject>> threads_by_tid;
     std::function<void(X86Context&,u32,u32,u32,u32,u32,std::shared_ptr<SyncObject>)> spawn_thread;
+    std::function<void(u32)> release_thread_stack;
     std::function<bool(X86Context&,u32)> defer_wait;
     std::function<void(X86Context&,u32)> sleep_thread;
     std::function<void(X86Context&)> checkpoint_thread;
@@ -176,7 +202,7 @@ struct Runtime {
     std::unordered_map<std::string, u32> import_thunks;
     u32 next_module = 0x7D000000;
     std::ofstream equivalence;
-    std::deque<std::string> recent_api_calls;
+    ApiHistory recent_api_calls;
     std::unordered_map<u32, std::string> api_labels;
     std::unordered_map<u32, std::uint64_t> api_trace_counts;
     std::unordered_map<u32, std::string> unresolved_imports;
@@ -220,12 +246,17 @@ struct Runtime {
     } desktop;
     bool quit_pending=false;u32 quit_message=0;
     std::unordered_map<u32, ComObject> com;
+    // Free guest LockRect ranges, keyed by capacity in bytes.
+    std::multimap<u32, u32> free_rect_shadows;
+    // Separate temporary buffer locks from surface locks to limit fragmentation.
+    std::multimap<u32, u32> free_buffer_shadows;
     u32 vtbl_d3d9 = 0, vtbl_dev = 0, vtbl_vb = 0, vtbl_ib = 0;
     std::array<u32,6> vtbl_extra{};
     struct CodeRegion {
         std::string name;
         u32 first, end;
         std::span<const std::uint8_t> original;
+        bool writable = false;
     };
     std::vector<CodeRegion> code_regions;
     u32 winmain_address = 0, winmain_callsite = 0;
@@ -233,6 +264,8 @@ struct Runtime {
     bool lenient_imports = false;
     bool unicorn_execution=false;
     bool aot_cooperative=false;
+    std::shared_ptr<PresentWorker> present_worker;
+    bool presenting=false;
     bool trace = false, verify = false;               // CARS_TRACE, CARS_VERIFY
     u32 text_begin = 0, text_end = 0;                 // faixa do .text recompilado (prova de origem)
     bool verify_triangle = false, verify_indexed_quad = false;

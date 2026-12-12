@@ -1172,6 +1172,18 @@ void create_file(X86Context& c,std::uint8_t* b,bool wide){
     const bool write=access&0x40000000u,read=access&0x80000000u;
     if((creation==2||creation==5)&&!write)return file_fail(c,b,5,7,0xffffffffu);
     const auto requested=file_name(b,a,wide);
+    const bool archive=read&&!write&&creation==3&&!(attrs&0x40000000u)&&
+        requested.size()>=4&&lower(requested.substr(requested.size()-4))==".pak";
+    const auto key=std::make_pair(rt().game_cwd,requested);
+    if(archive){
+        if(auto found=rt().archives.find(key);found!=rt().archives.end()){
+            const auto handle=rt().next_file_handle++;
+            rt().file_handles.emplace(handle,found->second);
+            rt().archive_positions.emplace(handle,std::make_shared<std::int64_t>(0));
+            if(rt().window)rt().window->archive_opened(true);
+            return ret(c,b,handle,7);
+        }
+    }else if(write||creation!=3)rt().archives.clear();
     // Resolve the parent for OPEN_EXISTING too, so a missing leaf yields ERROR_FILE_NOT_FOUND.
     const auto path=resolve_guest_path(requested,true);
     if(rt().trace)std::cerr<<"[FILE] CreateFile "<<requested<<" access=0x"<<std::hex<<access<<std::dec<<" creation="<<creation<<"\n";
@@ -1186,6 +1198,11 @@ void create_file(X86Context& c,std::uint8_t* b,bool wide){
     struct stat after{};if(fstat(fd,&after)!=0||!S_ISREG(after.st_mode)){close(fd);return file_fail(c,b,5,7,0xffffffffu);}
     const auto handle=rt().next_file_handle++;
     rt().file_handles.emplace(handle,std::shared_ptr<int>(new int(fd),[](int* f){close(*f);delete f;}));
+    if(archive && rt().archives.size()<16){
+        rt().archives.emplace(key,rt().file_handles.at(handle));
+        rt().archive_positions.emplace(handle,std::make_shared<std::int64_t>(0));
+        if(rt().window)rt().window->archive_opened(false);
+    }
     if(attrs&0x40000000u)rt().overlapped_handles.insert(handle);
     if(creation==2||creation==4)cars_store32(b,cars_fs_base(c)+0x34,existed?183:0);
     ret(c,b,handle,7);
@@ -1194,7 +1211,7 @@ void CreateFileA(X86Context& c,std::uint8_t* b){create_file(c,b,false);}
 void CreateFileW(X86Context& c,std::uint8_t* b){create_file(c,b,true);}
 void CloseHandle(X86Context& c,std::uint8_t* b){
     const auto h=arg(c,b,0);
-    if(rt().file_handles.erase(h)){rt().overlapped_handles.erase(h);return ret(c,b,1,1);}
+    if(rt().file_handles.erase(h)){rt().archive_positions.erase(h);rt().overlapped_handles.erase(h);return ret(c,b,1,1);}
     if(rt().mapping_handles.erase(h))return ret(c,b,1,1);
     std::lock_guard lock(rt().sync_mutex);
     if(rt().sync_handles.erase(h))return ret(c,b,1,1);
@@ -1206,8 +1223,19 @@ void file_io(X86Context& c,std::uint8_t* b,bool writing){
     cars_store32(b,done,0);
     if(fd<0)return file_fail(c,b,6,5);
     if(overlap||rt().overlapped_handles.contains(arg(c,b,0))||!valid_buffer(data,n)||n>0x7fffffffu)return file_fail(c,b,87,5);
-    ssize_t count;do{count=writing?write(fd,b+data,n):read(fd,b+data,n);}while(count<0&&errno==EINTR);
+    ssize_t count;
+    const auto cursor=rt().archive_positions.find(arg(c,b,0));
+    if(cursor!=rt().archive_positions.end()){
+        if(writing)return file_fail(c,b,5,5);
+        auto& pos=*cursor->second;
+        if(pos>std::numeric_limits<std::int64_t>::max()-n)return file_fail(c,b,87,5);
+        do{count=pread(fd,b+data,n,pos);}while(count<0&&errno==EINTR);
+        if(count>0)pos+=count;
+    }else{
+        do{count=writing?write(fd,b+data,n):read(fd,b+data,n);}while(count<0&&errno==EINTR);
+    }
     if(count<0)return file_fail(c,b,file_error(errno),5);
+    if(!writing&&count>0&&rt().window)rt().window->file_read(u32(count));
     cars_store32(b,done,u32(count));ret(c,b,1,5);
 }
 void ReadFile(X86Context& c,std::uint8_t* b){file_io(c,b,false);}
@@ -1225,7 +1253,19 @@ void SetFilePointer(X86Context& c,std::uint8_t* b){
     if(fd<0)return file_fail(c,b,6,4,0xffffffffu);
     if(mode>2||(hi&&!valid_buffer(hi,4)))return file_fail(c,b,87,4,0xffffffffu);
     const auto offset=hi?std::bit_cast<std::int64_t>((std::uint64_t(cars_load32(b,hi))<<32)|lo):std::int64_t(std::bit_cast<std::int32_t>(lo));
-    const auto result=lseek(fd,offset,mode==0?SEEK_SET:mode==1?SEEK_CUR:SEEK_END);
+    std::int64_t result;
+    if(auto cursor=rt().archive_positions.find(arg(c,b,0));cursor!=rt().archive_positions.end()){
+        std::int64_t base=mode==1?*cursor->second:0;
+        if(mode==2){
+            struct stat st{};
+            if(fstat(fd,&st))return file_fail(c,b,file_error(errno),4,0xffffffffu);
+            base=st.st_size;
+        }
+        if(offset < -base)return file_fail(c,b,131,4,0xffffffffu);
+        if(offset > std::numeric_limits<std::int64_t>::max()-base)return file_fail(c,b,87,4,0xffffffffu);
+        result=base+offset;
+        *cursor->second=result;
+    }else result=lseek(fd,offset,mode==0?SEEK_SET:mode==1?SEEK_CUR:SEEK_END);
     if(result<0)return file_fail(c,b,errno==EINVAL?131:file_error(errno),4,0xffffffffu);
     if(hi)cars_store32(b,hi,u32(std::uint64_t(result)>>32));
     cars_store32(b,cars_fs_base(c)+0x34,0);ret(c,b,u32(result),4);
@@ -1364,6 +1404,7 @@ void event_state(X86Context& c,std::uint8_t* b,bool signaled){
     std::lock_guard lock(rt().sync_mutex);
     const auto it=rt().sync_handles.find(arg(c,b,0));
     if(it==rt().sync_handles.end()||!it->second->event||it->second->thread)return file_fail(c,b,6,1);
+    if(!signaled)it->second->audio_edge_us.store(0);
     it->second->signaled=signaled;if(signaled)rt().sync_cv.notify_all();ret(c,b,1,1);
 }
 void SetEvent(X86Context& c,std::uint8_t* b){event_state(c,b,true);}
@@ -1389,9 +1430,10 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
         if(all&&std::find(objects.begin(),objects.end(),it->second)!=objects.end())return file_fail(c,b,87,argc,0xffffffffu);
         objects.push_back(it->second);handles.push_back(h);
     }
-    auto ready=[&](const auto& o){return o->event?o->signaled:!o->depth||o->owner==tid;};
+    auto ready=[&](const auto& o){return o->event?o->signaled.load():!o->depth||o->owner==tid;};
     auto available=[&]{return all?std::all_of(objects.begin(),objects.end(),ready):std::any_of(objects.begin(),objects.end(),ready);};
     const bool initially_ready=available();
+    std::int64_t audio_delay_us=-1;
     auto finish=[&](u32 result){
         if(rt().trace){
             const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-began).count();
@@ -1404,6 +1446,7 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
                     std::cerr<<"0x"<<std::hex<<handles[i]<<std::dec<<':'<<(o.thread?"thread":o.event?(o.manual?"manual-event":"auto-event"):"mutex")
                              <<":signaled="<<o.signaled<<":owner="<<o.owner<<":depth="<<o.depth;
                 }
+                if(audio_delay_us>=0)std::cerr<<" audio_ready_ms="<<audio_delay_us/1000.0;
                 std::cerr<<" result="<<result<<" blocked_ms="<<elapsed/1000.0<<" seq="<<seq<<"\n";
             }
         }
@@ -1429,13 +1472,21 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
             if(!rt().sync_cv.wait_for(lock,std::chrono::milliseconds(timeout),available))return finish(258);
         }
     }
-    auto acquire=[&](auto& o){if(o->event){if(!o->manual)o->signaled=false;}else{o->owner=tid;++o->depth;}};
+    auto acquire=[&](auto& o){
+        if(!o->event){o->owner=tid;++o->depth;return;}
+        const auto edge=o->manual?o->audio_edge_us.load():o->audio_edge_us.exchange(0);
+        if(!o->manual)o->signaled=false;
+        if(rt().trace&&edge){
+            const auto now=std::chrono::steady_clock::now().time_since_epoch();
+            const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(now).count()-edge;
+            if(elapsed>audio_delay_us)audio_delay_us=elapsed;
+        }
+    };
     if(all){for(auto& o:objects)acquire(o);return finish(0);}
     for(u32 i=0;i<count;++i)if(ready(objects[i])){acquire(objects[i]);return finish(i);}
     return file_fail(c,b,6,argc,0xffffffffu);
 }
-// All x86 threads share one guest address space; the Unicorn executor
-// time-slices separate register files, stacks, TEBs, and TLS.
+// Guest threads share memory and each receives a stack, TEB and TLS.
 void CreateThread(X86Context& c,std::uint8_t* b){
     auto entry=arg(c,b,2),param=arg(c,b,3),flags=arg(c,b,4),out=arg(c,b,5);
     if(!rt().spawn_thread)return file_fail(c,b,120,6);
@@ -1458,7 +1509,18 @@ void CreateThread(X86Context& c,std::uint8_t* b){
     cars_store32(b,teb+0x18,teb);cars_store32(b,teb+0x20,cars_load32(b,cars_fs_base(c)+0x20));
     cars_store32(b,teb+0x24,obj->tid);cars_store32(b,teb+0x30,cars_load32(b,cars_fs_base(c)+0x30));
     rt().tls_tebs.insert(teb);
+    if(!rt().release_thread_stack){
+        rt().release_thread_stack=[](u32 address){
+            const auto it=rt().heap_blocks.find(address);
+            if(it!=rt().heap_blocks.end())heap_erase_block(it);
+        };
+    }
     try{rt().spawn_thread(c,entry,param,teb,top,block,obj);}
+    catch(const std::system_error& error){
+        rt().tls_tebs.erase(teb);heap_erase_block(rt().heap_blocks.find(block));
+        if(error.code()==std::errc::resource_unavailable_try_again)return file_fail(c,b,8,6);
+        throw;
+    }
     catch(...){rt().tls_tebs.erase(teb);heap_erase_block(rt().heap_blocks.find(block));throw;}
     const auto handle=rt().next_sync_handle++;rt().sync_handles.emplace(handle,obj);
     if(out)cars_store32(b,out,obj->tid);
@@ -1710,7 +1772,9 @@ void DuplicateHandle(X86Context& c,std::uint8_t* b){
     if(auto f=rt().file_handles.find(source);f!=rt().file_handles.end()){
         result=rt().next_file_handle++;rt().file_handles.emplace(result,f->second);
         if(rt().overlapped_handles.contains(source))rt().overlapped_handles.insert(result);
-        if(flags&1){rt().overlapped_handles.erase(source);rt().file_handles.erase(f);}
+        if(auto pos=rt().archive_positions.find(source);pos!=rt().archive_positions.end())
+            rt().archive_positions.emplace(result,pos->second);
+        if(flags&1){rt().archive_positions.erase(source);rt().overlapped_handles.erase(source);rt().file_handles.erase(f);}
     }else{
         std::lock_guard lock(rt().sync_mutex);
         auto it=rt().sync_handles.find(source);
@@ -2663,6 +2727,7 @@ void file_ex(X86Context& c,std::uint8_t* b,bool write_op){
     do{count=write_op?pwrite(fd,b+data,size,static_cast<off_t>(offset)):pread(fd,b+data,size,static_cast<off_t>(offset));}while(count<0&&errno==EINTR);
     const u32 error=count<0?file_error(errno):(!write_op&&size&&!count?38u:0u);
     const u32 bytes=count<0?0u:static_cast<u32>(count);
+    if(!write_op&&bytes&&rt().window)rt().window->file_read(bytes);
     cars_store32(b,ov,error?0xc0000001u:0u);cars_store32(b,ov+4,bytes);
     rt().io_results[ov]={handle,error,bytes};
     queue.push_back({handle,ov,cb,error,bytes});

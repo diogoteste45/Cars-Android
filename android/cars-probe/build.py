@@ -24,6 +24,8 @@ def main():
     p.add_argument('--private-game', action='store_true', help='Local AOT only; never upload output')
     p.add_argument('--config', type=Path)
     p.add_argument('--coverage', type=Path, help='Verified static block TSV; required for a private game AOT build')
+    p.add_argument('--writes-audit', type=Path, help='Executable writes from the same verified checkpoint')
+    p.add_argument('--dynamic-generations', type=Path, help='Hash-only dynamic ranges from the same checkpoint')
     p.add_argument('--legacy-dxvk', type=Path, help='Optional locally built Android ABI-compatible DXVK 1.9.2b .so')
     p.add_argument('--legacy-license', type=Path, help='License for the optional legacy backend')
     p.add_argument('--dxvk-source', type=Path, required=True)
@@ -55,6 +57,11 @@ def main():
             p.error('Proprietary game builds are local only, never in hosted CI')
     elif exe.name != 'fixture.exe':
         p.error('CI accepts only the synthetic fixture.exe')
+    if a.dynamic_generations and not a.writes_audit:
+        p.error('--dynamic-generations requires --writes-audit')
+    for checkpoint in (a.writes_audit, a.dynamic_generations):
+        if checkpoint and (not a.private_game or not checkpoint.is_file() or root in checkpoint.resolve().parents):
+            p.error('Audit inputs require a local game build and must be files outside the checkout')
     if bool(a.legacy_dxvk) != bool(a.legacy_license):
         p.error('Supply both --legacy-dxvk and --legacy-license')
     out.mkdir(parents=True, exist_ok=True)
@@ -63,6 +70,10 @@ def main():
     if gen.exists():
         shutil.rmtree(gen)
     extra = ['--seeds-coverage', a.coverage.resolve(), '--verified-only'] if a.coverage else []
+    if a.writes_audit:
+        extra.extend(('--writes-audit', a.writes_audit.resolve()))
+    if a.dynamic_generations:
+        extra.extend(('--dynamic-generations', a.dynamic_generations.resolve()))
     run(a.recompiler.resolve(), '--emit', exe, config, out / 'report.json', gen, *extra)
     ndk = a.ndk.resolve()
     # Discover the actual host tools, including community ARM64-host NDKs.

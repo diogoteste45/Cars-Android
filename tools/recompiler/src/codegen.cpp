@@ -202,13 +202,8 @@ bool emit_sse(std::ostream& out,const ZydisDecodedInstruction& ins,const ZydisDe
   auto v=load(16); if(v.empty()||ins.operand_count_visible!=3||ops[2].type!=ZYDIS_OPERAND_TYPE_IMMEDIATE)return false;
   out<<"  cars_sse_shuffle(ctx.xmm["<<d<<"],"<<v<<","<<unsigned(ops[2].imm.value.u&255)<<"u);\n";return true;
  }
- unsigned n=0;
- if(m=="cvtsd2ss"||m=="cvtdq2pd") n=8;
- else if(m=="cvtsi2ss"||m=="cvtsi2sd"||m=="cvtss2sd"||m.ends_with("ss")) n=4;
- else if(m.ends_with("sd")) n=8;
- else n=16;
- const std::string allowed="|addss|subss|mulss|divss|minss|maxss|sqrtss|mulps|addps|subps|addsd|mulsd|subsd|divsd|xorps|andps|orps|andnps|pxor|paddd|unpcklps|unpckhps|cvtsi2ss|cvtss2sd|cvtsd2ss|cvtsi2sd|andpd|orpd|xorpd|andnpd|mulpd|addpd|subpd|divpd|pcmpeqd|psubd|psubq|pmaxsw|cvtdq2pd|paddb|psubb|pcmpeqb|pcmpeqw|unpcklpd|unpckhpd|";
- if(allowed.find("|"+m+"|")==std::string::npos) return false;
+ const auto n=cars::direct::sse_binary_width(ins.mnemonic);
+ if(!n)return false;
  auto v=load(n);if(v.empty())return false;
  out<<"  cars_sse_binary(ctx,"<<d<<"u,"<<v<<",CarsSse::"<<m<<");\n";return true;
 }
@@ -321,17 +316,7 @@ bool emit_alu_extra(std::ostream& out,const ZydisDecodedInstruction& ins,const Z
 }
 
 }
-static std::optional<unsigned> flat_segment_selector(ZydisRegister reg) {
- switch(reg) {
-  case ZYDIS_REGISTER_CS: return 8;
-  case ZYDIS_REGISTER_SS:
-  case ZYDIS_REGISTER_DS:
-  case ZYDIS_REGISTER_ES: return 16;
-  case ZYDIS_REGISTER_FS: return 24;
-  case ZYDIS_REGISTER_GS: return 0;
-  default: return {};
- }
-}
+using cars::direct::flat_segment_selector;
 
 GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesystem::path& dir) {
  if(!a.complete) throw std::runtime_error("Análise incompleta: aumente o limite antes de gerar código");
@@ -372,8 +357,10 @@ struct X86Dispatch {
  std::vector<std::pair<std::uint32_t,std::uint64_t>> diagnostic_regions;
 #endif
  X86Handler direct_fallback{}; // Optional runtime-owned, PE-verified interpreter.
- std::vector<std::pair<std::uint32_t,std::uint64_t>> executable; std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20); };
+ std::vector<std::pair<std::uint32_t,std::uint64_t>> executable; std::vector<std::unique_ptr<X86Handler[]>> pages = std::vector<std::unique_ptr<X86Handler[]>>(1u<<20);
+ X86Handler collect_aot_gap{}; };
 struct X86Context { void (*checkpoint)(X86Context&){}; void* checkpoint_user{}; X86Dispatch* dispatch{}; void (*observe_icall)(const X86Context&, std::uint32_t){};
+                    bool (*memory_mapped)(void*,std::uint32_t,std::size_t){}; void* memory_user{};
                     void (*observe_edge)(const X86Context&,std::uint32_t,unsigned){};
                     void (*observe_missing)(const X86Context&, const std::uint8_t*, std::uint32_t){};
                     void (*observe_return)(const X86Context&, std::uint32_t, std::uint32_t){};
@@ -384,6 +371,12 @@ struct X86Context { void (*checkpoint)(X86Context&){}; void* checkpoint_user{}; 
                     std::array<CarsX87Value,8> x87{};
                     std::uint16_t x87_control{0x037f},x87_status{};
                     std::uint8_t x87_top{},x87_used{}; std::uint32_t eax{},ecx{},edx{},ebx{},esp{},ebp{},esi{},edi{},eip_atual{},fs_base{},indirect_target{},block_end{},eflags_extra{0x202u}; std::uint8_t cf{},zf{},sf{},of{},pf{},af{},df{}; };
+inline thread_local X86Context* cars_memory_context{};
+struct CarsMemoryScope {
+ X86Context* previous=cars_memory_context;
+ explicit CarsMemoryScope(X86Context& context){cars_memory_context=&context;}
+ ~CarsMemoryScope(){cars_memory_context=previous;}
+};
 [[noreturn]] inline void x86_trap(X86Context& ctx,std::uint32_t eip,const char* text) {ctx.eip_atual=eip;throw std::runtime_error(std::string("Instrução x86 não implementada: ")+text+" em "+std::to_string(eip));}
 inline void cars_register(X86Dispatch& d,std::uint32_t address,X86Handler handler) {auto& p=d.pages[address>>12];if(!p)p=std::make_unique<X86Handler[]>(4096);p[address&4095]=handler;}
 inline X86Handler cars_lookup(X86Context& c,std::uint32_t address) {if(!c.dispatch)return nullptr;auto& p=c.dispatch->pages[address>>12];return p?p[address&4095]:nullptr;}
@@ -482,6 +475,15 @@ struct CarsGuestFault : std::runtime_error {
  std::array<std::uint32_t,15> parameters{};
  CarsGuestFault(std::uint32_t ip,std::uint32_t exception):std::runtime_error("Exceção x86 do convidado (SEH pendente) em "+std::to_string(ip)),address(ip),code(exception){}
 };
+inline void cars_check_memory(std::uint32_t address,unsigned bytes,bool writing) {
+ const auto end=std::uint64_t(address)+bytes;
+ auto* context=cars_memory_context;
+ if(bytes&&end<=0x100000000ull&&
+    (!context||!context->memory_mapped||context->memory_mapped(context->memory_user,address,bytes)))return;
+ CarsGuestFault fault(context?context->eip_atual:0,0xc0000005u);
+ fault.flags=0;fault.parameter_count=2;fault.parameters[0]=writing?1u:0u;fault.parameters[1]=address;
+ throw fault;
+}
 inline std::int64_t cars_signed(std::uint32_t x,unsigned w) {
  const auto mask=(std::uint64_t{1}<<w)-1;
  const auto v=std::uint64_t(x)&mask;
@@ -554,9 +556,10 @@ inline std::uint32_t cars_shift(X86Context& c,std::uint32_t a,std::uint32_t coun
  c.of=n==1?(kind==0?((r&sign)!=0)!=carry:kind==1&&(a&sign)!=0):old_of;
  return r;
 }
-inline std::uint32_t cars_load_n(const std::uint8_t* base,std::uint32_t a,unsigned n) {std::uint32_t v=0;for(unsigned i=0;i<n;++i)v|=std::uint32_t(base[std::uint32_t(a+i)])<<(i*8);return v;}
+inline std::uint32_t cars_load_n(const std::uint8_t* base,std::uint32_t a,unsigned n) {cars_check_memory(a,n,false);std::uint32_t v=0;for(unsigned i=0;i<n;++i)v|=std::uint32_t(base[std::uint32_t(a+i)])<<(i*8);return v;}
 // CMOV lê o operando de memória mesmo quando a condição é falsa.
 inline std::uint32_t cars_read_cmov(const volatile std::uint8_t* base, std::uint32_t a, unsigned n) {
+ cars_check_memory(a,n,false);
  std::uint32_t value = 0;
  for(unsigned i = 0; i < n; ++i) value |= std::uint32_t(base[std::uint32_t(a+i)]) << (i*8);
  return value;
@@ -574,9 +577,10 @@ inline void cars_check_code_write(std::uint32_t address,unsigned bytes) {
 #else
 inline void cars_check_code_write(std::uint32_t,unsigned) {}
 #endif
-inline void cars_store_n(std::uint8_t* base,std::uint32_t a,std::uint32_t v,unsigned n) {cars_check_code_write(a,n);for(unsigned i=0;i<n;++i)base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
+inline void cars_store_n(std::uint8_t* base,std::uint32_t a,std::uint32_t v,unsigned n) {cars_check_memory(a,n,true);cars_check_code_write(a,n);for(unsigned i=0;i<n;++i)base[std::uint32_t(a+i)]=std::uint8_t(v>>(i*8));}
 template<class T, class Update>
 inline std::uint32_t cars_atomic_update_t(X86Context& c, std::uint8_t* base, std::uint32_t address, Update update) {
+ cars_check_memory(address,sizeof(T),true);
  auto* data=base+address;
 #if defined(__cpp_lib_atomic_ref)
  constexpr auto alignment=std::atomic_ref<T>::required_alignment;
@@ -976,6 +980,69 @@ inline void cars_x87_sqrt(X86Context& c) {
  cars_x87_set(c,0,result);
 #else
  x86_trap(c,c.eip_atual,"FSQRT x87 de 80 bits indisponível");
+#endif
+}
+inline void cars_x87_remainder(X86Context& c,bool nearest) {
+ CarsX87Host host(c);
+ const auto a=cars_x87_get(c,0),b=cars_x87_get(c,1);
+#if defined(CARS_SOFTFLOAT)
+ using Wide=unsigned __int128;
+ const auto x=cars_x87_raw(a),y=cars_x87_raw(b);
+ const unsigned xe=x.exp&0x7fffu,ye=y.exp&0x7fffu;
+ const unsigned denormal=(cars_x87_denormal(a)||cars_x87_denormal(b))?2u:0u;
+ if(xe==0x7fff||ye==0x7fff||!y.sig||
+    (xe&&!(x.sig>>63))||(ye&&!(y.sig>>63))){
+  const auto result=extF80_rem(a,b);
+  const auto flags=host.exceptions();
+  cars_x87_raise(c,flags);
+  if(!(flags&1u))c.x87_status&=~0x4700u;
+  cars_x87_set(c,0,result);return;
+ }
+ if(!x.sig){c.x87_status&=~0x4700u;return;}
+ const int xs=std::countl_zero(x.sig),ys=std::countl_zero(y.sig);
+ const int ex=int(xe?xe:1)-xs,ey=int(ye?ye:1)-ys;
+ const int difference=ex-ey;
+ cars_x87_raise(c,denormal);
+ if(difference<-1){c.x87_status&=~0x4700u;return;}
+ // x87 permits partial reduction by an implementation-dependent 32–63 bits.
+ const bool incomplete=difference>=64;
+ const int shift=incomplete?difference-63:0;
+ const int common=std::min(ex,ey+shift);
+ const auto numerator=Wide(x.sig<<xs)<<(ex-common);
+ const auto divisor=Wide(y.sig<<ys)<<(ey+shift-common);
+ auto quotient=numerator/divisor;
+ auto magnitude=numerator%divisor;
+ bool negative=(x.exp&0x8000u)!=0;
+ if(nearest&&!incomplete&&(magnitude*2>divisor||(magnitude*2==divisor&&(quotient&1)))){
+  ++quotient;magnitude=divisor-magnitude;negative=!negative;
+ }
+ const auto sign=negative?0x8000u:0u;
+ std::uint64_t sig=static_cast<std::uint64_t>(magnitude);
+ unsigned exponent=0;
+ if(sig){
+  const int normalize=std::countl_zero(sig);
+  const int adjusted=common-normalize;
+  sig<<=normalize;
+  if(adjusted>0)exponent=unsigned(adjusted);
+  else sig=1-adjusted<64?sig>>(1-adjusted):0;
+ }
+ cars_x87_set(c,0,cars_x87_from_raw(sig,std::uint16_t(exponent|sign)));
+ if(incomplete)c.x87_status|=0x400u;
+ else c.x87_status=std::uint16_t((c.x87_status&~0x4700u)|
+  ((unsigned(quotient)&4u)<<6)|((unsigned(quotient)&2u)<<13)|((unsigned(quotient)&1u)<<9));
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+ CarsX87Value result{};std::uint16_t status{};
+ if(nearest)
+  __asm__ volatile("fldt %3; fldt %2; fprem1; fnstsw %1; fstpt %0; fstp %%st(0)"
+   :"=m"(result),"=am"(status):"m"(a),"m"(b):"st");
+ else
+  __asm__ volatile("fldt %3; fldt %2; fprem; fnstsw %1; fstpt %0; fstp %%st(0)"
+   :"=m"(result),"=am"(status):"m"(a),"m"(b):"st");
+ cars_x87_raise(c,status);
+ c.x87_status=std::uint16_t((c.x87_status&~0x4700u)|(status&0x4700u));
+ cars_x87_set(c,0,result);
+#else
+ x86_trap(c,c.eip_atual,"FPREM ext80 indisponível");
 #endif
 }
 inline void cars_x87_compare(X86Context& c,CarsX87Value right,bool unordered=false) {
@@ -1572,10 +1639,9 @@ inline void cars_string(X86Context& c, std::uint8_t* base, StringOp op, unsigned
  }
 }
 inline void cars_store32(std::uint8_t* base,std::uint32_t a,std::uint32_t v) {cars_store_n(base,a,v,4);}
-inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {return std::uint32_t(base[a]) | (std::uint32_t(base[std::uint32_t(a+1)])<<8) | (std::uint32_t(base[std::uint32_t(a+2)])<<16) | (std::uint32_t(base[std::uint32_t(a+3)])<<24);}
+inline std::uint32_t cars_load32(const std::uint8_t* base,std::uint32_t a) {return cars_load_n(base,a,4);}
 inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,std::uint32_t slot,std::uint32_t initial){auto actual=cars_load32(base,slot);if(c.observe_thunk)c.observe_thunk(c,slot);if(actual!=initial&&c.observe_slot_change)c.observe_slot_change(c,slot,initial,actual);return actual;}
 )CARS";
- h<<"#if defined(CARS_DEBUG_AOT_WRITES) && !defined(__ANDROID__)\n";
  std::vector<std::pair<u64,u64>> ranges;
  if(a.verified_only) for(const auto& [start,fn]:a.functions){
   const u64 end=u64(start)+fn.decoded_bytes;
@@ -1588,7 +1654,7 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
  for(const auto& [start,end]:ranges)h<<"{"<<start<<"ull,"<<end<<"ull},";
  h<<"}};\n const auto next=std::partition_point(ranges.begin(),ranges.end(),"
    <<" [start](auto range){return range.second<=start;});\n"
-   <<" return next!=ranges.end()&&next->first<end;\n}\n#endif\n";
+   <<" return next!=ranges.end()&&next->first<end;\n}\n";
  for(const auto& [va,unused]:a.functions) { (void)unused; h<<"extern \"C\" void __imp__sub_"<<symbol(va)<<"(X86Context&, std::uint8_t*);\n"; }
  h<<"inline void cars_registrar_funcoes(X86Dispatch& d) {\n";
  for(const auto& section:pe.sections)if(section.executable())h<<"  d.executable.emplace_back("<<u64(pe.image_base)+section.rva<<"u,"<<u64(pe.image_base)+section.rva+std::max(section.raw_size,section.virtual_size)<<"ull);\n";
@@ -1610,7 +1676,10 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
   if(raw[end]||n<65536||n>20000000)throw std::runtime_error("CARS_AOT_UNIT_BYTES must be 65536..20000000");
   limit=static_cast<std::size_t>(n);
  }
- constexpr std::string_view prologue="#include \"cars_runtime.hpp\"\n#define T(a,m) x86_trap(ctx,a,#m)\n"
+ const std::string prologue=std::string("#include \"cars_runtime.hpp\"\n")+
+ (a.block_mode ? "#define T(a,m) do { if(ctx.dispatch && ctx.dispatch->collect_aot_gap) { ctx.indirect_target=a; return ctx.dispatch->collect_aot_gap(ctx,base); } x86_trap(ctx,a,#m); } while(false)\n"
+               : "#define T(a,m) x86_trap(ctx,a,#m)\n")+
+
  "#if defined(__clang__)\n#define CARS_BLOCK_TRANSFER(f,target) [[clang::musttail]] return f(ctx,base)\n"
  "#else\n#define CARS_BLOCK_TRANSFER(f,target) do { (void)f; ctx.eip_atual=target; return; } while(false)\n#endif\n";
 
@@ -2000,6 +2069,8 @@ inline std::uint32_t cars_indirect_slot(X86Context& c,const std::uint8_t* base,s
         <<part->shift<<"u) & "<<mask<<"u);";
     }
     out<<" }\n";
+   } else if(ins.mnemonic==ZYDIS_MNEMONIC_FPREM||ins.mnemonic==ZYDIS_MNEMONIC_FPREM1) {
+    out<<"  cars_x87_remainder(ctx,"<<(ins.mnemonic==ZYDIS_MNEMONIC_FPREM1?"true":"false")<<");\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_FSQRT && ins.operand_count_visible==0) {
     out<<"  cars_x87_sqrt(ctx);\n";
    } else if(ins.mnemonic==ZYDIS_MNEMONIC_FNINIT) {

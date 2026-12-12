@@ -1,4 +1,5 @@
 #include "hle.hpp"
+#include "pad_keyboard.hpp"
 #include "vulkan_diagnostics.hpp"
 #include <android/native_window_jni.h>
 #include <jni.h>
@@ -17,7 +18,7 @@
 #include <unistd.h>
 namespace {
 std::mutex runtime_mutex;
-std::atomic<int> requested_stop{0},thermal_status{0};
+std::atomic<int> requested_stop{0},thermal_status{0},frame_cap{30};
 std::atomic<bool> background{false};
 std::mutex lifecycle_mutex;
 std::condition_variable lifecycle_cv;
@@ -26,6 +27,8 @@ const char* stop_label(int reason){
 }
 std::atomic<uint32_t> input_mask{0};
 std::atomic<uint64_t> presented_frames{0};
+std::atomic<uint32_t> peak_ms{0};
+std::atomic<uint64_t> interpreted{0}, reused{0}, pack_opens{0}, pack_hits{0},bytes_read{0};
 struct Window final : cars::hle::WindowBackend {
     ANativeWindow* native;
     bool live=false;
@@ -71,10 +74,26 @@ struct Window final : cars::hle::WindowBackend {
     uint64_t first=0;
     Clock::time_point deadline{};
     cars::hle::u32 delay=0;
+    Clock::time_point previous{};
+    void file_read(uint32_t n) override {bytes_read.fetch_add(n,std::memory_order_relaxed);}
+    void archive_opened(bool hit) override {
+        ++pack_opens;
+        if(hit)++pack_hits;
+    }
+    void load_progress(uint64_t n,uint64_t hits) override {
+        interpreted.store(n,std::memory_order_relaxed);
+        reused.store(hits,std::memory_order_relaxed);
+    }
     void presented() override {
         if(counter)presented_frames.store(counter()-first,std::memory_order_relaxed);
         const auto now=Clock::now();
-        const auto interval=std::chrono::milliseconds(thermal_status.load()>=2?66:33);
+        if(previous!=Clock::time_point{}){
+            auto ms=static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now-previous).count());
+            auto old=peak_ms.load(std::memory_order_relaxed);
+            while(old<ms&&!peak_ms.compare_exchange_weak(old,ms,std::memory_order_relaxed)){}
+        }
+        previous=now;
+        const auto interval=std::chrono::microseconds(1000000/(thermal_status.load()>=2?15:frame_cap.load()));
         if(deadline==Clock::time_point{})deadline=now;
         deadline=std::max(now,deadline+interval);
         delay=static_cast<cars::hle::u32>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline-now).count());
@@ -83,10 +102,7 @@ struct Window final : cars::hle::WindowBackend {
     void read_keyboard(std::array<uint8_t,256>& dik,std::array<uint8_t,256>& vk) override {
         dik.fill(0);vk.fill(0);
         const auto mask=input_mask.load(std::memory_order_acquire);
-        // Up/down/left/right, D(brake), A(boost), S(drift), Enter, Esc, Tab.
-        constexpr uint8_t scan[]={0xc8,0xd0,0xcb,0xcd,0x20,0x1e,0x1f,0x1c,0x01,0x0f};
-        constexpr uint8_t virt[]={0x26,0x28,0x25,0x27,0x44,0x41,0x53,0x0d,0x1b,0x09};
-        for(unsigned i=0;i<10;++i)if(mask&(1u<<i)){dik[scan[i]]=0x80;vk[virt[i]]=0x80;}
+        cars::hle::pad::apply(mask,dik,vk);
     }
     void pump() override {if(const int reason=stop_reason())throw cars::hle::GuestExit{reason};}
     void destroy(void*) override {live=false;}
@@ -118,10 +134,11 @@ void append_file(const std::string& path,const char* label){
 }
 }
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_prepareRun(JNIEnv*,jobject){
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_prepareRun(JNIEnv*,jobject,jint cap){
     std::unique_lock lock(runtime_mutex,std::try_to_lock);
     if(!lock.owns_lock())return JNI_FALSE;
-    requested_stop.store(0,std::memory_order_release);thermal_status.store(0);background.store(false);input_mask.store(0);presented_frames.store(0);
+    requested_stop.store(0,std::memory_order_release);thermal_status.store(0);background.store(false);input_mask.store(0);presented_frames.store(0);peak_ms.store(0);interpreted=0;reused=0;pack_opens=0;pack_hits=0;
+    bytes_read=0;frame_cap=cap==60?60:30;
     return JNI_TRUE;
 }
 extern "C" JNIEXPORT void JNICALL
@@ -141,20 +158,33 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_requestStop(JNIEnv*,jobject,
     lifecycle_cv.notify_all();
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject,jstring input,jstring logfile,jobject surface,jstring libdir,jstring driverdir,jstring mode,jstring diagdir,jstring backend) {
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject,jstring input,jstring logfile,jobject surface,jstring libdir,jstring driverdir,jstring mode,jstring diagdir,jstring backend,jboolean collect_missing) {
     std::lock_guard guard(runtime_mutex);
     try{
         auto path=utf(env,input),dir=utf(env,diagdir),libs=utf(env,libdir),driver=utf(env,driverdir),selection=utf(env,mode);
         Log capture(utf(env,logfile));
         try{
             if(const int reason=requested_stop.load()){std::cerr<<"[STOP] cancelled before start reason="<<reason<<"\n";return env->NewStringUTF("Execution cancelled before start");}
-            setenv("CARS_TRACE","1",1);
+            setenv("CARS_NATIVE_CRASH",(dir+"/native-crash.txt").c_str(),1);
+            unsetenv("CARS_TRACE");
             unsetenv("CARS_CPU_UNICORN");
-            setenv("CARS_MISSING_BLOCKS",(dir+"/missing-blocks.tsv").c_str(),1);
+            unsetenv("CARS_MISSING_BLOCKS");
+            if(collect_missing) {
+                setenv("CARS_TRACE","1",1);
+                setenv("CARS_MISSING_BLOCKS",(dir+"/missing-blocks.tsv").c_str(),1);
+                if(setenv("CARS_MISSING_COLLECTOR",(dir+"/missing-items.log").c_str(),1)!=0)
+                    throw std::runtime_error("Cannot configure missing instruction collector");
+            } else {
+                unsetenv("CARS_MISSING_COLLECTOR");
+            }
             std::cerr<<"[CPU] Static ARM64 AOT; PE-verified direct-context fallback (initial integer subset)\n";
             const auto graphics=utf(env,backend);
             if(graphics!="modern"&&graphics!="legacy")throw std::runtime_error("Invalid graphics backend");
             for(const char* k:{"CARS_VERIFY","CARS_VERIFY_TRIANGLE","CARS_VERIFY_INDEXED_QUAD","CARS_EXPECT_FRAMES","CARS_EXPECT_MUL"})unsetenv(k);
+            // The Android scheduler owns pacing, including thermal throttling.
+            if(graphics=="modern")setenv("DXVK_CONFIG","d3d9.maxFrameRate = -1",1);
+            else unsetenv("DXVK_CONFIG");
+            std::cerr<<"[PACE] app_cap="<<frame_cap.load()<<" thermal_cap=15\n";
             setenv("DXVK_WSI_DRIVER","Android",1);setenv("DXVK_LOG_PATH",dir.c_str(),1);
             setenv("DXVK_LOG_LEVEL","info",1);setenv("CARS_DXVK_RELAX",selection=="gen8"?"1":"0",1);
             // Separate persistent shader state cache per backend/driver.
@@ -214,7 +244,6 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             if(!native)throw std::runtime_error("Android surface unavailable");
             Window window(native);
             if(const int reason=window.stop_reason()){std::cerr<<"[STOP] cancelled before guest start reason="<<reason<<"\n";return env->NewStringUTF("Execution cancelled before guest start");}
-            std::cerr<<"[PACE] adaptive renderer target 30 FPS, 15 FPS at moderate thermal status\n";
             const std::string library=libs+(graphics=="legacy"?"/libdxvk_d3d9_legacy.so":"/libdxvk_d3d9.so");
             std::cerr<<"[GRAPHICS] selected backend="<<graphics<<"\n";
             dxvk.handle=dlopen(library.c_str(),RTLD_NOW|RTLD_LOCAL);
@@ -229,6 +258,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             set_window(native);set_vulkan(proc);
             struct Reset {SetWindow w;SetVulkan v;~Reset(){w(nullptr);v(nullptr);}} reset{set_window,set_vulkan};
             const auto first=count();window.counter=count;window.first=first;
+            std::cerr<<"[LOAD] detailed_trace="<<bool(collect_missing)<<"\n";
             const int rc=cars::hle::run_guest(path.c_str(),library.c_str(),window);
             const auto frames=count()-first;
             std::cerr<<"[GRAPHICS] Vulkan presents="<<frames<<"\n[EXIT] "<<rc<<"\n";
@@ -245,4 +275,19 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             return env->NewStringUTF(e.what());
         }
     }catch(const std::exception& e){return env->NewStringUTF(e.what());}
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_takePeak(JNIEnv*,jobject){
+    return static_cast<jint>(peak_ms.exchange(0,std::memory_order_relaxed));
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_loadStats(JNIEnv*,jobject,jboolean report,jlong elapsed,jlong cpu){
+    const auto ops=interpreted.load(), opens=pack_opens.load();
+    if(report)std::fprintf(stderr,"[LOAD] frames=%llu instructions_sample=%llu decode_hits=%llu pak_opens=%llu pak_hits=%llu bytes_read=%llu elapsed_ms=%lld cpu_ms=%lld\n",
+        (unsigned long long)presented_frames.load(),(unsigned long long)ops,(unsigned long long)reused.load(),
+        (unsigned long long)opens,(unsigned long long)pack_hits.load(),
+        (unsigned long long)bytes_read.load(),(long long)elapsed,(long long)cpu);
+    return static_cast<jlong>(((ops>>20)<<32)|(opens&0xffffffffu));
 }
