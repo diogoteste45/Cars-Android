@@ -48,7 +48,7 @@ class DirectContext {
  // Session-local L1. The backing vectors have stable storage after prepare().
  // A tag alone is insufficient: a four-way slot can be reassigned.
  enum class Fast : std::uint8_t { Generic, Copy, Constant, Load, Store, Address,
-     Push, Pop, Add, Sub, Compare, Test, Xor, And, Or, Branch, Call, Jump, Return, PushImm, Inc, Dec };
+     Push, Pop, Add, Sub, Compare, Test, Xor, And, Or, Branch, Call, Jump, Return, PushImm, Inc, Dec, ScalarLoad, ScalarStore, ScalarCopy, Shift };
  struct Recent {
   u32 ip=0;
   Fast op=Fast::Generic;
@@ -308,6 +308,26 @@ class DirectContext {
   const auto& d=slot.decoded;
   const auto& i=d.ins;
   line.length=i.length;
+  if(d.family==Family::Sse&&i.mnemonic==ZYDIS_MNEMONIC_MOVSS&&i.address_width==32&&
+     i.operand_count_visible==2&&i.raw.prefix_count==1){
+   const auto& a=d.ops[0];const auto& b=d.ops[1];
+   const auto xmm=[](const Op& o){return cars::direct::xmm(o)&&o.reg.value<=ZYDIS_REGISTER_XMM7;};
+   const auto mem=[](const Op& o){
+    return o.type==ZYDIS_OPERAND_TYPE_MEMORY&&o.size==32&&
+      (o.mem.segment==ZYDIS_REGISTER_DS||o.mem.segment==ZYDIS_REGISTER_SS)&&
+      o.mem.base>=ZYDIS_REGISTER_EAX&&o.mem.base<=ZYDIS_REGISTER_EDI&&o.mem.index==ZYDIS_REGISTER_NONE;
+   };
+   if(xmm(a)&&mem(b)){
+    line.op=Fast::ScalarLoad;line.dst=a.reg.value-ZYDIS_REGISTER_XMM0;
+    line.src=b.mem.base-ZYDIS_REGISTER_EAX;line.immediate=u32(b.mem.disp.value);
+   }else if(mem(a)&&xmm(b)){
+    line.op=Fast::ScalarStore;line.src=b.reg.value-ZYDIS_REGISTER_XMM0;
+    line.dst=a.mem.base-ZYDIS_REGISTER_EAX;line.immediate=u32(a.mem.disp.value);
+   }else if(xmm(a)&&xmm(b)){
+    line.op=Fast::ScalarCopy;line.dst=a.reg.value-ZYDIS_REGISTER_XMM0;line.src=b.reg.value-ZYDIS_REGISTER_XMM0;
+   }
+   return;
+  }
   if(d.family!=Family::Integer||i.operand_width!=32||i.address_width!=32||
      i.raw.prefix_count)return;
   if(i.mnemonic==ZYDIS_MNEMONIC_RET){
@@ -368,6 +388,9 @@ class DirectContext {
    line.immediate=u32(b.imm.value.u);line.literal=true;
   }else return;
   switch(i.mnemonic){
+   case ZYDIS_MNEMONIC_SHL:case ZYDIS_MNEMONIC_SHR:case ZYDIS_MNEMONIC_SAR:
+    if(line.literal){line.op=Fast::Shift;line.branch=i.mnemonic;}
+    break;
    case ZYDIS_MNEMONIC_MOV:line.op=Fast::Copy;break;
    case ZYDIS_MNEMONIC_ADD:line.op=Fast::Add;break;
    case ZYDIS_MNEMONIC_SUB:line.op=Fast::Sub;break;
@@ -397,6 +420,11 @@ class DirectContext {
    case Fast::PushImm:push(c,line.immediate);break;
    case Fast::And:dst=cars_logic_n(c,dst&src,32);break;
    case Fast::Or:dst=cars_logic_n(c,dst|src,32);break;
+   case Fast::ScalarLoad:c.xmm[line.dst]={read_word(c,src+line.immediate,4),0,0,0};break;
+   case Fast::ScalarStore:write_word(c,dst+line.immediate,c.xmm[line.src][0],4);break;
+   case Fast::ScalarCopy:c.xmm[line.dst][0]=c.xmm[line.src][0];break;
+   case Fast::Shift:dst=cars_shift(c,dst,src,line.branch==ZYDIS_MNEMONIC_SHL?0u:
+       line.branch==ZYDIS_MNEMONIC_SHR?1u:2u,32);break;
    case Fast::Copy:dst=src;break;
    case Fast::Constant:dst=line.immediate;break;
    case Fast::Load:dst=read_word(c,src+line.immediate,4);break;
@@ -991,7 +1019,14 @@ public:
    if(!cached)return;
    if(!aot_gap&&permanent(c,ip,cached->decoded.ins.length))specialize(line,*cached,ip);
   }
-  auto& result=cached->decoded;
+  execute_decoded(c,ip,cached->decoded);
+ }
+ // Keep the large generic decoder's stack frame off the compact path.
+ // The entry check (including live bytes) is shared by both paths.
+#if defined(__GNUC__) || defined(__clang__)
+ __attribute__((noinline))
+#endif
+ void execute_decoded(X86Context& c,u32 ip,const Decoded& result){
   const auto& ins=result.ins;
   const auto& ops=result.ops;
   const auto next=ip+ins.length;
