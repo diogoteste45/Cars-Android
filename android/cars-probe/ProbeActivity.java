@@ -143,6 +143,11 @@ public class ProbeActivity extends Activity {
     }
     private native void setThermal(int status);
     private native void setBackground(boolean background);
+    private volatile DisplayPipeline pipeline;
+    private String displayStats(){
+        DisplayPipeline p=pipeline;
+        return p==null?"direct":p.stats();
+    }
     native long frameCount();
     native int takePeak();
     private native long readBytes();
@@ -301,7 +306,11 @@ public class ProbeActivity extends Activity {
         if(android.os.Build.VERSION.SDK_INT>=34)surface.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
         // Smaller internal framebuffer; Android scales the surface to fill the screen.
         int height=Math.max(480,getIntent().getIntExtra("height",720));
-        surface.getHolder().setFixedSize(((height*16/9)+1)&~1,height);
+        final boolean fsr=getIntent().getBooleanExtra("fsr1",false)&&height<720;
+        final boolean fg=getIntent().getBooleanExtra("framegen",false);
+        final int internalWidth=((height*16/9)+1)&~1;
+        final int refresh=Math.round(getWindowManager().getDefaultDisplay().getRefreshRate());
+        surface.getHolder().setFixedSize(fsr?1280:internalWidth,fsr?720:height);
         panel.addView(surface,new FrameLayout.LayoutParams(-1,-1));
         getSystemService(InputManager.class).registerInputDeviceListener(devices,ui);
         pad=new Pad();panel.addView(pad,new FrameLayout.LayoutParams(-1,-1));
@@ -358,9 +367,9 @@ public class ProbeActivity extends Activity {
                 .setNegativeButton("Cancelar",null)
                 .setPositiveButton("Salvar em Downloads",(dialog,which)->{
                     savingZip=true;share.setEnabled(false);share.setText("Salvando…");
-                    final String snapshot="tempo_ms\tquadros\tbytes_lidos\tbytes_logs\tbateria_c\testado_termico_android\n"+
+                    final String snapshot="tempo_ms\tquadros\tbytes_lidos\tbytes_logs\tbateria_c\testado_termico_android\texibicao\n"+
                         (SystemClock.elapsedRealtime()-loadingStart)+"\t"+frameCount()+"\t"+
-                        readBytes()+"\t"+DiagnosticZip.bytes(getFilesDir())+"\t"+batteryTemperature()+"\t"+power.getCurrentThermalStatus()+"\n";
+                        readBytes()+"\t"+DiagnosticZip.bytes(getFilesDir())+"\t"+batteryTemperature()+"\t"+power.getCurrentThermalStatus()+"\t"+displayStats()+"\n";
                     new Thread(()->{
                         String message;
                         try{message="Salvo em Downloads/"+DiagnosticZip.saveLive(getApplicationContext(),snapshot);}
@@ -401,7 +410,7 @@ public class ProbeActivity extends Activity {
                 if(started||finished||isFinishing())return;
                 // Wait for the configured buffer geometry before DXVK enumerates modes.
                 if(w<640||h<480){
-                    holder.setFixedSize(((height*16/9)+1)&~1,height);
+                    holder.setFixedSize(fsr?1280:internalWidth,fsr?720:height);
                     ui.postDelayed(()->{
                         if(started||finished||isFinishing()||isDestroyed())return;
                         finished=true;
@@ -417,16 +426,32 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.85 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.86 | "+internalWidth+"x"+height+" output="+w+"x"+h+" fsr1="+fsr+" fg="+fg+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");
                 for(String file:new String[]{"vulkan.jsonl","cars_d3d9.log","d3d9.log","app_process64_d3d9.log","terminate.log","native-crash.txt","missing-blocks.tsv","missing-items.log"})new File(diagnostics,file).delete();
                 String backend=getIntent().getStringExtra("backend");if(backend==null)backend="modern";
-                result=runProbe(getIntent().getStringExtra("game"),log.getAbsolutePath(),target,getApplicationInfo().nativeLibraryDir,prepareDriver(mode),mode,diagnostics.getAbsolutePath(),backend,getIntent().getBooleanExtra("collectMissing",false));
+                Surface producer=target;
+                if(fsr||fg){
+                    pipeline=new DisplayPipeline(getApplicationContext(),internalWidth,height,w,h,refresh,fsr,fg,()->requestStop(24));
+                    try{producer=pipeline.start(target);}
+                    catch(Exception e){
+                        throw new IOException("Falha nos efeitos de vídeo. Desative FSR e FrameGen no launcher. "+e.getCause(),e);
+                    }
+                }
+                result=runProbe(getIntent().getStringExtra("game"),log.getAbsolutePath(),producer,getApplicationInfo().nativeLibraryDir,prepareDriver(mode),mode,diagnostics.getAbsolutePath(),backend,getIntent().getBooleanExtra("collectMissing",false));
                 result+="\n"+summarize(log);
             }
             catch(Throwable e) {result="Falha ao executar sonda: "+e;}
+            finally{
+                if(pipeline!=null){
+                    try(FileOutputStream out=new FileOutputStream(new File(getFilesDir(),"cars-startup.txt"),true)){
+                        out.write(("\n[DISPLAY] "+displayStats()+"\n").getBytes("UTF-8"));
+                    }catch(IOException ignored){}
+                    pipeline.close();
+                }
+            }
             final String report="Cars Android — teste de inicialização\n"+android.os.Build.MODEL+" / Android "+android.os.Build.VERSION.RELEASE+"\n\n"+result;
 
             runOnUiThread(() -> {

@@ -123,6 +123,26 @@ public class MainActivity extends Activity {
         int initial=oldQuality==0?0:oldQuality==2?1:2;
         Spinner quality=choice(panel,new String[]{"480p  ·  Equilibrado","540p  ·  Qualidade","720p  ·  Alta definição"},"videoMode",initial);
         Spinner cap=choice(panel,new String[]{"30 FPS  ·  Estável","60 FPS  ·  Desempenho"},"cap",0);
+        CheckBox upscale=new CheckBox(this);
+        upscale.setText("FSR 1 · saída 720p (EASU + RCAS)");
+        upscale.setChecked(getPreferences(0).getBoolean("fsr1",false));
+        panel.addView(upscale);
+        CheckBox framegen=new CheckBox(this);
+        framegen.setText("FrameGen experimental · 24 FPS ou mais, com folga na tela");
+        framegen.setChecked(getPreferences(0).getBoolean("framegen",false));
+        panel.addView(framegen);
+        TextView explain=new TextView(this);
+        explain.setText("FSR 1 amplia 480p ou 540p. FrameGen pode aumentar a latência e o consumo. O medidor mostra os FPS reais.");
+        panel.addView(explain);
+        try{
+            java.util.List<String> shaders=java.util.Arrays.asList(getAssets().list("display"));
+            if(!shaders.contains("easu.frag")||!shaders.contains("rcas.frag")||
+               !shaders.contains("mid.frag")||!shaders.contains("motion.frag"))throw new java.io.IOException();
+        }catch(java.io.IOException missing){
+            upscale.setChecked(false);framegen.setChecked(false);
+            upscale.setVisibility(View.GONE);framegen.setVisibility(View.GONE);
+            explain.setVisibility(View.GONE);
+        }
         final boolean legacyAvailable=new File(getApplicationInfo().nativeLibraryDir,"libdxvk_d3d9_legacy.so").isFile();
         Spinner renderer=new Spinner(this);
         renderer.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,legacyAvailable?new String[]{"DXVK 3.1.1 (Vulkan 1.3)","DXVK 1.9.2b (experimental)"}:new String[]{"DXVK 3.1.1 (Vulkan 1.3)"}));
@@ -160,8 +180,10 @@ public class MainActivity extends Activity {
                 getPreferences(0).edit().putString("driver",driver)
                     .putInt("cap",cap.getSelectedItemPosition()).putInt("videoMode",quality.getSelectedItemPosition()).putInt("layout",layout.getSelectedItemPosition())
                     .putInt("opacity",opacity.getSelectedItemPosition()).putInt("size",size.getSelectedItemPosition())
+                    .putBoolean("fsr1",upscale.isChecked()).putBoolean("framegen",framegen.isChecked())
                     .putBoolean("eco",eco.isChecked()).putBoolean("meter",meter.isChecked()).apply();
                 startActivity(new Intent(this,ProbeActivity.class).putExtra("eco",eco.isChecked()).putExtra("meter",meter.isChecked())
+                    .putExtra("fsr1",upscale.isChecked()).putExtra("framegen",framegen.isChecked())
                     .putExtra("gpu",gpu.isEmpty()?"GPU":gpu).putExtra("layout",layout.getSelectedItemPosition())
                     .putExtra("opacity",opacity.getSelectedItemPosition()).putExtra("size",size.getSelectedItemPosition())
                     .putExtra("cap",cap.getSelectedItemPosition()==1?60:30)
