@@ -69,7 +69,7 @@ public class ProbeActivity extends Activity {
         }
         return false;
     }
-    private native boolean prepareRun();
+    private native boolean prepareRun(int cap);
     private native void setInput(int mask);
     private Pad pad;
     private int buttons, axes;
@@ -145,7 +145,7 @@ public class ProbeActivity extends Activity {
     private native void setBackground(boolean background);
     native long frameCount();
     native int takePeak();
-    private native long loadStats(boolean report);
+    private native long loadStats(boolean report,long elapsed,long cpu);
     private final Handler ui=new Handler(android.os.Looper.getMainLooper());
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
     private void immersive(){
@@ -282,7 +282,7 @@ public class ProbeActivity extends Activity {
     }
     public void onCreate(Bundle b) {
         super.onCreate(b);
-        if(!prepareRun()){Toast.makeText(this,"Execução anterior ainda está encerrando",Toast.LENGTH_LONG).show();finish();return;}
+        if(!prepareRun(getIntent().getIntExtra("cap",30))){Toast.makeText(this,"Execução anterior ainda está encerrando",Toast.LENGTH_LONG).show();finish();return;}
         getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN,android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
@@ -315,14 +315,15 @@ public class ProbeActivity extends Activity {
         final long loadingStart=SystemClock.elapsedRealtime();
         ui.postDelayed(new Runnable(){
             long nextReport=5;
+            final long cpuStart=android.os.Process.getElapsedCpuTime();
             public void run(){
                 if(isDestroyed()||finished||exportPending||isFinishing())return;
                 long frames=frameCount();
-                long sec=(SystemClock.elapsedRealtime()-loadingStart)/1000;
-                boolean report=sec>=nextReport||frames>=5;
-                long stats=loadStats(report);
+                long elapsed=SystemClock.elapsedRealtime()-loadingStart,sec=elapsed/1000;
+                boolean report=sec>=nextReport||(frames>=5&&text.getVisibility()!=View.GONE);
+                long stats=loadStats(report,elapsed,android.os.Process.getElapsedCpuTime()-cpuStart);
                 if(report)nextReport=sec+5;
-                if(frames>=5){text.setVisibility(View.GONE);return;}
+                if(frames>=5){text.setVisibility(View.GONE);ui.postDelayed(this,5000);return;}
                 long packs=stats&0xffffffffL,millions=((stats>>>32)*1048576L)/1000000L;
                 String stage=packs>0?"Lendo os arquivos do jogo":frames>0?"Preparando a cena":millions>0?"Iniciando o motor":"Iniciando Vulkan";
                 text.setText(stage+"   •   "+sec+" s\n"+frames+" quadros   •   "+packs+" acessos a pacotes   •   "+millions+" mi de instruções");
@@ -364,7 +365,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.75 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.76 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");

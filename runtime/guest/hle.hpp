@@ -37,6 +37,7 @@ struct WindowBackend {                                // única fronteira com SD
     virtual void* create(const char* title, int x, int y, int w, int h) = 0;  // HWND nativo do DXVK Native
     virtual void pump() = 0;
     virtual void presented() {}
+    virtual void file_read(std::uint32_t) {}
     virtual void load_progress(std::uint64_t, std::uint64_t) {}
     virtual void archive_opened(bool) {}
     virtual void read_keyboard(std::array<std::uint8_t,256>&,std::array<std::uint8_t,256>&) {}

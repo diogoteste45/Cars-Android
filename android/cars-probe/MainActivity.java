@@ -118,6 +118,7 @@ public class MainActivity extends Activity {
         String saved=getPreferences(0).getString("driver",driverIds[0]);
         for(int i=0;i<driverIds.length;i++)if(driverIds[i].equals(saved))drivers.setSelection(i);
         Spinner quality=choice(panel,new String[]{"480p  ·  Equilibrado","360p  ·  Desempenho","540p  ·  Qualidade","720p  ·  Alta definição"},"quality",0);
+        Spinner cap=choice(panel,new String[]{"30 FPS  ·  Estável","60 FPS  ·  Desempenho"},"cap",0);
         final boolean legacyAvailable=new File(getApplicationInfo().nativeLibraryDir,"libdxvk_d3d9_legacy.so").isFile();
         Spinner renderer=new Spinner(this);
         renderer.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,legacyAvailable?new String[]{"DXVK 3.1.1 (Vulkan 1.3)","DXVK 1.9.2b (experimental)"}:new String[]{"DXVK 3.1.1 (Vulkan 1.3)"}));
@@ -149,12 +150,13 @@ public class MainActivity extends Activity {
                 getPreferences(0).edit().putString("folder",dir.getAbsolutePath()).apply();
                 String driver=driverIds[drivers.getSelectedItemPosition()];
                 getPreferences(0).edit().putString("driver",driver)
-                    .putInt("quality",quality.getSelectedItemPosition()).putInt("layout",layout.getSelectedItemPosition())
+                    .putInt("cap",cap.getSelectedItemPosition()).putInt("quality",quality.getSelectedItemPosition()).putInt("layout",layout.getSelectedItemPosition())
                     .putInt("opacity",opacity.getSelectedItemPosition()).putInt("size",size.getSelectedItemPosition())
                     .putBoolean("meter",meter.isChecked()).apply();
                 startActivity(new Intent(this,ProbeActivity.class).putExtra("meter",meter.isChecked())
                     .putExtra("gpu",gpu.isEmpty()?"GPU":gpu).putExtra("layout",layout.getSelectedItemPosition())
                     .putExtra("opacity",opacity.getSelectedItemPosition()).putExtra("size",size.getSelectedItemPosition())
+                    .putExtra("cap",cap.getSelectedItemPosition()==1?60:30)
                     .putExtra("height",new int[]{480,360,540,720}[quality.getSelectedItemPosition()])
                     .putExtra("collectMissing",collect.isChecked()).putExtra("game",gamePath).putExtra("driver",driver).putExtra("backend",renderer.getSelectedItemPosition()==1?"legacy":"modern"));
                 });

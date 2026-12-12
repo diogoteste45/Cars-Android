@@ -18,7 +18,7 @@
 #include <unistd.h>
 namespace {
 std::mutex runtime_mutex;
-std::atomic<int> requested_stop{0},thermal_status{0};
+std::atomic<int> requested_stop{0},thermal_status{0},frame_cap{30};
 std::atomic<bool> background{false};
 std::mutex lifecycle_mutex;
 std::condition_variable lifecycle_cv;
@@ -28,7 +28,7 @@ const char* stop_label(int reason){
 std::atomic<uint32_t> input_mask{0};
 std::atomic<uint64_t> presented_frames{0};
 std::atomic<uint32_t> peak_ms{0};
-std::atomic<uint64_t> interpreted{0}, reused{0}, pack_opens{0}, pack_hits{0};
+std::atomic<uint64_t> interpreted{0}, reused{0}, pack_opens{0}, pack_hits{0},bytes_read{0};
 struct Window final : cars::hle::WindowBackend {
     ANativeWindow* native;
     bool live=false;
@@ -75,6 +75,7 @@ struct Window final : cars::hle::WindowBackend {
     Clock::time_point deadline{};
     cars::hle::u32 delay=0;
     Clock::time_point previous{};
+    void file_read(uint32_t n) override {bytes_read.fetch_add(n,std::memory_order_relaxed);}
     void archive_opened(bool hit) override {
         ++pack_opens;
         if(hit)++pack_hits;
@@ -92,7 +93,7 @@ struct Window final : cars::hle::WindowBackend {
             while(old<ms&&!peak_ms.compare_exchange_weak(old,ms,std::memory_order_relaxed)){}
         }
         previous=now;
-        const auto interval=std::chrono::milliseconds(thermal_status.load()>=2?66:33);
+        const auto interval=std::chrono::microseconds(1000000/(thermal_status.load()>=2?15:frame_cap.load()));
         if(deadline==Clock::time_point{})deadline=now;
         deadline=std::max(now,deadline+interval);
         delay=static_cast<cars::hle::u32>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline-now).count());
@@ -133,10 +134,11 @@ void append_file(const std::string& path,const char* label){
 }
 }
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_prepareRun(JNIEnv*,jobject){
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_prepareRun(JNIEnv*,jobject,jint cap){
     std::unique_lock lock(runtime_mutex,std::try_to_lock);
     if(!lock.owns_lock())return JNI_FALSE;
     requested_stop.store(0,std::memory_order_release);thermal_status.store(0);background.store(false);input_mask.store(0);presented_frames.store(0);peak_ms.store(0);interpreted=0;reused=0;pack_opens=0;pack_hits=0;
+    bytes_read=0;frame_cap=cap==60?60:30;
     return JNI_TRUE;
 }
 extern "C" JNIEXPORT void JNICALL
@@ -179,6 +181,10 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             const auto graphics=utf(env,backend);
             if(graphics!="modern"&&graphics!="legacy")throw std::runtime_error("Invalid graphics backend");
             for(const char* k:{"CARS_VERIFY","CARS_VERIFY_TRIANGLE","CARS_VERIFY_INDEXED_QUAD","CARS_EXPECT_FRAMES","CARS_EXPECT_MUL"})unsetenv(k);
+            // The Android scheduler owns pacing, including thermal throttling.
+            if(graphics=="modern")setenv("DXVK_CONFIG","d3d9.maxFrameRate = -1",1);
+            else unsetenv("DXVK_CONFIG");
+            std::cerr<<"[PACE] app_cap="<<frame_cap.load()<<" thermal_cap=15\n";
             setenv("DXVK_WSI_DRIVER","Android",1);setenv("DXVK_LOG_PATH",dir.c_str(),1);
             setenv("DXVK_LOG_LEVEL","info",1);setenv("CARS_DXVK_RELAX",selection=="gen8"?"1":"0",1);
             // Separate persistent shader state cache per backend/driver.
@@ -278,10 +284,11 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_takePeak(JNIEnv*,jobject){
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_loadStats(JNIEnv*,jobject,jboolean report){
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_loadStats(JNIEnv*,jobject,jboolean report,jlong elapsed,jlong cpu){
     const auto ops=interpreted.load(), opens=pack_opens.load();
-    if(report)std::fprintf(stderr,"[LOAD] frames=%llu instructions_sample=%llu decode_hits=%llu pak_opens=%llu pak_hits=%llu\n",
+    if(report)std::fprintf(stderr,"[LOAD] frames=%llu instructions_sample=%llu decode_hits=%llu pak_opens=%llu pak_hits=%llu bytes_read=%llu elapsed_ms=%lld cpu_ms=%lld\n",
         (unsigned long long)presented_frames.load(),(unsigned long long)ops,(unsigned long long)reused.load(),
-        (unsigned long long)opens,(unsigned long long)pack_hits.load());
+        (unsigned long long)opens,(unsigned long long)pack_hits.load(),
+        (unsigned long long)bytes_read.load(),(long long)elapsed,(long long)cpu);
     return static_cast<jlong>(((ops>>20)<<32)|(opens&0xffffffffu));
 }

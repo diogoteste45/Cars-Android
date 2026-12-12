@@ -1235,6 +1235,7 @@ void file_io(X86Context& c,std::uint8_t* b,bool writing){
         do{count=writing?write(fd,b+data,n):read(fd,b+data,n);}while(count<0&&errno==EINTR);
     }
     if(count<0)return file_fail(c,b,file_error(errno),5);
+    if(!writing&&count>0&&rt().window)rt().window->file_read(u32(count));
     cars_store32(b,done,u32(count));ret(c,b,1,5);
 }
 void ReadFile(X86Context& c,std::uint8_t* b){file_io(c,b,false);}
@@ -2726,6 +2727,7 @@ void file_ex(X86Context& c,std::uint8_t* b,bool write_op){
     do{count=write_op?pwrite(fd,b+data,size,static_cast<off_t>(offset)):pread(fd,b+data,size,static_cast<off_t>(offset));}while(count<0&&errno==EINTR);
     const u32 error=count<0?file_error(errno):(!write_op&&size&&!count?38u:0u);
     const u32 bytes=count<0?0u:static_cast<u32>(count);
+    if(!write_op&&bytes&&rt().window)rt().window->file_read(bytes);
     cars_store32(b,ov,error?0xc0000001u:0u);cars_store32(b,ov+4,bytes);
     rt().io_results[ov]={handle,error,bytes};
     queue.push_back({handle,ov,cb,error,bytes});
