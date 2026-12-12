@@ -48,13 +48,15 @@ class DirectContext {
  // Session-local L1. The backing vectors have stable storage after prepare().
  // A tag alone is insufficient: a four-way slot can be reassigned.
  enum class Fast : std::uint8_t { Generic, Copy, Constant, Load, Store, Address,
-     Push, Pop, Add, Sub, Compare, Test, Xor };
+     Push, Pop, Add, Sub, Compare, Test, Xor, And, Or, Branch, Call, Jump, Return, PushImm, Inc, Dec };
  struct Recent {
   u32 ip=0;
   Fast op=Fast::Generic;
   std::uint8_t dst=0,src=0,length=0;
   Slot* entry=nullptr;
   u32 immediate=0;
+  ZydisMnemonic branch=ZYDIS_MNEMONIC_INVALID;
+  bool literal=false;
  };
  std::uint64_t compact_hits=0;
  std::uint64_t recent_hits=0;
@@ -307,9 +309,32 @@ class DirectContext {
   const auto& i=d.ins;
   line.length=i.length;
   if(d.family!=Family::Integer||i.operand_width!=32||i.address_width!=32||
-     i.raw.prefix_count||!i.operand_count_visible)return;
+     i.raw.prefix_count)return;
+  if(i.mnemonic==ZYDIS_MNEMONIC_RET){
+   line.op=Fast::Return;
+   if(i.operand_count_visible)line.immediate=u32(d.ops[0].imm.value.u);
+   return;
+  }
+  if(!i.operand_count_visible)return;
   const auto& a=d.ops[0];
   const auto& b=d.ops[1];
+  if(a.type==ZYDIS_OPERAND_TYPE_IMMEDIATE){
+   if(a.imm.is_relative){
+    ZyanU64 absolute{};
+    if(!ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&i,&a,ip,&absolute)))return;
+    line.immediate=u32(absolute);
+    if(i.mnemonic==ZYDIS_MNEMONIC_CALL)line.op=Fast::Call;
+    else if(i.mnemonic==ZYDIS_MNEMONIC_JMP)line.op=Fast::Jump;
+    else if(i.meta.category==ZYDIS_CATEGORY_COND_BR){
+     X86Context empty{};bool known=false;
+     condition(empty,i.mnemonic,known);
+     if(known){line.op=Fast::Branch;line.branch=i.mnemonic;}
+    }
+   }else if(i.mnemonic==ZYDIS_MNEMONIC_PUSH){
+    line.immediate=u32(a.imm.value.u);line.op=Fast::PushImm;
+   }
+   return;
+  }
   const auto gpr=[](const Op& o){
    return o.type==ZYDIS_OPERAND_TYPE_REGISTER&&o.size==32&&
           o.reg.value>=ZYDIS_REGISTER_EAX&&o.reg.value<=ZYDIS_REGISTER_EDI;
@@ -328,6 +353,8 @@ class DirectContext {
   line.dst=a.reg.value-ZYDIS_REGISTER_EAX;
   if(i.mnemonic==ZYDIS_MNEMONIC_PUSH){line.op=Fast::Push;return;}
   if(i.mnemonic==ZYDIS_MNEMONIC_POP){line.op=Fast::Pop;return;}
+  if(i.mnemonic==ZYDIS_MNEMONIC_INC){line.op=Fast::Inc;return;}
+  if(i.mnemonic==ZYDIS_MNEMONIC_DEC){line.op=Fast::Dec;return;}
   if(i.operand_count_visible!=2)return;
   if(i.mnemonic==ZYDIS_MNEMONIC_MOV&&b.type==ZYDIS_OPERAND_TYPE_IMMEDIATE){
    line.immediate=u32(b.imm.value.u);line.op=Fast::Constant;return;
@@ -336,14 +363,18 @@ class DirectContext {
    line.src=b.mem.base-ZYDIS_REGISTER_EAX;line.immediate=u32(b.mem.disp.value);
    line.op=i.mnemonic==ZYDIS_MNEMONIC_LEA?Fast::Address:Fast::Load;return;
   }
-  if(!gpr(b))return;
-  line.src=b.reg.value-ZYDIS_REGISTER_EAX;
+  if(gpr(b))line.src=b.reg.value-ZYDIS_REGISTER_EAX;
+  else if(b.type==ZYDIS_OPERAND_TYPE_IMMEDIATE){
+   line.immediate=u32(b.imm.value.u);line.literal=true;
+  }else return;
   switch(i.mnemonic){
    case ZYDIS_MNEMONIC_MOV:line.op=Fast::Copy;break;
    case ZYDIS_MNEMONIC_ADD:line.op=Fast::Add;break;
    case ZYDIS_MNEMONIC_SUB:line.op=Fast::Sub;break;
    case ZYDIS_MNEMONIC_CMP:line.op=Fast::Compare;break;
    case ZYDIS_MNEMONIC_TEST:line.op=Fast::Test;break;
+   case ZYDIS_MNEMONIC_AND:line.op=Fast::And;break;
+   case ZYDIS_MNEMONIC_OR:line.op=Fast::Or;break;
    case ZYDIS_MNEMONIC_XOR:line.op=Fast::Xor;break;
    default:break;
   }
@@ -352,8 +383,20 @@ class DirectContext {
   static constexpr u32 X86Context::*regs[]={&X86Context::eax,&X86Context::ecx,&X86Context::edx,&X86Context::ebx,
       &X86Context::esp,&X86Context::ebp,&X86Context::esi,&X86Context::edi};
   auto& dst=c.*regs[line.dst];
-  const u32 src=c.*regs[line.src];
+  const u32 src=line.literal?line.immediate:c.*regs[line.src];
+  u32 next=line.ip+line.length;
   switch(line.op){
+   case Fast::Inc:case Fast::Dec:{
+    const auto carry=c.cf;
+    dst=cars_arit_n(c,dst,1,32,line.op==Fast::Dec);c.cf=carry;break;
+   }
+   case Fast::Branch:{bool known=false;if(condition(c,line.branch,known))next=line.immediate;break;}
+   case Fast::Return:next=pop(c);c.esp+=line.immediate;break;
+   case Fast::Call:push(c,next);next=line.immediate;break;
+   case Fast::Jump:next=line.immediate;break;
+   case Fast::PushImm:push(c,line.immediate);break;
+   case Fast::And:dst=cars_logic_n(c,dst&src,32);break;
+   case Fast::Or:dst=cars_logic_n(c,dst|src,32);break;
    case Fast::Copy:dst=src;break;
    case Fast::Constant:dst=line.immediate;break;
    case Fast::Load:dst=read_word(c,src+line.immediate,4);break;
@@ -368,7 +411,7 @@ class DirectContext {
    case Fast::Test:cars_logic_n(c,dst&src,32);break;
    default:x86_trap(c,line.ip,"invalid compact operand");
   }
-  c.eip_atual=line.ip+line.length;
+  c.eip_atual=next;
   ++compact_hits;++instructions;
  }
  static bool condition(X86Context& c,ZydisMnemonic m,bool& known){
@@ -880,7 +923,15 @@ private:
    if(r.writable||r.name!=".text"||ip<r.first||std::uint64_t(ip)+N>r.end)continue;
    const auto offset=ip-r.first;
    if(offset+N>r.original.size()||std::memcmp(r.original.data()+offset,expected,N))return false;
-   for(unsigned i=0;i<N;++i)if(cars_lookup(c,ip+i))return false;
+   // Sparse pages without handlers can be skipped as a unit. Recheck
+   // populated pages on every use, including groups spanning pages.
+   if(c.dispatch)for(unsigned i=0;i<N;){
+    const auto a=ip+i;
+    const auto n=std::min<unsigned>(N-i,4096-(a&4095));
+    const auto& page=c.dispatch->pages[a>>12];
+    if(page)for(unsigned j=0;j<n;++j)if(page[(a&4095)+j])return false;
+    i+=n;
+   }
    return true;
   }
   return false;

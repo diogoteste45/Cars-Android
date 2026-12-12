@@ -29,6 +29,7 @@
 #endif
 
 #if defined(CARS_BINK_FFMPEG)
+#include "parallel_ranges.hpp"
 #include <fstream>
 #include <condition_variable>
 #include <exception>

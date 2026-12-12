@@ -29,8 +29,36 @@ struct NativeBink {
     struct DropPacket {void operator()(AVPacket* p)const{av_packet_free(&p);}};
     std::vector<std::unique_ptr<AVPacket,DropPacket>> queued_audio;
     u32 scheduled=0,ready_on_time=0;
+    ParallelRanges stripes;
+    std::array<SwsContext*,16> contexts{};
+    unsigned budget=1;
+    std::atomic<bool> conversion_error{false};
+    // Only split unscaled planar 4:2:0. Each task owns complete chroma
+    // rows and a separate conversion context. No worker sees guest memory.
+    static void band(void* ptr,unsigned first,unsigned end) noexcept {
+        auto& m=*static_cast<NativeBink*>(ptr);
+        const auto rows=2*(end-first),stride=(m.width*4+63u)&~63u;
+        auto& ctx=m.contexts[first*16/(m.height/2)];
+        ctx=sws_getCachedContext(ctx,m.width,rows,AV_PIX_FMT_YUV420P,
+            m.width,rows,AV_PIX_FMT_BGRA,SWS_FAST_BILINEAR,nullptr,nullptr,nullptr);
+        auto* f=m.frame;
+        const uint8_t* src[]={f->data[0]+2*first*f->linesize[0],
+            f->data[1]+first*f->linesize[1],f->data[2]+first*f->linesize[2],nullptr};
+        uint8_t* dst[]={m.pixels.data()+std::size_t(2*first)*stride,nullptr,nullptr,nullptr};
+        int lines[]={int(stride),0,0,0};
+        if(!ctx||sws_scale(ctx,src,f->linesize,0,rows,dst,lines)!=int(rows))
+            m.conversion_error.store(true);
+    }
     void convert(){
         if(converted)return;
+        if(budget>1&&height>=384&&!(height%2)&&!(width%16)&&
+           frame->format==AV_PIX_FMT_YUV420P&&frame->width==int(width)&&frame->height==int(height)&&
+           frame->linesize[0]>0&&frame->linesize[1]>0&&frame->linesize[2]>0){
+            pixels.resize(std::size_t(width*4)*height+64);
+            conversion_error=false;
+            stripes.run(this,band,height/2,budget);
+            if(!conversion_error){converted=true;return;}
+        }
         scaler=sws_getCachedContext(scaler,frame->width,frame->height,
             static_cast<AVPixelFormat>(frame->format),width,height,AV_PIX_FMT_BGRA,
             SWS_FAST_BILINEAR,nullptr,nullptr,nullptr);
@@ -65,6 +93,7 @@ struct NativeBink {
             catch(const std::system_error&){disable_worker=true;return;}
         }
         std::lock_guard lock(gate);
+        budget=rt().window?rt().window->vertex_budget():1u;
         ++scheduled;submitted=true;busy=true;changed.notify_one();
     }
     void join_frame(bool discard=false){
@@ -88,6 +117,9 @@ struct NativeBink {
 #if defined(__ANDROID__) && defined(CARS_ANDROID_AUDIO)
         if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);}
 #endif
+        for(auto* ctx:contexts)sws_freeContext(ctx);
+        std::fprintf(stderr,"[VIDEO-CPU] lanes=%u cpu_mask=%x parallel_pairs=%llu\n",
+            stripes.max_lanes,stripes.cores.load(),(unsigned long long)stripes.parallel_items);
         swr_free(&resampler);sws_freeContext(scaler);av_packet_free(&packet);
         av_frame_free(&frame);av_frame_free(&audio_frame);
         avcodec_free_context(&video);avcodec_free_context(&audio);avformat_close_input(&format);
