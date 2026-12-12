@@ -27,6 +27,29 @@ class AotScheduler {
  std::mutex mutex;
  std::condition_variable cv;
  u32 active;
+#ifdef __ANDROID__
+ // Only the active guest can consume this budget. Blocking HLE calls
+ // still park immediately. Keep the 2 ms time slice and bound poll cost.
+ unsigned poll_budget=0;
+ // Sample at the end of a time slice, never per instruction. Each task
+ // keeps a bounded histogram so a spinning renderer cannot hide the loader.
+ struct Samples {
+  Clock::time_point start=Clock::now();
+  std::map<u32,unsigned> ips;
+  unsigned total=0;
+  void add(u32 tid,u32 ip,unsigned frame,Clock::time_point now){
+   ++total;
+   ++ips[ip];
+   if(now-start<std::chrono::seconds(5)&&total<2500)return;
+   auto top=std::max_element(ips.begin(),ips.end(),
+       [](const auto& a,const auto& b){return a.second<b.second;});
+   std::fprintf(stderr,"[SLICE] tid=%u frame=%u samples=%u hot_ip=0x%08X hits=%u\n",
+       tid,frame,total,top->first,top->second);
+   start=now;ips.clear();total=0;
+  }
+ };
+ std::map<u32,Samples> samples;
+#endif
  bool closing=false;
  std::exception_ptr failure;
  struct Cancel {};
@@ -127,6 +150,9 @@ class AotScheduler {
    finished.worker.join();
    rt.threads_by_tid.erase(it->first);
    rt.wait_trace_counts.erase(it->first);
+#ifdef __ANDROID__
+   samples.erase(it->first);
+#endif
    it=tasks.erase(it);
   }
   if(tasks.size()>=64)throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
@@ -157,8 +183,12 @@ public:
    if(observe)observe(c);
    if(auto reason=stop_reason())throw GuestExit{static_cast<int>(reason)};
    const auto tid=cars_load32(rt.base,c.fs_base+0x24);
-   const auto slice=Clock::now()-tasks.at(tid)->last_run;
+   const auto now=Clock::now();
+   const auto slice=now-tasks.at(tid)->last_run;
    if(slice>=std::chrono::milliseconds(2)){
+#ifdef __ANDROID__
+    samples[tid].add(tid,c.eip_atual,rt.presents,now);
+#endif
     if(rt.trace&&slice>=std::chrono::milliseconds(100))
      std::fprintf(stderr,"[LONG-SLICE] tid=%u frame=%u ms=%lld next=0x%08X\n",tid,rt.presents,
         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(slice).count()),c.eip_atual);
@@ -166,7 +196,17 @@ public:
    }
   };
   main.checkpoint_user=this;
-  main.checkpoint=[](X86Context& c){auto* self=static_cast<AotScheduler*>(c.checkpoint_user);if(self)self->rt.checkpoint_thread(c);};
+  main.checkpoint=[](X86Context& c){
+   auto* self=static_cast<AotScheduler*>(c.checkpoint_user);
+   if(!self)return;
+#ifdef __ANDROID__
+   if(!self->rt.trace&&!self->rt.verify){
+    if(self->poll_budget){--self->poll_budget;return;}
+    self->poll_budget=15;
+   }
+#endif
+   self->rt.checkpoint_thread(c);
+  };
  }
  AotScheduler(const AotScheduler&)=delete;
  ~AotScheduler(){

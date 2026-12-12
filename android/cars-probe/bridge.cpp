@@ -170,7 +170,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             unsetenv("CARS_CPU_UNICORN");
             unsetenv("CARS_MISSING_BLOCKS");
             if(collect_missing) {
-                setenv("CARS_TRACE","1",1);
+                // Keep the missing-item collector independent of per-call tracing.
                 setenv("CARS_MISSING_BLOCKS",(dir+"/missing-blocks.tsv").c_str(),1);
                 if(setenv("CARS_MISSING_COLLECTOR",(dir+"/missing-items.log").c_str(),1)!=0)
                     throw std::runtime_error("Cannot configure missing instruction collector");
@@ -258,7 +258,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             set_window(native);set_vulkan(proc);
             struct Reset {SetWindow w;SetVulkan v;~Reset(){w(nullptr);v(nullptr);}} reset{set_window,set_vulkan};
             const auto first=count();window.counter=count;window.first=first;
-            std::cerr<<"[LOAD] detailed_trace="<<bool(collect_missing)<<"\n";
+            std::cerr<<"[LOAD] detailed_trace=0 collector="<<bool(collect_missing)<<"\n";
             const int rc=cars::hle::run_guest(path.c_str(),library.c_str(),window);
             const auto frames=count()-first;
             std::cerr<<"[GRAPHICS] Vulkan presents="<<frames<<"\n[EXIT] "<<rc<<"\n";

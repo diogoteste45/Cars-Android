@@ -425,8 +425,10 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
         }
         rt.trace = std::getenv("CARS_TRACE") != nullptr || std::getenv("CARS_COVERAGE") != nullptr || rt.equivalence.is_open(); rt.verify = std::getenv("CARS_VERIFY") != nullptr;
 #if defined(__ANDROID__) && defined(CARS_DIRECT_CONTEXT)
-        if (!emulate && !rt.trace && !rt.verify && !rt.missing_collector && !direct.log)
+        if (!emulate && !rt.trace && !rt.verify) {
             table->direct_fallback=&DirectContext::dispatch_batch;
+            std::cerr<<"[CPU] batch_limit=64 collector="<<bool(rt.missing_collector)<<"\n";
+        }
 #endif
         rt.verify_triangle = rt.verify && std::getenv("CARS_VERIFY_TRIANGLE") != nullptr;
         rt.verify_indexed_quad = rt.verify && std::getenv("CARS_VERIFY_INDEXED_QUAD") != nullptr;

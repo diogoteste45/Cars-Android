@@ -22,9 +22,9 @@ def warm_index(paths, gen):
                 if not 0 < ip <= 0xffffffff:
                     raise ValueError("Invalid guest address")
                 seen.add(ip)
-                if len(seen) >= 24576:
+                if len(seen) >= 32768:
                     break
-        if len(seen) >= 24576:
+        if len(seen) >= 32768:
             break
     if seen:
         (gen / "cars_startup_index.inc").write_text(

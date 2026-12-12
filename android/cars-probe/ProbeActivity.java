@@ -325,7 +325,7 @@ public class ProbeActivity extends Activity {
                 if(report)nextReport=sec+5;
                 if(frames>=5){text.setVisibility(View.GONE);ui.postDelayed(this,5000);return;}
                 long packs=stats&0xffffffffL,millions=((stats>>>32)*1048576L)/1000000L;
-                String stage=packs>0?"Lendo os arquivos do jogo":frames>0?"Preparando a cena":millions>0?"Iniciando o motor":"Iniciando Vulkan";
+                String stage=frames>0?"Preparando a cena":millions>0?"Iniciando o motor":"Iniciando Vulkan";
                 text.setText(stage+"   •   "+sec+" s\n"+frames+" quadros   •   "+packs+" acessos a pacotes   •   "+millions+" mi de instruções");
                 ui.postDelayed(this,500);
             }
@@ -378,7 +378,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.77 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.78 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");

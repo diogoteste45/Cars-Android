@@ -234,7 +234,7 @@ public:
  // Only file-backed bytes may be decoded ahead of entry. Dynamic code
  // stays interpreted and all slots remain subject to the live-byte check.
  std::size_t prepare(const u32* addresses,std::size_t count){
-  if(!count||count>24576||!buckets.empty())return 0;
+  if(!count||count>32768||!buckets.empty())return 0;
   startup.reserve(count);
   buckets.resize(65536);
   std::size_t ready=0;
@@ -453,6 +453,33 @@ public:
   const auto dest=c.edi;
   const auto delta=c.df?0u-n:n;
   u32 value=c.eax&mask(n*8);
+#ifdef __ANDROID__
+  // Plain forward REP copies and fills only. For overlaps, fault boundaries,
+  // code writes and reverse traversal preserve the scalar instruction order.
+  if(repeated&&!c.df&&c.ecx>=8&&(move||store)&&!rt.trace&&!rt.verify&&rt.mapped){
+   const auto count=std::min<u32>(c.ecx,4096u/n);
+   const auto bytes=count*n;
+   const auto end=std::uint64_t(dest)+bytes;
+   const auto src_end=std::uint64_t(source)+bytes;
+   if(end<=0x100000000ull&&rt.mapped(dest,bytes)&&
+      (!move||(src_end<=0x100000000ull&&(src_end<=dest||end<=source)&&rt.mapped(source,bytes)))&&
+      std::none_of(rt.code_regions.begin(),rt.code_regions.end(),
+       [=](const auto& region){return dest<region.end&&end>region.first;})){
+    memory(c,dest,bytes,true);
+    if(move){
+     std::memcpy(rt.base+dest,rt.base+source,bytes);
+     c.esi+=bytes;
+    }else if(n==1||!value){
+     std::memset(rt.base+dest,value,bytes);
+    }else{
+     for(u32 off=0;off<bytes;off+=n)std::memcpy(rt.base+dest+off,&value,n);
+    }
+    c.edi+=bytes;c.ecx-=count;
+    c.eip_atual=c.ecx?ip:next;
+    return;
+   }
+  }
+#endif
   if(move||load||compare){memory(c,source,n,false);value=cars_load_n(rt.base,source,n);}
   if(move||store){memory(c,dest,n,true);cars_store_n(rt.base,dest,value,n);}
   if(compare||scan){memory(c,dest,n,false);cars_arit_n(c,value,cars_load_n(rt.base,dest,n),n*8,true);}
