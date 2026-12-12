@@ -27,6 +27,7 @@ const char* stop_label(int reason){
 }
 std::atomic<uint32_t> input_mask{0};
 std::atomic<uint64_t> presented_frames{0};
+std::atomic<uint32_t> peak_ms{0};
 struct Window final : cars::hle::WindowBackend {
     ANativeWindow* native;
     bool live=false;
@@ -72,9 +73,16 @@ struct Window final : cars::hle::WindowBackend {
     uint64_t first=0;
     Clock::time_point deadline{};
     cars::hle::u32 delay=0;
+    Clock::time_point previous{};
     void presented() override {
         if(counter)presented_frames.store(counter()-first,std::memory_order_relaxed);
         const auto now=Clock::now();
+        if(previous!=Clock::time_point{}){
+            auto ms=static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now-previous).count());
+            auto old=peak_ms.load(std::memory_order_relaxed);
+            while(old<ms&&!peak_ms.compare_exchange_weak(old,ms,std::memory_order_relaxed)){}
+        }
+        previous=now;
         const auto interval=std::chrono::milliseconds(thermal_status.load()>=2?66:33);
         if(deadline==Clock::time_point{})deadline=now;
         deadline=std::max(now,deadline+interval);
@@ -119,7 +127,7 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_prepareRun(JNIEnv*,jobject){
     std::unique_lock lock(runtime_mutex,std::try_to_lock);
     if(!lock.owns_lock())return JNI_FALSE;
-    requested_stop.store(0,std::memory_order_release);thermal_status.store(0);background.store(false);input_mask.store(0);presented_frames.store(0);
+    requested_stop.store(0,std::memory_order_release);thermal_status.store(0);background.store(false);input_mask.store(0);presented_frames.store(0);peak_ms.store(0);
     return JNI_TRUE;
 }
 extern "C" JNIEXPORT void JNICALL
@@ -250,4 +258,9 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             return env->NewStringUTF(e.what());
         }
     }catch(const std::exception& e){return env->NewStringUTF(e.what());}
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_takePeak(JNIEnv*,jobject){
+    return static_cast<jint>(peak_ms.exchange(0,std::memory_order_relaxed));
 }

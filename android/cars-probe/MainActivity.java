@@ -6,6 +6,9 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
 import android.widget.*;
+import android.view.*;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
 import java.io.*;
 
 public class MainActivity extends Activity {
@@ -35,12 +38,73 @@ public class MainActivity extends Activity {
             android.opengl.EGL14.eglTerminate(display);android.opengl.EGL14.eglReleaseThread();
         }
     }
+    int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    GradientDrawable box(int color,int radius){
+        GradientDrawable bg=new GradientDrawable();bg.setColor(color);bg.setCornerRadius(dp(radius));return bg;
+    }
+    LinearLayout card(LinearLayout parent,String title){
+        LinearLayout group=new LinearLayout(this);group.setOrientation(1);group.setPadding(dp(16),dp(13),dp(16),dp(14));
+        group.setBackground(box(0xff192333,18));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(12);parent.addView(group,lp);
+        TextView name=new TextView(this);name.setText(title);name.setTextColor(0xffffb466);name.setTextSize(13);
+        name.setTypeface(Typeface.DEFAULT_BOLD);name.setLetterSpacing(.09f);group.addView(name);
+        return group;
+    }
+    Spinner choice(LinearLayout panel,String[] options,String key,int def){
+        Spinner s=new Spinner(this);
+        s.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,options));
+        s.setSelection(getPreferences(0).getInt(key,def));panel.addView(s,-1,dp(46));return s;
+    }
+    Button action(String name,boolean primary){
+        Button b=new Button(this);b.setAllCaps(false);b.setText(name);b.setTextSize(primary?18:14);
+        b.setTypeface(Typeface.DEFAULT_BOLD);b.setTextColor(Color.WHITE);
+        b.setBackground(box(primary?0xffdc3928:0xff2a394e,14));
+        b.setOnTouchListener((v,e)->{v.setAlpha(e.getAction()==MotionEvent.ACTION_DOWN?.74f:1f);return false;});
+        return b;
+    }
+    class Banner extends View{
+        Banner(){super(MainActivity.this);setContentDescription("Cars • ARM64 • Vulkan");}
+        protected void onDraw(Canvas c){
+            float w=getWidth(),h=getHeight();Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+            c.save();c.clipRect(0,0,w,h);
+            p.setShader(new LinearGradient(0,0,w,h,0xff641b32,0xfff65c2f,Shader.TileMode.CLAMP));
+            c.drawRoundRect(0,0,w,h,dp(22),dp(22),p);p.setShader(null);
+            p.setColor(0xffffc974);c.drawCircle(w*.78f,h*.43f,h*.26f,p);
+            for(int i=0;i<2;i++){
+                c.save();c.translate(w*.55f,h*(.77f+.15f*i));c.scale(w*.42f,h*.5f);
+                Path cliff=new Path();cliff.moveTo(0,0);cliff.lineTo(.16f,-.11f);cliff.lineTo(.23f,-.5f);
+                cliff.lineTo(.39f,-.5f);cliff.lineTo(.44f,-.18f);cliff.lineTo(.69f,-.12f);
+                cliff.lineTo(.74f,-.72f);cliff.lineTo(.89f,-.72f);cliff.lineTo(.93f,-.09f);cliff.lineTo(1,0);cliff.close();
+                p.setColor(i==0?0xffb43a30:0xff692434);c.drawPath(cliff,p);c.restore();
+            }
+            p.setColor(Color.WHITE);p.setTypeface(Typeface.create("sans-serif-black",Typeface.ITALIC));
+            p.setTextSize(Math.min(h*.44f,w*.17f));c.drawText("CARS",w*.06f,h*.63f,p);
+            p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextSize(h*.085f);
+            c.drawText("ARM64    /    VULKAN",w*.07f,h*.82f,p);
+            for(int i=0;i<12;i++)for(int j=0;j<2;j++)if((i+j)%2==0){
+                float d=h*.05f,x=w*.07f+d*i,y=h*.11f+d*j;c.drawRect(x,y,x+d,y+d,p);
+            }
+            c.restore();
+        }
+    }
     public void onCreate(Bundle b){
         super.onCreate(b);
-        LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(24,32,24,24);
-        status=new TextView(this);status.setText("Cars • "+(BuildInput.AOT?"AOT ARM64 (sem Unicorn)":"Diagnóstico Unicorn")+" / Vulkan\nUse a instalação completa do jogo de PC. Nada será enviado.");panel.addView(status);
-        folder=new EditText(this);folder.setSingleLine(true);folder.setText(getPreferences(0).getString("folder","/storage/emulated/0/Download/Cars"));panel.addView(folder);
-        Button access=new Button(this);access.setText("Permitir acesso aos arquivos");panel.addView(access);
+        getWindow().setStatusBarColor(0xff0e1521);getWindow().setNavigationBarColor(0xff0e1521);
+        ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xff0e1521);
+        scroll.setOnApplyWindowInsetsListener((v,insets)->{
+            android.graphics.Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            v.setPadding(safe.left,safe.top,safe.right,safe.bottom);return insets;
+        });
+        LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(16),dp(12),dp(16),dp(24));scroll.addView(root);
+        root.addView(new Banner(),-1,dp(134));
+        status=new TextView(this);status.setText("Selecione a pasta que contém Cars.exe e Data.");
+        status.setTextColor(0xffccd8e9);status.setPadding(dp(5),dp(12),0,dp(12));root.addView(status);
+        Button run=action("▶    Iniciar jogo",true);root.addView(run,-1,dp(56));
+        LinearLayout files=card(root,"01    INSTALAÇÃO");
+        folder=new EditText(this);folder.setSingleLine(true);folder.setTextSize(14);
+        folder.setText(getPreferences(0).getString("folder","/storage/emulated/0/Download/Cars"));files.addView(folder);
+        Button access=action("Permitir acesso aos arquivos",false);files.addView(access,-1,dp(44));
+        LinearLayout panel=card(root,"02    GRÁFICOS");
         access.setOnClickListener(v->{try{startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName())));}catch(Exception e){startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));}});
         String gpu=gpuName();String lower=gpu.toLowerCase(java.util.Locale.ROOT);
         boolean mali=lower.contains("mali")||lower.contains("immortalis");
@@ -53,36 +117,56 @@ public class MainActivity extends Activity {
         drivers.setAdapter(adapter);panel.addView(drivers);
         String saved=getPreferences(0).getString("driver",driverIds[0]);
         for(int i=0;i<driverIds.length;i++)if(driverIds[i].equals(saved))drivers.setSelection(i);
-        TextView warning=new TextView(this);warning.setText("DXVK 3.1.1 exige Vulkan 1.3 e recursos adicionais. PanVK RC3 lowmem foi retestado no Mali-G615; outros modelos não foram validados neste app.");panel.addView(warning);
+        Spinner quality=choice(panel,new String[]{"480p  ·  Equilibrado","360p  ·  Desempenho","540p  ·  Qualidade","720p  ·  Alta definição"},"quality",0);
         final boolean legacyAvailable=new File(getApplicationInfo().nativeLibraryDir,"libdxvk_d3d9_legacy.so").isFile();
         Spinner renderer=new Spinner(this);
         renderer.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,legacyAvailable?new String[]{"DXVK 3.1.1 (Vulkan 1.3)","DXVK 1.9.2b (experimental)"}:new String[]{"DXVK 3.1.1 (Vulkan 1.3)"}));
         panel.addView(renderer);
-        if(!legacyAvailable){TextView legacyNotice=new TextView(this);legacyNotice.setText("DXVK 1.9.2b ainda não está empacotado.");panel.addView(legacyNotice);}
-        android.widget.CheckBox collect=new android.widget.CheckBox(this);
-        collect.setText("Coletar instruções ausentes (experimental)");
-        panel.addView(collect);
-        Button run=new Button(this);run.setText("Executar com Vulkan");panel.addView(run);
+        LinearLayout touch=card(root,"03    CONTROLES");
+        Spinner layout=choice(touch,new String[]{"Direção à esquerda","Direção à direita","Somente controle físico"},"layout",0);
+        Spinner size=choice(touch,new String[]{"Botões médios","Botões pequenos","Botões grandes"},"size",0);
+        Spinner opacity=choice(touch,new String[]{"Opacidade 70%","Opacidade 45%","Opacidade 100%"},"opacity",0);
+        TextView guide=new TextView(this);guide.setText("RT  Acelerar    •    LT  Frear e dar ré\nX  Turbo    •    Y  Derrapar    •    RB  Freio de mão");touch.addView(guide);
+        LinearLayout diag=card(root,"04    TELEMETRIA");
+        CheckBox meter=new CheckBox(this);meter.setText("Medidor de desempenho");meter.setChecked(getPreferences(0).getBoolean("meter",true));diag.addView(meter);
+        CheckBox collect=new CheckBox(this);collect.setText("Coletar instruções ausentes");diag.addView(collect);
         run.setOnClickListener(v->{
             if(!Environment.isExternalStorageManager()){status.setText("Conceda acesso aos arquivos.");return;}
+            String selected=folder.getText().toString().trim();
+            run.setEnabled(false);status.setText("Conferindo a instalação…");
+            new Thread(()->{
             try{
-                File dir=new File(folder.getText().toString().trim()).getCanonicalFile();
+                File dir=new File(selected).getCanonicalFile();
                 File exe=null;File[] children=dir.listFiles();if(children!=null)for(File f:children)if(f.isFile()&&f.getName().equalsIgnoreCase("Cars.exe")){exe=f;break;}
                 if(exe==null)throw new IOException("Cars.exe não encontrado");
                 try(RandomAccessFile f=new RandomAccessFile(exe,"r")){if(f.length()<64||f.readUnsignedShort()!=0x4d5a)throw new IOException("PE inválido");}
                 if(BuildInput.AOT&&!sha256(exe).equals(BuildInput.SHA256))throw new IOException("O Cars.exe não corresponde ao código AOT desta build. Recompile com a cópia correta.");
+                String gamePath=exe.getCanonicalPath();
+                runOnUiThread(()->{
+                if(isFinishing()||isDestroyed())return;
+                run.setEnabled(true);status.setText("Instalação verificada");
+                if(!hasWindowFocus())return;
                 getPreferences(0).edit().putString("folder",dir.getAbsolutePath()).apply();
                 String driver=driverIds[drivers.getSelectedItemPosition()];
-                getPreferences(0).edit().putString("driver",driver).apply();
-                startActivity(new Intent(this,ProbeActivity.class).putExtra("collectMissing",collect.isChecked()).putExtra("game",exe.getCanonicalPath()).putExtra("driver",driver).putExtra("backend",renderer.getSelectedItemPosition()==1?"legacy":"modern"));
-            }catch(Exception e){status.setText("Falha: "+e.getMessage());}
+                getPreferences(0).edit().putString("driver",driver)
+                    .putInt("quality",quality.getSelectedItemPosition()).putInt("layout",layout.getSelectedItemPosition())
+                    .putInt("opacity",opacity.getSelectedItemPosition()).putInt("size",size.getSelectedItemPosition())
+                    .putBoolean("meter",meter.isChecked()).apply();
+                startActivity(new Intent(this,ProbeActivity.class).putExtra("meter",meter.isChecked())
+                    .putExtra("gpu",gpu.isEmpty()?"GPU":gpu).putExtra("layout",layout.getSelectedItemPosition())
+                    .putExtra("opacity",opacity.getSelectedItemPosition()).putExtra("size",size.getSelectedItemPosition())
+                    .putExtra("height",new int[]{480,360,540,720}[quality.getSelectedItemPosition()])
+                    .putExtra("collectMissing",collect.isChecked()).putExtra("game",gamePath).putExtra("driver",driver).putExtra("backend",renderer.getSelectedItemPosition()==1?"legacy":"modern"));
+                });
+            }catch(Exception e){runOnUiThread(()->{run.setEnabled(true);status.setText("Falha: "+e.getMessage());});}
+            },"cars-install-check").start();
         });
-        Button logs=new Button(this);logs.setText("Exportar último diagnóstico");panel.addView(logs);
+        Button logs=action("Exportar diagnóstico ZIP",false);diag.addView(logs,-1,dp(46));
         logs.setOnClickListener(v->{
             if(!new File(getFilesDir(),"cars-startup.txt").isFile()){status.setText("Nenhum diagnóstico salvo.");return;}
             Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/zip");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"cars-diagnostico.zip");startActivityForResult(i,2);
         });
-        setContentView(panel);
+        setContentView(scroll);
     }
     protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);

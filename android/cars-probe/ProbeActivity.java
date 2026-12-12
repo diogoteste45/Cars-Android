@@ -143,7 +143,8 @@ public class ProbeActivity extends Activity {
     }
     private native void setThermal(int status);
     private native void setBackground(boolean background);
-    private native long frameCount();
+    native long frameCount();
+    native int takePeak();
     private final Handler ui=new Handler(android.os.Looper.getMainLooper());
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
     private void immersive(){
@@ -155,39 +156,56 @@ public class ProbeActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)immersive();else clearInput();}
     // Xbox-style touch overlay maps to the game's PC DirectInput keyboard.
     // It supports simultaneous pointers (steering plus accelerator/brake).
-    private final class Pad extends View{
-        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        final float[] x={.17f,.17f,.10f,.24f,.12f,.85f,.74f,.85f,.95f,.50f,.61f,.85f,.73f};
-        final float[] y={.56f,.84f,.70f,.70f,.25f,.24f,.69f,.86f,.69f,.11f,.11f,.52f,.24f};
-        final String[] label={"▲","▼","◀","▶","LT","RB","X","A","B","☰","VIEW","Y","LB"};
-        final int[] bits={1,2,4,8,16,2048,32,128,256,128,512,64,4096};
+    private final class Pad extends View {
+        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        final boolean mirror=getIntent().getIntExtra("layout",0)==1;
+        final float scale=new float[]{1,.84f,1.14f}[getIntent().getIntExtra("size",0)];
+        final float[] x={.075f,.925f,.24f,.76f,.85f,.93f,.77f,.85f,.43f,.57f};
+        final float[] y={.095f,.095f,.41f,.41f,.82f,.66f,.66f,.50f,.91f,.91f};
+        final String[] names={"LT","RT","LB","RB","A","B","X","Y","VIEW","START"};
+        final int[] bits={16,1024,4096,2048,128,256,32,64,512,128};
+        final int[] tints={-1,-1,-1,-1,0xff80ffae,0xffff8889,0xff8ecaff,0xffffdb68,-1,-1};
         int mask=0;
-        Pad(){super(ProbeActivity.this);setFocusable(false);}
-        float radius(){return getHeight()*.087f;}
+        Pad(){
+            super(ProbeActivity.this);
+            setAlpha(new float[]{.7f,.45f,1}[getIntent().getIntExtra("opacity",0)]);
+            p.setTextAlign(Paint.Align.CENTER);p.setTypeface(Typeface.DEFAULT_BOLD);
+        }
+        float pos(float f){return getWidth()*(mirror?1-f:f);}
+        float radius(){return Math.min(getHeight()*.066f,getWidth()*.036f)*scale;}
+        float wide(int i){return i>=4&&i<=7?radius():radius()*1.68f;}
+        void button(Canvas c,float px,float py,float rx,float ry,String name,int bit,int tint){
+            boolean held=(mask&bit)!=0;
+            p.setStyle(Paint.Style.FILL);p.setColor(held?0xe74d6c85:0xba141323);
+            c.drawRoundRect(px-rx,py-ry,px+rx,py+ry,ry,ry,p);
+            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));p.setColor(held?Color.WHITE:0x98ded7eb);
+            c.drawRoundRect(px-rx,py-ry,px+rx,py+ry,ry,ry,p);
+            p.setStyle(Paint.Style.FILL);p.setColor(tint);p.setTextSize(radius()*(name.length()>3?.69f:.91f));
+            c.drawText(name,px,py-(p.ascent()+p.descent())*.5f,p);
+        }
         @Override protected void onDraw(Canvas c){
-            float w=getWidth(),h=getHeight(),r=radius();
-            paint.setColor(0x7730353b);c.drawCircle(w*.17f,h*.70f,h*.21f,paint);
-            for(int i=0;i<x.length;i++){
-                float px=w*x[i],py=h*y[i];
-                paint.setColor((mask&bits[i])!=0?0xcc62b44c:0x99222930);
-                c.drawCircle(px,py,r,paint);
-                paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(1.5f));paint.setColor(0xaaffffff);c.drawCircle(px,py,r,paint);paint.setStyle(Paint.Style.FILL);
-                paint.setColor(0xffeeeeee);paint.setTextSize(r*.8f);paint.setTextAlign(Paint.Align.CENTER);c.drawText(label[i],px,py-(paint.ascent()+paint.descent())/2,paint);
-            }
-            // Preset 1 uses Space for gas. Up and Down remain independent.
-            float px=w*.95f,py=h*.42f;paint.setColor((mask&1024)!=0?0xcc62b44c:0x99222930);c.drawRoundRect(px-r,py-r,px+r,py+r,r*.5f,r*.5f,paint);
-            paint.setColor(0xffeeeeee);paint.setTextSize(r*.75f);c.drawText("RT",px,py-(paint.ascent()+paint.descent())/2,paint);
+            float h=getHeight(),r=radius(),cx=pos(.15f),cy=h*.71f,ring=h*.152f*scale;
+            p.setStyle(Paint.Style.FILL);p.setColor(0x99151321);c.drawCircle(cx,cy,ring,p);
+            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));p.setColor(0x99ffffff);c.drawCircle(cx,cy,ring,p);
+            p.setStyle(Paint.Style.FILL);p.setColor(0xe6f0e7f8);
+            int dx=((mask&8)!=0?1:0)-((mask&4)!=0?1:0),dy=((mask&2)!=0?1:0)-((mask&1)!=0?1:0);
+            float offset=ring*(dx*dy==0?.57f:.40f);
+            c.drawCircle(cx+dx*offset,cy+dy*offset,ring*.38f,p);
+            for(int i=0;i<bits.length;i++)
+                button(c,pos(x[i]),y[i]*h,wide(i),i>=4&&i<=7?r:r*.76f,names[i],bits[i],tints[i]);
         }
         int hit(float px,float py){
-            float w=getWidth(),h=getHeight(),r=radius()*1.25f;
-            if(Math.abs(px-w*.95f)<r&&Math.abs(py-h*.42f)<r)return 1024;
-            if(Math.hypot(px-w*.17f,py-h*.70f)<h*.22f){
-                float dx=px-w*.17f,dy=py-h*.70f;int m=0;
-                if(dx>h*.045f)m|=8;if(dx< -h*.045f)m|=4;
-                if(dy>h*.045f)m|=2;if(dy< -h*.045f)m|=1;return m;
+            float h=getHeight(),r=radius();
+            for(int i=0;i<bits.length;i++){
+                float dx=px-pos(x[i]),dy=py-h*y[i];
+                if(i>=4&&i<=7?Math.hypot(dx,dy)<r*1.24f:Math.abs(dx)<wide(i)*1.1f&&Math.abs(dy)<r)return bits[i];
             }
-            for(int i=4;i<x.length;i++)if(Math.hypot(px-w*x[i],py-h*y[i])<r)return bits[i];
-            return 0;
+            float dx=px-pos(.15f),dy=py-h*.71f;
+            if(Math.hypot(dx,dy)>h*.22f*scale)return 0;
+            int m=0;
+            if(Math.abs(dx)>h*.038f)m|=dx>0?8:4;
+            if(Math.abs(dy)>h*.065f)m|=dy>0?2:1;
+            return m;
         }
         @Override public boolean onTouchEvent(MotionEvent e){
             int action=e.getActionMasked(),m=0;
@@ -272,39 +290,44 @@ public class ProbeActivity extends Activity {
         SurfaceView surface=new SurfaceView(this);
         if(android.os.Build.VERSION.SDK_INT>=34)surface.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
         // Smaller internal framebuffer; Android scales the surface to fill the screen.
-        surface.getHolder().setFixedSize(960,540);
+        int height=getIntent().getIntExtra("height",480);
+        surface.getHolder().setFixedSize(((height*16/9)+1)&~1,height);
         panel.addView(surface,new FrameLayout.LayoutParams(-1,-1));
         getSystemService(InputManager.class).registerInputDeviceListener(devices,ui);
         pad=new Pad();panel.addView(pad,new FrameLayout.LayoutParams(-1,-1));
-        TextView fps=new TextView(this);fps.setTextColor(0xffb8ff90);fps.setTextSize(13);fps.setPadding(dp(8),dp(4),dp(8),dp(4));fps.setBackgroundColor(0x99000000);
-        FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);fp.setMargins(dp(12),dp(8),0,0);panel.addView(fps,fp);
+        if(getIntent().getIntExtra("layout",0)==2)pad.setVisibility(View.GONE);
+        if(getIntent().getBooleanExtra("meter",true)){
+            String gpu=getIntent().getStringExtra("gpu");
+            RaceMeter meter=new RaceMeter(this,gpu==null?"GPU":gpu);
+            int w=getResources().getDisplayMetrics().widthPixels;
+            FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams((int)(w*.34f),(int)(w*.104f),Gravity.TOP|Gravity.LEFT);
+            fp.setMargins((int)(w*.15f),dp(4),0,0);panel.addView(meter,fp);
+        }
         TextView text=new TextView(this);text.setTextColor(0xffffffff);text.setTextSize(12);text.setBackgroundColor(0x99000000);text.setPadding(dp(8),dp(4),dp(8),dp(4));text.setMaxLines(3);
-        FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);panel.addView(text,tp);
+        FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER);panel.addView(text,tp);
         Button share=new Button(this);share.setText("LOG");share.setTextSize(11);share.setAlpha(.8f);
-        FrameLayout.LayoutParams sp=new FrameLayout.LayoutParams(dp(76),dp(44),Gravity.TOP|Gravity.RIGHT);sp.setMargins(0,dp(8),dp(12),0);panel.addView(share,sp);
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xbb181723);bg.setCornerRadius(dp(12));bg.setStroke(dp(1),0x77ffffff);share.setBackground(bg);
+        FrameLayout.LayoutParams sp=new FrameLayout.LayoutParams(dp(76),dp(44),Gravity.TOP|Gravity.CENTER_HORIZONTAL);sp.setMargins(dp(116),dp(6),0,0);panel.addView(share,sp);
         setContentView(panel);
-        ui.post(new Runnable(){
-            long last=frameCount(),time=SystemClock.elapsedRealtime();
+        ui.postDelayed(new Runnable(){
             public void run(){
-                if(isDestroyed())return;
-                long now=SystemClock.elapsedRealtime(),frames=frameCount();
-                double rate=(frames-last)*1000.0/Math.max(1,now-time);
-                fps.setText(String.format(java.util.Locale.US,"%.1f FPS · 540p",rate));
-                last=frames;time=now;
-                if(!finished)ui.postDelayed(this,1000);
+                if(isDestroyed()||finished||exportPending)return;
+                if(frameCount()>0)text.setVisibility(View.GONE);
+                else ui.postDelayed(this,500);
             }
-        });
+        },500);
         share.setOnClickListener(v -> {
             if(finished){exportLog();return;}
             exportPending=true;requestStop(22);share.setEnabled(false);
-            text.setText("Encerrando o runtime para exportar o diagnóstico sem perder a superfície Vulkan.");
+            text.setVisibility(View.VISIBLE);text.setText("Encerrando o runtime para exportar o diagnóstico sem perder a superfície Vulkan.");
         });
         power=(android.os.PowerManager)getSystemService(POWER_SERVICE);
         thermalListener=status->{
             setThermal(status);
             if(status>=android.os.PowerManager.THERMAL_STATUS_SEVERE&&!finished){
                 requestStop(23);
-                text.setText("Proteção térmica: encerrando execução.");
+                text.setVisibility(View.VISIBLE);text.setText("Proteção térmica: encerrando execução.");
             }
         };
         if(power!=null){
@@ -322,7 +345,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.36 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.74 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");
@@ -339,7 +362,7 @@ public class ProbeActivity extends Activity {
                 getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if(isDestroyed()){android.os.Process.killProcess(android.os.Process.myPid());return;}
                 if(isFinishing())return;
-                clearInput();pad.setVisibility(View.GONE);text.setText(resultSummary(report));share.setText("Exportar ZIP");share.setEnabled(true);
+                clearInput();pad.setVisibility(View.GONE);text.setVisibility(View.VISIBLE);text.setText(resultSummary(report));share.setText("Exportar ZIP");share.setEnabled(true);
                 if(report.contains("GUEST-ERROR:")){
                     new android.app.AlertDialog.Builder(ProbeActivity.this)
                         .setTitle("Instrução do jogo ainda não suportada")
