@@ -202,6 +202,7 @@ public:
   t->object=std::make_shared<Runtime::SyncObject>();t->object->thread=true;t->object->event=true;t->object->manual=true;t->object->tid=main_tid;
   t->last_run=Clock::now();
   tasks.emplace(main_tid,t);rt.threads_by_tid[main_tid]=t->object;
+  rt.tls_tebs.insert(main.fs_base);
   rt.aot_cooperative=true;
   rt.spawn_thread=[this](X86Context& p,u32 entry,u32 param,u32 teb,u32 top,u32 block,std::shared_ptr<Runtime::SyncObject> obj){spawn(p,entry,param,teb,top,block,std::move(obj));};
   rt.sleep_thread=[this](X86Context& c,u32 ms){yield(c,ms);};

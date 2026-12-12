@@ -479,7 +479,10 @@ public:
   if(!count||count>32768||!buckets.empty())return 0;
   startup.reserve(count);
   buckets.resize(65536);
-  std::size_t ready=0;
+  // Preserve collision order. Only the owner checks guest mappings.
+  struct Job { Slot* dst; const std::uint8_t* source; std::size_t size; };
+  std::vector<Job> jobs;
+  jobs.reserve(count);
   for(std::size_t j=0;j<count;++j){
    const u32 ip=addresses[j];
    const auto k=bucket(ip);
@@ -493,11 +496,28 @@ public:
     if(off>=region.original.size())break;
     const auto n=std::min<std::size_t>(15,region.original.size()-off);
     if(!rt.mapped||!rt.mapped(ip,n)||std::memcmp(rt.base+ip,region.original.data()+off,n))break;
-    if(decode(slot,ip,rt.base+ip,n)&&slot.decoded.supported)++ready;
+    jobs.push_back({&slot,region.original.data()+off,n});
     break;
    }
   }
-  return ready;
+  // Frozen image spans and disjoint, preallocated output slots.
+  struct Batch { ZydisDecoder decoder; Job* jobs; } batch{decoder,jobs.data()};
+  ParallelRanges pool;
+  pool.run(&batch,[](void* ptr,unsigned first,unsigned last) noexcept {
+   const auto& b=*static_cast<const Batch*>(ptr);
+   auto local=b.decoder;
+   for(unsigned i=first;i<last;++i){
+    const auto& j=b.jobs[i];
+    decode_one(local,*j.dst,j.dst->ip,j.source,j.size);
+   }
+  },static_cast<unsigned>(jobs.size()),rt.window?rt.window->vertex_budget():1u);
+#ifdef __ANDROID__
+  std::fprintf(stderr,"[PREP-CPU] jobs=%zu lanes=%u cpu_mask=%x us=%llu\n",
+    jobs.size(),pool.max_lanes,pool.cores.load(),(unsigned long long)pool.batch_us);
+#endif
+  return std::count_if(jobs.begin(),jobs.end(),[](const Job& j){
+   return j.dst->valid&&j.dst->decoded.supported;
+  });
  }
  struct Session {
   DirectContext& engine;

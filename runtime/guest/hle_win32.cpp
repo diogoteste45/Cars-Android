@@ -609,11 +609,15 @@ void TlsFree(X86Context& c, std::uint8_t* b) {
     ret(c, b, 1, 1);
 }
 void TlsGetValue(X86Context& c, std::uint8_t* b) {
-    std::lock_guard guard(rt().tls_mutex);
+    // Cooperative guests already own the scheduler baton. The scheduler
+    // registers the main TEB and CreateThread registers each child.
+    auto& runtime=rt();
+    std::unique_lock guard(runtime.tls_mutex,std::defer_lock);
+    if (!runtime.aot_cooperative) guard.lock();
     const auto index = arg(c, b, 0);
     if (index >= rt().tls_slots.size() || !rt().tls_slots.test(index)) return fail(c, b, 87, 1);
     const auto teb = cars_fs_base(c);
-    rt().tls_tebs.insert(teb);
+    if (!runtime.aot_cooperative) runtime.tls_tebs.insert(teb);
     cars_store32(b, teb + 0x34, 0);
     ret(c, b, cars_load32(b, teb + teb_tls_slots + index * 4), 1);
 }
