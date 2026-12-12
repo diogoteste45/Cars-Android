@@ -592,12 +592,28 @@ public:
    auto old_cf=c.cf;auto v=cars_arit_n(c,read(c,ops[0]),1,width(c,ops[0]),m==ZYDIS_MNEMONIC_DEC);c.cf=old_cf;write(c,ops[0],v);break;}
   case ZYDIS_MNEMONIC_NEG:{auto v=cars_arit_n(c,0,read(c,ops[0]),width(c,ops[0]),true);write(c,ops[0],v);break;}
   case ZYDIS_MNEMONIC_NOT:write(c,ops[0],~read(c,ops[0]));break;
-  case ZYDIS_MNEMONIC_PUSH:
-   if(ins.operand_width!=32)x86_trap(c,ip,"direct context: stack width");
-   push(c,read(c,ops[0]));break;
-  case ZYDIS_MNEMONIC_POP:{
-   if(ins.operand_width!=32)x86_trap(c,ip,"direct context: stack width");
-   auto v=pop(c);write(c,ops[0],v);break;}
+  case ZYDIS_MNEMONIC_PUSH:case ZYDIS_MNEMONIC_POP:{
+   const bool pushing=m==ZYDIS_MNEMONIC_PUSH;
+   if(ops[0].type==ZYDIS_OPERAND_TYPE_REGISTER){
+    if(auto selector=cars::direct::flat_segment_selector(ops[0].reg.value)){
+     const unsigned bytes=ins.operand_width/8;
+     if(pushing){
+      const auto target=c.esp-bytes;
+      memory(c,target,bytes,true);
+      cars_store_n(rt.base,target,*selector,bytes);
+      c.esp=target;
+     }else{
+      memory(c,c.esp,2,false);
+      if(cars_load_n(rt.base,c.esp,2)!=*selector)
+       x86_trap(c,ip,"direct context: unexpected segment selector");
+      c.esp+=bytes;
+     }
+     break;
+    }
+   }
+   if(pushing)push(c,read(c,ops[0]));
+   else {auto value=pop(c);write(c,ops[0],value);}
+   break;}
   case ZYDIS_MNEMONIC_LEAVE:
    if(ins.operand_width!=32)x86_trap(c,ip,"direct context: stack width");
    c.esp=c.ebp;c.ebp=pop(c);break;

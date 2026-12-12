@@ -109,6 +109,21 @@ int main(){try{
  direct.step(c,c.eip_atual);
  if(cars_x87_to_double(cars_x87_get(c,0))!=-1||(cars_x87_status(c)&0x4700u)!=0x4000)
   throw std::runtime_error("FPREM1 result or quotient flags");
+ // Segment stack slots follow operand width, including a zero GS selector.
+ const std::vector<std::uint8_t> segments={0x16,0x17,0x66,0x0f,0xa8,0x66,0x0f,0xa9};
+ std::copy(segments.begin(),segments.end(),mem.begin()+entry);
+ rt.code_regions[0]={".text",entry,entry+8,segments};
+ c.esp=0x3000;
+ direct.step(c,entry);
+ if(c.esp!=0x2ffc||cars_load32(rt.base,c.esp)!=16)throw std::runtime_error("push ss");
+ cars_store32(rt.base,c.esp,24);
+ if(!rejected(entry+1)||c.esp!=0x2ffc)throw std::runtime_error("pop ss mismatch");
+ cars_store32(rt.base,c.esp,16);
+ direct.step(c,entry+1);
+ direct.step(c,entry+2);
+ if(c.esp!=0x2ffe||cars_load_n(rt.base,c.esp,2)!=0)throw std::runtime_error("push gs");
+ direct.step(c,entry+5);
+ if(c.esp!=0x3000)throw std::runtime_error("pop gs");
  // FXTRACT is decoded but missing. The collector advances over both sites and deduplicates.
  const std::vector<std::uint8_t> gaps={0xd9,0xf4,0xd9,0xf4,0x90,0x0f,0x0b};
  std::copy(gaps.begin(),gaps.end(),mem.begin()+entry);

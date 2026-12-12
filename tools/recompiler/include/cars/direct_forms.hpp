@@ -3,7 +3,19 @@
 #include <string>
 #include <string_view>
 #include <cstdint>
+#include <optional>
 namespace cars::direct {
+inline std::optional<unsigned> flat_segment_selector(ZydisRegister reg) {
+ switch(reg) {
+  case ZYDIS_REGISTER_CS: return 8;
+  case ZYDIS_REGISTER_SS:
+  case ZYDIS_REGISTER_DS:
+  case ZYDIS_REGISTER_ES: return 16;
+  case ZYDIS_REGISTER_FS: return 24;
+  case ZYDIS_REGISTER_GS: return 0;
+  default: return {};
+ }
+}
 inline bool gpr(ZydisRegister r){
  return (r>=ZYDIS_REGISTER_EAX&&r<=ZYDIS_REGISTER_EDI)||(r>=ZYDIS_REGISTER_AX&&r<=ZYDIS_REGISTER_DI)||
  (r>=ZYDIS_REGISTER_AL&&r<=ZYDIS_REGISTER_BH);
@@ -262,8 +274,11 @@ inline bool supported(const ZydisDecodedInstruction& i,const ZydisDecodedOperand
  case ZYDIS_MNEMONIC_CMP:case ZYDIS_MNEMONIC_TEST:return n==2&&data(o[0])&&data(o[1]);
  case ZYDIS_MNEMONIC_LEA:return n==2&&data(o[0],true)&&o[1].type==ZYDIS_OPERAND_TYPE_MEMORY&&mem(o[1],false);
  case ZYDIS_MNEMONIC_INC:case ZYDIS_MNEMONIC_DEC:case ZYDIS_MNEMONIC_NEG:case ZYDIS_MNEMONIC_NOT:return n==1&&data(o[0],true);
- case ZYDIS_MNEMONIC_PUSH:return i.operand_width==32&&n==1&&data(o[0]);
- case ZYDIS_MNEMONIC_POP:return i.operand_width==32&&n==1&&data(o[0],true);
+ case ZYDIS_MNEMONIC_PUSH:case ZYDIS_MNEMONIC_POP:
+  if(n!=1)return false;
+  if(o[0].type==ZYDIS_OPERAND_TYPE_REGISTER&&flat_segment_selector(o[0].reg.value))
+   return i.operand_width==16||i.operand_width==32;
+  return i.operand_width==32&&data(o[0],i.mnemonic==ZYDIS_MNEMONIC_POP);
  case ZYDIS_MNEMONIC_LEAVE:return i.operand_width==32&&n==0;
  case ZYDIS_MNEMONIC_CALL:case ZYDIS_MNEMONIC_JMP:return i.operand_width==32&&target();
  case ZYDIS_MNEMONIC_RET:return i.operand_width==32&&(n==0||(n==1&&o[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE));

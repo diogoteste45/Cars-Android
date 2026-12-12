@@ -316,17 +316,7 @@ bool emit_alu_extra(std::ostream& out,const ZydisDecodedInstruction& ins,const Z
 }
 
 }
-static std::optional<unsigned> flat_segment_selector(ZydisRegister reg) {
- switch(reg) {
-  case ZYDIS_REGISTER_CS: return 8;
-  case ZYDIS_REGISTER_SS:
-  case ZYDIS_REGISTER_DS:
-  case ZYDIS_REGISTER_ES: return 16;
-  case ZYDIS_REGISTER_FS: return 24;
-  case ZYDIS_REGISTER_GS: return 0;
-  default: return {};
- }
-}
+using cars::direct::flat_segment_selector;
 
 GenerateSummary generate_cpp(const Pe& pe,const Analysis& a,const std::filesystem::path& dir) {
  if(!a.complete) throw std::runtime_error("Análise incompleta: aumente o limite antes de gerar código");
