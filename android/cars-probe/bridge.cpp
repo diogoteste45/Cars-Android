@@ -28,6 +28,7 @@ const char* stop_label(int reason){
 std::atomic<uint32_t> input_mask{0};
 std::atomic<uint64_t> presented_frames{0};
 std::atomic<uint32_t> peak_ms{0};
+std::atomic<uint64_t> interpreted{0}, reused{0}, pack_opens{0}, pack_hits{0};
 struct Window final : cars::hle::WindowBackend {
     ANativeWindow* native;
     bool live=false;
@@ -74,6 +75,14 @@ struct Window final : cars::hle::WindowBackend {
     Clock::time_point deadline{};
     cars::hle::u32 delay=0;
     Clock::time_point previous{};
+    void archive_opened(bool hit) override {
+        ++pack_opens;
+        if(hit)++pack_hits;
+    }
+    void load_progress(uint64_t n,uint64_t hits) override {
+        interpreted.store(n,std::memory_order_relaxed);
+        reused.store(hits,std::memory_order_relaxed);
+    }
     void presented() override {
         if(counter)presented_frames.store(counter()-first,std::memory_order_relaxed);
         const auto now=Clock::now();
@@ -127,7 +136,7 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_prepareRun(JNIEnv*,jobject){
     std::unique_lock lock(runtime_mutex,std::try_to_lock);
     if(!lock.owns_lock())return JNI_FALSE;
-    requested_stop.store(0,std::memory_order_release);thermal_status.store(0);background.store(false);input_mask.store(0);presented_frames.store(0);peak_ms.store(0);
+    requested_stop.store(0,std::memory_order_release);thermal_status.store(0);background.store(false);input_mask.store(0);presented_frames.store(0);peak_ms.store(0);interpreted=0;reused=0;pack_opens=0;pack_hits=0;
     return JNI_TRUE;
 }
 extern "C" JNIEXPORT void JNICALL
@@ -155,10 +164,12 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
         try{
             if(const int reason=requested_stop.load()){std::cerr<<"[STOP] cancelled before start reason="<<reason<<"\n";return env->NewStringUTF("Execution cancelled before start");}
             setenv("CARS_NATIVE_CRASH",(dir+"/native-crash.txt").c_str(),1);
-            setenv("CARS_TRACE","1",1);
+            unsetenv("CARS_TRACE");
             unsetenv("CARS_CPU_UNICORN");
-            setenv("CARS_MISSING_BLOCKS",(dir+"/missing-blocks.tsv").c_str(),1);
+            unsetenv("CARS_MISSING_BLOCKS");
             if(collect_missing) {
+                setenv("CARS_TRACE","1",1);
+                setenv("CARS_MISSING_BLOCKS",(dir+"/missing-blocks.tsv").c_str(),1);
                 if(setenv("CARS_MISSING_COLLECTOR",(dir+"/missing-items.log").c_str(),1)!=0)
                     throw std::runtime_error("Cannot configure missing instruction collector");
             } else {
@@ -242,6 +253,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             set_window(native);set_vulkan(proc);
             struct Reset {SetWindow w;SetVulkan v;~Reset(){w(nullptr);v(nullptr);}} reset{set_window,set_vulkan};
             const auto first=count();window.counter=count;window.first=first;
+            std::cerr<<"[LOAD] detailed_trace="<<bool(collect_missing)<<"\n";
             const int rc=cars::hle::run_guest(path.c_str(),library.c_str(),window);
             const auto frames=count()-first;
             std::cerr<<"[GRAPHICS] Vulkan presents="<<frames<<"\n[EXIT] "<<rc<<"\n";
@@ -263,4 +275,13 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
 extern "C" JNIEXPORT jint JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_takePeak(JNIEnv*,jobject){
     return static_cast<jint>(peak_ms.exchange(0,std::memory_order_relaxed));
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_loadStats(JNIEnv*,jobject,jboolean report){
+    const auto ops=interpreted.load(), opens=pack_opens.load();
+    if(report)std::fprintf(stderr,"[LOAD] frames=%llu instructions_sample=%llu decode_hits=%llu pak_opens=%llu pak_hits=%llu\n",
+        (unsigned long long)presented_frames.load(),(unsigned long long)ops,(unsigned long long)reused.load(),
+        (unsigned long long)opens,(unsigned long long)pack_hits.load());
+    return static_cast<jlong>(((ops>>20)<<32)|(opens&0xffffffffu));
 }

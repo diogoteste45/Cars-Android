@@ -129,7 +129,7 @@ public class MainActivity extends Activity {
         TextView guide=new TextView(this);guide.setText("RT  Acelerar    •    LT  Frear e dar ré\nX  Turbo    •    Y  Derrapar    •    RB  Freio de mão");touch.addView(guide);
         LinearLayout diag=card(root,"04    TELEMETRIA");
         CheckBox meter=new CheckBox(this);meter.setText("Medidor de desempenho");meter.setChecked(getPreferences(0).getBoolean("meter",true));diag.addView(meter);
-        CheckBox collect=new CheckBox(this);collect.setText("Coletar instruções ausentes");diag.addView(collect);
+        CheckBox collect=new CheckBox(this);collect.setText("Coletor e logs detalhados (mais lento)");diag.addView(collect);
         run.setOnClickListener(v->{
             if(!Environment.isExternalStorageManager()){status.setText("Conceda acesso aos arquivos.");return;}
             String selected=folder.getText().toString().trim();

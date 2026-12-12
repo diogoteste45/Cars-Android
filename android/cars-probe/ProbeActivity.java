@@ -145,6 +145,7 @@ public class ProbeActivity extends Activity {
     private native void setBackground(boolean background);
     native long frameCount();
     native int takePeak();
+    private native long loadStats(boolean report);
     private final Handler ui=new Handler(android.os.Looper.getMainLooper());
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
     private void immersive(){
@@ -310,17 +311,35 @@ public class ProbeActivity extends Activity {
         bg.setColor(0xbb181723);bg.setCornerRadius(dp(12));bg.setStroke(dp(1),0x77ffffff);share.setBackground(bg);
         FrameLayout.LayoutParams sp=new FrameLayout.LayoutParams(dp(76),dp(44),Gravity.TOP|Gravity.CENTER_HORIZONTAL);sp.setMargins(dp(116),dp(6),0,0);panel.addView(share,sp);
         setContentView(panel);
+        text.setGravity(Gravity.CENTER);
+        final long loadingStart=SystemClock.elapsedRealtime();
         ui.postDelayed(new Runnable(){
+            long nextReport=5;
             public void run(){
-                if(isDestroyed()||finished||exportPending)return;
-                if(frameCount()>0)text.setVisibility(View.GONE);
-                else ui.postDelayed(this,500);
+                if(isDestroyed()||finished||exportPending||isFinishing())return;
+                long frames=frameCount();
+                long sec=(SystemClock.elapsedRealtime()-loadingStart)/1000;
+                boolean report=sec>=nextReport||frames>=5;
+                long stats=loadStats(report);
+                if(report)nextReport=sec+5;
+                if(frames>=5){text.setVisibility(View.GONE);return;}
+                long packs=stats&0xffffffffL,millions=((stats>>>32)*1048576L)/1000000L;
+                String stage=packs>0?"Lendo os arquivos do jogo":frames>0?"Preparando a cena":millions>0?"Iniciando o motor":"Iniciando Vulkan";
+                text.setText(stage+"   •   "+sec+" s\n"+frames+" quadros   •   "+packs+" acessos a pacotes   •   "+millions+" mi de instruções");
+                ui.postDelayed(this,500);
             }
         },500);
         share.setOnClickListener(v -> {
             if(finished){exportLog();return;}
-            exportPending=true;requestStop(22);share.setEnabled(false);
-            text.setVisibility(View.VISIBLE);text.setText("Encerrando o runtime para exportar o diagnóstico sem perder a superfície Vulkan.");
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("Exportar diagnóstico")
+                .setMessage("Encerrar o jogo para salvar o ZIP? Se ainda estiver carregando, você pode continuar aguardando.")
+                .setNegativeButton("Continuar jogando",null)
+                .setPositiveButton("Encerrar e exportar",(dialog,which)->{
+                    if(finished){exportLog();return;}
+                    exportPending=true;requestStop(22);share.setEnabled(false);
+                    text.setVisibility(View.VISIBLE);text.setText("Preparando diagnóstico…");
+                }).show();
         });
         power=(android.os.PowerManager)getSystemService(POWER_SERVICE);
         thermalListener=status->{
@@ -345,7 +364,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.74 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.75 | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");
