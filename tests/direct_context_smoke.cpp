@@ -20,6 +20,26 @@ int main(){try{
   throw std::runtime_error("direct dispatch result");
  if(log.str().find(".text")==std::string::npos)throw std::runtime_error("missing TSV row");
  auto rejected=[&](u32 target){try{direct.step(c,target);}catch(const std::runtime_error&){return true;}return false;};
+ c.eax=42;
+ direct.step(c,entry);
+ if(c.eax!=5||direct.decode_hits!=1||direct.unique_addresses()!=7)
+  throw std::runtime_error("fixed decode cache miss or stale register");
+ c.eax=100;
+ direct.step(c,entry+5);
+ if(c.eax!=107||direct.decode_hits!=2)throw std::runtime_error("cached add ignored live register");
+ auto replacement=pe;
+ replacement[1]=9;
+ mem[entry+1]=9;
+ rt.code_regions[0].original=replacement;
+ direct.step(c,entry);
+ if(c.eax!=9||direct.decode_hits!=2)throw std::runtime_error("stale operand after PE replacement");
+ rt.code_regions[0].original=pe;
+ mem[entry+1]=5;
+ direct.step(c,entry);
+ if(c.eax!=5)throw std::runtime_error("stale operand after PE restore");
+ rt.mapped=[](u32,std::size_t){return false;};
+ if(!rejected(entry))throw std::runtime_error("cached instruction ignored unmap");
+ rt.mapped=[&](u32 p,std::size_t n){return std::uint64_t(p)+n<=mem.size();};
  mem[entry+1]^=1;auto saved=c.eax;
  if(!rejected(entry)||c.eax!=saved)throw std::runtime_error("modified code executed");
  mem[entry+1]^=1;
@@ -37,9 +57,10 @@ int main(){try{
  std::copy(std::begin(live),std::end(live),mem.begin()+entry);
  direct.step(c,entry);
  if(c.eax!=42||c.eip_atual!=entry+5)throw std::runtime_error("dynamic bytes ignored");
+ const auto hits=direct.decode_hits;
  mem[entry+1]=77;
  direct.step(c,entry);
- if(c.eax!=77)throw std::runtime_error("dynamic instruction reused stale bytes");
+ if(c.eax!=77||direct.decode_hits!=hits)throw std::runtime_error("dynamic instruction reused stale bytes");
  rt.mapped=[&](u32 p,std::size_t n){return std::uint64_t(p)+n<=entry+2;};
  if(!rejected(entry)||c.eax!=77)throw std::runtime_error("truncated dynamic instruction executed");
  rt.mapped=[&](u32 p,std::size_t n){return std::uint64_t(p)+n<=mem.size();};

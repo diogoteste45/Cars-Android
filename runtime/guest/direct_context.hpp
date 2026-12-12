@@ -8,6 +8,8 @@
 #include <Zydis/Zydis.h>
 #include "cars/direct_forms.hpp"
 #include <algorithm>
+#include <array>
+#include <vector>
 #include <atomic>
 #include <bit>
 #include <cstring>
@@ -21,6 +23,21 @@ class DirectContext {
  std::set<u32> seen;
  using Op=ZydisDecodedOperand;
  using Ins=ZydisDecodedInstruction;
+ // Decoded operands only, never register values or effective addresses.
+ // Writable regions always use a fresh decode from live guest memory.
+ struct Decoded {
+  Ins ins;
+  Op ops[ZYDIS_MAX_OPERAND_COUNT];
+  bool supported;
+ };
+ struct Slot {
+  Decoded decoded;
+  std::array<std::uint8_t,ZYDIS_MAX_INSTRUCTION_LENGTH> bytes;
+  u32 ip;
+  bool valid;
+ };
+ std::vector<Slot> cache = std::vector<Slot>(4096);
+ static_assert(sizeof(Slot)*4096 <= 8*1024*1024);
  struct Register {u32* ptr;unsigned shift,width;};
  static Register reg(X86Context& c,ZydisRegister id) {
   u32* p[]={&c.eax,&c.ecx,&c.edx,&c.ebx,&c.esp,&c.ebp,&c.esi,&c.edi};
@@ -170,7 +187,7 @@ class DirectContext {
 
 public:
  std::ostream* log=nullptr;
- std::uint64_t instructions=0;
+ std::uint64_t instructions=0, decode_hits=0;
  explicit DirectContext(Runtime& r):rt(r){
   if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))
    throw std::runtime_error("Cannot initialize x86 decoder");
@@ -373,14 +390,17 @@ public:
   c.eip_atual=ip;
   const auto region=std::find_if(rt.code_regions.begin(),rt.code_regions.end(),
     [ip](const auto& r){return ip>=r.first&&ip<r.end;});
-  const auto name=region==rt.code_regions.end()?std::string("outside-PE"):region->name;
-  if(seen.insert(ip).second&&log){*log<<from<<'\t'<<ip<<'\t'<<name<<'\n';log->flush();}
+  static const std::string outside="outside-PE";
+  const auto& name=region==rt.code_regions.end()?outside:region->name;
+  auto& slot=cache[(ip^(ip>>12)) % cache.size()];
+  const bool known=slot.valid && slot.ip==ip;
+  if(!known&&seen.insert(ip).second&&log){*log<<from<<'\t'<<ip<<'\t'<<name<<'\n';log->flush();}
   if(region==rt.code_regions.end()||(!region->writable&&region->name!=".text"))
    x86_trap(c,ip,"direct context: target outside admitted executable regions");
   const auto offset=std::size_t(ip-region->first);
   if(!region->writable&&offset>=region->original.size())
    x86_trap(c,ip,"direct context: no file-backed instruction");
-  Ins ins{};Op ops[ZYDIS_MAX_OPERAND_COUNT]{};
+  Decoded live;
   auto size=std::min<std::size_t>(15,region->end-ip);
   const auto* bytes=rt.base+ip;
   if(region->writable){
@@ -389,12 +409,28 @@ public:
    size=std::min(size,region->original.size()-offset);
    bytes=region->original.data()+offset;
   }
-  if(!size||!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes,size,&ins,ops)))
-   x86_trap(c,ip,"direct context: invalid/truncated instruction");
+  auto& result=region->writable ? live : slot.decoded;
+  if(!region->writable && known && result.ins.length<=size &&
+     std::memcmp(bytes,slot.bytes.data(),result.ins.length)==0){
+   ++decode_hits;
+  }else{
+   if(!region->writable)slot.valid=false;
+   result={};
+   if(!size||!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes,size,&result.ins,result.ops)))
+    x86_trap(c,ip,"direct context: invalid/truncated instruction");
+   result.supported=cars::direct::supported(result.ins,result.ops);
+   if(!region->writable){
+    std::memcpy(slot.bytes.data(),bytes,result.ins.length);
+    slot.ip=ip;
+    slot.valid=true;
+   }
+  }
+  const auto& ins=result.ins;
+  const auto& ops=result.ops;
+  const bool supported=result.supported;
   if(!region->writable&&(!rt.mapped||!rt.mapped(ip,ins.length)||
      std::memcmp(rt.base+ip,bytes,ins.length)!=0))
    x86_trap(c,ip,"direct context: PE bytes changed");
-  const bool supported=cars::direct::supported(ins,ops);
   if(aot_gap||!supported){
    if(rt.missing_collector){
     const bool can_skip=!supported && ins.meta.branch_type==ZYDIS_BRANCH_TYPE_NONE &&
