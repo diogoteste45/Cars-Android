@@ -4,6 +4,7 @@
 // bypass. Read-only code is verified against the PE. Writable executable
 // regions are interpreted from live memory. No persistent instruction cache.
 #include "hle.hpp"
+#include "transform_group.hpp"
 #include "missing_collector.hpp"
 #include "visited_addresses.hpp"
 #include <Zydis/Zydis.h>
@@ -16,6 +17,9 @@
 #include <cstring>
 #include <ostream>
 #include <limits>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
 namespace cars::hle {
 class DirectContext {
  Runtime& rt;
@@ -54,7 +58,7 @@ class DirectContext {
  };
  std::uint64_t compact_hits=0;
  std::uint64_t recent_hits=0;
- std::vector<Recent> recent=std::vector<Recent>(16384);
+ std::vector<Recent> recent=std::vector<Recent>(65536);
  static bool permanent(const X86Context& c,u32 a,unsigned n){
 #if defined(__ANDROID__) && defined(CARS_AOT_ONLY)
   if(c.dispatch){
@@ -85,11 +89,17 @@ class DirectContext {
  }
  // Four choices per set keep unrelated hot paths from repeatedly
  // evicting one another. Keep tags together and validate bytes on every hit.
- static constexpr unsigned sets=4096, ways=4;
+ static constexpr unsigned sets=16384, ways=4;
  struct Tags {std::array<u32,ways> ip{};unsigned used=0,next=0;};
  std::vector<Tags> tags=std::vector<Tags>(sets);
- std::vector<Slot> cache=std::vector<Slot>(sets*ways);
- static_assert(sizeof(Slot)*sets*ways<=32*1024*1024);
+ // Allocate slabs only as the working set grows. All L1 pointers stay stable.
+ std::vector<std::unique_ptr<Slot[]>> cache=std::vector<std::unique_ptr<Slot[]>>(sets*ways/32);
+ static_assert(sizeof(Slot)*sets*ways<=96*1024*1024);
+ Slot& cached_slot(unsigned index){
+  auto& slab=cache[index/32];
+  if(!slab)slab=std::make_unique<Slot[]>(32);
+  return slab[index%32];
+ }
  // A small open-addressed directory keeps frequently reused decodes
  // independent of the associative fallback. Zero denotes an empty bucket.
  std::vector<std::uint16_t> buckets;
@@ -104,19 +114,22 @@ class DirectContext {
    const auto id=buckets[bucket(ip)];
    if(id)return startup[id-1];
   }
-  const auto set=(ip*2654435761u)>>20;
+  const auto set=(ip*2654435761u)>>18;
   auto& t=tags[set];
   for(unsigned i=0;i<t.used;++i)
-   if(t.ip[i]==ip)return cache[set*ways+i];
+   if(t.ip[i]==ip)return cached_slot(set*ways+i);
   const auto i=t.used<ways?t.used++:t.next++%ways;
   t.ip[i]=ip;
-  return cache[set*ways+i];
+  return cached_slot(set*ways+i);
  }
  bool decode(Slot& slot,u32 ip,const std::uint8_t* bytes,std::size_t size){
    if(slot.valid){
-    auto& old=recent[(slot.ip^(slot.ip>>14))&16383u];
+    auto& old=recent[(slot.ip^(slot.ip>>16))&65535u];
     if(old.entry==&slot)old={};
    }
+   return decode_one(decoder,slot,ip,bytes,size);
+ }
+ static bool decode_one(const ZydisDecoder& decoder,Slot& slot,u32 ip,const std::uint8_t* bytes,std::size_t size){
    auto& result=slot.decoded;
    slot.valid=false;
    result={};
@@ -136,6 +149,73 @@ class DirectContext {
    slot.valid=true;
    return true;
  }
+#if defined(__ANDROID__) && defined(CARS_AOT_ONLY)
+ // One producer reads only the original immutable PE span. The interpreter
+ // owns all register state, writable memory, coverage and dispatch decisions.
+ struct Lookahead {
+  static constexpr unsigned limit=32768;
+  std::span<const std::uint8_t> image;
+  u32 first;
+  std::vector<std::atomic<Slot*>> index=std::vector<std::atomic<Slot*>>(65536);
+  std::deque<Slot> saved;
+  std::mutex mutex;
+  std::condition_variable changed;
+  std::array<u32,128> queue{};
+  unsigned head=0,count=0;
+  std::atomic<bool> done{false};
+  std::atomic<unsigned> prepared{0};
+  std::uint64_t hits=0;
+  std::vector<std::uint8_t> requested;
+  std::thread worker;
+  explicit Lookahead(const Runtime::CodeRegion& r):
+    image(r.original),first(r.first),requested((image.size()+127)/128),
+    worker([this]{run();}){}
+  ~Lookahead(){
+   {std::lock_guard lock(mutex);done=true;}
+   changed.notify_one();worker.join();
+  }
+  auto& cell(u32 ip){return index[(ip*2654435761u)>>16];}
+  void offer(u32 ip){
+   const u32 off=ip-first;
+   if(off>=image.size()||requested[off/128]||done.load(std::memory_order_relaxed))return;
+   std::unique_lock lock(mutex,std::try_to_lock);
+   if(!lock||count==queue.size())return;
+   requested[off/128]=1;
+   queue[(head+count++)%queue.size()]=ip;
+   lock.unlock();changed.notify_one();
+  }
+  void run() noexcept {
+   try{
+    ZydisDecoder local{};
+    if(!ZYAN_SUCCESS(ZydisDecoderInit(&local,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32))){done=true;return;}
+    while(!done.load()&&saved.size()<limit){
+     std::unique_lock lock(mutex);
+     changed.wait(lock,[this]{return done.load()||count;});
+     if(done.load())return;
+     u32 ip=queue[head];head=(head+1)%queue.size();--count;
+     lock.unlock();
+     for(unsigned n=0;n<48&&saved.size()<limit;++n){
+      auto off=u32(ip-first);
+      if(off>=image.size())break;
+      auto& dst=cell(ip);
+      if(auto* old=dst.load(std::memory_order_relaxed);old&&old->ip==ip)break;
+      auto& slot=saved.emplace_back();
+      if(!decode_one(local,slot,ip,image.data()+off,std::min<std::size_t>(15,image.size()-off))){
+       saved.pop_back();break;
+      }
+      const auto& ins=slot.decoded.ins;
+      dst.store(&slot,std::memory_order_release);
+      ip+=ins.length;
+      if(ins.meta.category==ZYDIS_CATEGORY_RET||ins.meta.category==ZYDIS_CATEGORY_UNCOND_BR)break;
+     }
+     prepared.store(unsigned(saved.size()),std::memory_order_relaxed);
+    }
+   }catch(...){/* Allocation failure leaves already published slots valid. */}
+   done=true;
+  }
+ };
+ std::unique_ptr<Lookahead> ahead;
+#endif
  struct Register {u32* ptr;unsigned shift,width;};
  static Register reg(X86Context& c,ZydisRegister id) {
   static constexpr u32 X86Context::*p[]={&X86Context::eax,&X86Context::ecx,&X86Context::edx,&X86Context::ebx,&X86Context::esp,&X86Context::ebp,&X86Context::esi,&X86Context::edi};
@@ -386,6 +466,12 @@ public:
    code_limit=std::max<std::uint64_t>(code_limit,region.end);
   if(!ZYAN_SUCCESS(ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32)))
    throw std::runtime_error("Cannot initialize x86 decoder");
+#if defined(__ANDROID__) && defined(CARS_AOT_ONLY)
+  for(const auto& r:rt.code_regions)if(!r.writable&&r.name==".text"&&!r.original.empty()){
+   try{ahead=std::make_unique<Lookahead>(r);}catch(const std::exception&){}
+   break;
+  }
+#endif
  }
  // Only file-backed bytes may be decoded ahead of entry. Dynamic code
  // stays interpreted and all slots remain subject to the live-byte check.
@@ -709,8 +795,27 @@ private:
      std::memcmp(bytes,slot.bytes.data(),result.ins.length)==0){
    ++decode_hits;
   }else{
+#if defined(__ANDROID__) && defined(CARS_AOT_ONLY)
+   ++decode_misses;
+   bool supplied=false;
+   if(ahead&&!region->writable){
+    auto* ready=ahead->cell(ip).load(std::memory_order_acquire);
+    if(ready&&ready->ip==ip&&ready->decoded.ins.length<=size&&same_bytes(*ready,bytes)){
+     if(slot.valid){
+      auto& old=recent[(slot.ip^(slot.ip>>16))&65535u];
+      if(old.entry==&slot)old={};
+     }
+     slot=*ready;++ahead->hits;supplied=true;
+    }
+   }
+   if(!supplied&&!decode(slot,ip,bytes,size))
+#else
    if(!decode(slot,ip,bytes,size))
+#endif
     x86_trap(c,ip,"direct context: invalid/truncated instruction");
+#if defined(__ANDROID__) && defined(CARS_AOT_ONLY)
+   if(ahead&&!region->writable)ahead->offer(ip+slot.decoded.ins.length);
+#endif
   }
   slot.visited=true;
   const auto& ins=result.ins;
@@ -743,19 +848,51 @@ private:
   }
   return &slot;
  }
+ std::uint64_t transforms=0,copied=0,decode_misses=0,next_progress=0,next_report=33554432;
+#if defined(__ANDROID__) && defined(CARS_SOFTFLOAT) && __has_include("cars_groups.inc")
+ // Optional private grouping metadata. Never admit writable or patched
+ // instructions, interior handlers or ranges that cross an execution boundary.
+ template<std::size_t N>
+ bool matches_group(X86Context& c,u32 ip,const std::uint8_t (&expected)[N]){
+  if(!rt.mapped||!rt.mapped(ip,N)||std::memcmp(rt.base+ip,expected,N))return false;
+  if(c.block_end>=ip&&c.block_end-ip<N)return false;
+  for(const auto& r:rt.code_regions){
+   if(r.writable||r.name!=".text"||ip<r.first||std::uint64_t(ip)+N>r.end)continue;
+   const auto offset=ip-r.first;
+   if(offset+N>r.original.size()||std::memcmp(r.original.data()+offset,expected,N))return false;
+   for(unsigned i=0;i<N;++i)if(cars_lookup(c,ip+i))return false;
+   return true;
+  }
+  return false;
+ }
+#include "cars_groups.inc"
+#endif
 public:
  void step(X86Context& c,u32 ip,bool aot_gap=false){
   const auto from=c.eip_atual;
   c.eip_atual=ip;
-  if((instructions & 0xfffffu)==0 && rt.window){
+  if(instructions>=next_progress && rt.window){
+   next_progress=instructions+1048576;
    rt.window->load_progress(instructions,decode_hits);
 #ifdef __ANDROID__
-   if(instructions&&!(instructions&0x1ffffffu))
+   if(instructions>=next_report){
+    next_report=instructions+33554432;
     std::fprintf(stderr,"[CPU] interpreted=%llu l1_hits=%llu decode_hits=%llu compact=%llu\n",
        (unsigned long long)instructions,(unsigned long long)recent_hits,(unsigned long long)decode_hits,(unsigned long long)compact_hits);
+   }
+#if defined(CARS_AOT_ONLY)
+   std::fprintf(stderr,"[WORK] frame=%u interpreted=%llu unique=%zu decodes=%llu prepared=%u reused=%llu transforms=%llu copy_bytes=%llu\n",
+    rt.presents,(unsigned long long)instructions,seen.size(),
+    (unsigned long long)(decode_misses),
+    ahead?ahead->prepared.load():0,(unsigned long long)(ahead?ahead->hits:0),
+    (unsigned long long)transforms,(unsigned long long)copied);
+#endif
 #endif
   }
-  auto& line=recent[(ip^(ip>>14))&16383u];
+#if defined(__ANDROID__) && defined(CARS_SOFTFLOAT) && __has_include("cars_groups.inc")
+  if(!aot_gap&&grouped(c,ip))return;
+#endif
+  auto& line=recent[(ip^(ip>>16))&65535u];
   Slot* cached=line.entry;
   // Only a successful slow admission of permanent bytes populates L1.
   // Writable code is compared against live memory on every execution too.
