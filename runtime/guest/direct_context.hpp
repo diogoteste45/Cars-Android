@@ -2,7 +2,7 @@
 // Initial direct-context integer instruction coverage. This is NOT yet a
 // universal x86 interpreter. No JIT, generated code, Unicorn or protection
 // bypass. Read-only code is verified against the PE. Writable executable
-// regions are decoded from guest memory without saving or recompiling bytes.
+// regions are interpreted from live memory. No persistent instruction cache.
 #include "hle.hpp"
 #include "missing_collector.hpp"
 #include "visited_addresses.hpp"
@@ -25,7 +25,7 @@ class DirectContext {
  using Op=ZydisDecodedOperand;
  using Ins=ZydisDecodedInstruction;
  // Decoded operands only, never register values or effective addresses.
- // Writable regions always use a fresh decode from live guest memory.
+ // Recheck mapped live bytes on every writable-region dispatch.
  struct Decoded {
   Ins ins;
   Op ops[ZYDIS_MAX_OPERAND_COUNT];
@@ -395,13 +395,13 @@ public:
   const auto& name=region==rt.code_regions.end()?outside:region->name;
   auto& slot=cache[(ip^(ip>>12)) % cache.size()];
   const bool known=slot.valid && slot.ip==ip;
-  if(!known&&seen.mark(ip)&&log){*log<<from<<'\t'<<ip<<'\t'<<name<<'\n';log->flush();}
+  if(!known&&seen.mark(ip)&&log){*log<<from<<'\t'<<ip<<'\t'<<name<<'\n';if((seen.size()&1023)==0)log->flush();}
   if(region==rt.code_regions.end()||(!region->writable&&region->name!=".text"))
    x86_trap(c,ip,"direct context: target outside admitted executable regions");
   const auto offset=std::size_t(ip-region->first);
   if(!region->writable&&offset>=region->original.size())
    x86_trap(c,ip,"direct context: no file-backed instruction");
-  Decoded live;
+  if((instructions & 0xfffffu)==0 && rt.window)rt.window->load_progress(instructions,decode_hits);
   auto size=std::min<std::size_t>(15,region->end-ip);
   const auto* bytes=rt.base+ip;
   if(region->writable){
@@ -410,21 +410,19 @@ public:
    size=std::min(size,region->original.size()-offset);
    bytes=region->original.data()+offset;
   }
-  auto& result=region->writable ? live : slot.decoded;
-  if(!region->writable && known && result.ins.length<=size &&
+  auto& result=slot.decoded;
+  if(known && result.ins.length<=size &&
      std::memcmp(bytes,slot.bytes.data(),result.ins.length)==0){
    ++decode_hits;
   }else{
-   if(!region->writable)slot.valid=false;
+   slot.valid=false;
    result={};
    if(!size||!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes,size,&result.ins,result.ops)))
     x86_trap(c,ip,"direct context: invalid/truncated instruction");
    result.supported=cars::direct::supported(result.ins,result.ops);
-   if(!region->writable){
-    std::memcpy(slot.bytes.data(),bytes,result.ins.length);
-    slot.ip=ip;
-    slot.valid=true;
-   }
+   std::memcpy(slot.bytes.data(),bytes,result.ins.length);
+   slot.ip=ip;
+   slot.valid=true;
   }
   const auto& ins=result.ins;
   const auto& ops=result.ops;

@@ -37,6 +37,8 @@ struct WindowBackend {                                // única fronteira com SD
     virtual void* create(const char* title, int x, int y, int w, int h) = 0;  // HWND nativo do DXVK Native
     virtual void pump() = 0;
     virtual void presented() {}
+    virtual void load_progress(std::uint64_t, std::uint64_t) {}
+    virtual void archive_opened(bool) {}
     virtual void read_keyboard(std::array<std::uint8_t,256>&,std::array<std::uint8_t,256>&) {}
     virtual int stop_reason() const { return 0; }
     virtual u32 frame_interval_ms() const { return 0; }
@@ -145,6 +147,10 @@ struct Runtime {
     struct FindCursor {std::vector<std::filesystem::path> paths;std::size_t next=0;};
     std::map<u32,FindCursor> find_handles;
     std::map<u32,std::shared_ptr<int>> file_handles;
+    // One read-only descriptor per archive for the lifetime of this game.
+    // Each CreateFile gets an independent cursor; DuplicateHandle shares it.
+    std::map<std::pair<std::filesystem::path,std::string>,std::shared_ptr<int>> archives;
+    std::map<u32,std::shared_ptr<std::int64_t>> archive_positions;
     std::set<u32> overlapped_handles;
     struct IoCompletion {u32 handle,overlap,callback,error,bytes;};
     std::map<u32,std::vector<IoCompletion>> io_completions;

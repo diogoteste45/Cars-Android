@@ -1172,6 +1172,18 @@ void create_file(X86Context& c,std::uint8_t* b,bool wide){
     const bool write=access&0x40000000u,read=access&0x80000000u;
     if((creation==2||creation==5)&&!write)return file_fail(c,b,5,7,0xffffffffu);
     const auto requested=file_name(b,a,wide);
+    const bool archive=read&&!write&&creation==3&&!(attrs&0x40000000u)&&
+        requested.size()>=4&&lower(requested.substr(requested.size()-4))==".pak";
+    const auto key=std::make_pair(rt().game_cwd,requested);
+    if(archive){
+        if(auto found=rt().archives.find(key);found!=rt().archives.end()){
+            const auto handle=rt().next_file_handle++;
+            rt().file_handles.emplace(handle,found->second);
+            rt().archive_positions.emplace(handle,std::make_shared<std::int64_t>(0));
+            if(rt().window)rt().window->archive_opened(true);
+            return ret(c,b,handle,7);
+        }
+    }else if(write||creation!=3)rt().archives.clear();
     // Resolve the parent for OPEN_EXISTING too, so a missing leaf yields ERROR_FILE_NOT_FOUND.
     const auto path=resolve_guest_path(requested,true);
     if(rt().trace)std::cerr<<"[FILE] CreateFile "<<requested<<" access=0x"<<std::hex<<access<<std::dec<<" creation="<<creation<<"\n";
@@ -1186,6 +1198,11 @@ void create_file(X86Context& c,std::uint8_t* b,bool wide){
     struct stat after{};if(fstat(fd,&after)!=0||!S_ISREG(after.st_mode)){close(fd);return file_fail(c,b,5,7,0xffffffffu);}
     const auto handle=rt().next_file_handle++;
     rt().file_handles.emplace(handle,std::shared_ptr<int>(new int(fd),[](int* f){close(*f);delete f;}));
+    if(archive && rt().archives.size()<16){
+        rt().archives.emplace(key,rt().file_handles.at(handle));
+        rt().archive_positions.emplace(handle,std::make_shared<std::int64_t>(0));
+        if(rt().window)rt().window->archive_opened(false);
+    }
     if(attrs&0x40000000u)rt().overlapped_handles.insert(handle);
     if(creation==2||creation==4)cars_store32(b,cars_fs_base(c)+0x34,existed?183:0);
     ret(c,b,handle,7);
@@ -1194,7 +1211,7 @@ void CreateFileA(X86Context& c,std::uint8_t* b){create_file(c,b,false);}
 void CreateFileW(X86Context& c,std::uint8_t* b){create_file(c,b,true);}
 void CloseHandle(X86Context& c,std::uint8_t* b){
     const auto h=arg(c,b,0);
-    if(rt().file_handles.erase(h)){rt().overlapped_handles.erase(h);return ret(c,b,1,1);}
+    if(rt().file_handles.erase(h)){rt().archive_positions.erase(h);rt().overlapped_handles.erase(h);return ret(c,b,1,1);}
     if(rt().mapping_handles.erase(h))return ret(c,b,1,1);
     std::lock_guard lock(rt().sync_mutex);
     if(rt().sync_handles.erase(h))return ret(c,b,1,1);
@@ -1206,7 +1223,17 @@ void file_io(X86Context& c,std::uint8_t* b,bool writing){
     cars_store32(b,done,0);
     if(fd<0)return file_fail(c,b,6,5);
     if(overlap||rt().overlapped_handles.contains(arg(c,b,0))||!valid_buffer(data,n)||n>0x7fffffffu)return file_fail(c,b,87,5);
-    ssize_t count;do{count=writing?write(fd,b+data,n):read(fd,b+data,n);}while(count<0&&errno==EINTR);
+    ssize_t count;
+    const auto cursor=rt().archive_positions.find(arg(c,b,0));
+    if(cursor!=rt().archive_positions.end()){
+        if(writing)return file_fail(c,b,5,5);
+        auto& pos=*cursor->second;
+        if(pos>std::numeric_limits<std::int64_t>::max()-n)return file_fail(c,b,87,5);
+        do{count=pread(fd,b+data,n,pos);}while(count<0&&errno==EINTR);
+        if(count>0)pos+=count;
+    }else{
+        do{count=writing?write(fd,b+data,n):read(fd,b+data,n);}while(count<0&&errno==EINTR);
+    }
     if(count<0)return file_fail(c,b,file_error(errno),5);
     cars_store32(b,done,u32(count));ret(c,b,1,5);
 }
@@ -1225,7 +1252,19 @@ void SetFilePointer(X86Context& c,std::uint8_t* b){
     if(fd<0)return file_fail(c,b,6,4,0xffffffffu);
     if(mode>2||(hi&&!valid_buffer(hi,4)))return file_fail(c,b,87,4,0xffffffffu);
     const auto offset=hi?std::bit_cast<std::int64_t>((std::uint64_t(cars_load32(b,hi))<<32)|lo):std::int64_t(std::bit_cast<std::int32_t>(lo));
-    const auto result=lseek(fd,offset,mode==0?SEEK_SET:mode==1?SEEK_CUR:SEEK_END);
+    std::int64_t result;
+    if(auto cursor=rt().archive_positions.find(arg(c,b,0));cursor!=rt().archive_positions.end()){
+        std::int64_t base=mode==1?*cursor->second:0;
+        if(mode==2){
+            struct stat st{};
+            if(fstat(fd,&st))return file_fail(c,b,file_error(errno),4,0xffffffffu);
+            base=st.st_size;
+        }
+        if(offset < -base)return file_fail(c,b,131,4,0xffffffffu);
+        if(offset > std::numeric_limits<std::int64_t>::max()-base)return file_fail(c,b,87,4,0xffffffffu);
+        result=base+offset;
+        *cursor->second=result;
+    }else result=lseek(fd,offset,mode==0?SEEK_SET:mode==1?SEEK_CUR:SEEK_END);
     if(result<0)return file_fail(c,b,errno==EINVAL?131:file_error(errno),4,0xffffffffu);
     if(hi)cars_store32(b,hi,u32(std::uint64_t(result)>>32));
     cars_store32(b,cars_fs_base(c)+0x34,0);ret(c,b,u32(result),4);
@@ -1732,7 +1771,9 @@ void DuplicateHandle(X86Context& c,std::uint8_t* b){
     if(auto f=rt().file_handles.find(source);f!=rt().file_handles.end()){
         result=rt().next_file_handle++;rt().file_handles.emplace(result,f->second);
         if(rt().overlapped_handles.contains(source))rt().overlapped_handles.insert(result);
-        if(flags&1){rt().overlapped_handles.erase(source);rt().file_handles.erase(f);}
+        if(auto pos=rt().archive_positions.find(source);pos!=rt().archive_positions.end())
+            rt().archive_positions.emplace(result,pos->second);
+        if(flags&1){rt().archive_positions.erase(source);rt().overlapped_handles.erase(source);rt().file_handles.erase(f);}
     }else{
         std::lock_guard lock(rt().sync_mutex);
         auto it=rt().sync_handles.find(source);

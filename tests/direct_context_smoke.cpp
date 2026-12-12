@@ -62,6 +62,11 @@ int main(){try{
  std::copy(std::begin(live),std::end(live),mem.begin()+entry);
  direct.step(c,entry);
  if(c.eax!=42||c.eip_atual!=entry+5)throw std::runtime_error("dynamic bytes ignored");
+ const auto before_live=direct.decode_hits;
+ c.eax=0;
+ direct.step(c,entry);
+ if(c.eax!=42||direct.decode_hits!=before_live+1)
+  throw std::runtime_error("unchanged live instruction was not reused");
  const auto hits=direct.decode_hits;
  mem[entry+1]=77;
  direct.step(c,entry);
