@@ -235,6 +235,29 @@ int main() {
     auto invoke = [&](u32 self, unsigned slot, std::initializer_list<u32> args) {
         return call_stdcall(c, b, cars_load32(b, cars_load32(b, self) + 4 * slot), args, RET);
     };
+    CHECK(invoke(dev, 18, {dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, outp}) == D3D_OK);
+    const u32 surface = cars_load32(b, outp);
+    const u32 locked_rect = mode;
+    CHECK(invoke(surface, 13, {surface, locked_rect, 0, D3DLOCK_DISCARD}) == D3D_OK);
+    CHECK(cars_load32(b, locked_rect) == 32);
+    const u32 pixels = cars_load32(b, locked_rect + 4);
+    CHECK(cars_load32(b, pixels) == 0);
+    cars_store32(b, pixels, 0x12345678);
+
+    // A rejected nested lock must clear the output without losing the first lock.
+    CHECK(invoke(surface, 13, {surface, locked_rect, 0, 0}) ==
+          static_cast<u32>(D3DERR_INVALIDCALL));
+    CHECK(cars_load32(b, locked_rect) == 0 && cars_load32(b, locked_rect + 4) == 0);
+    CHECK(invoke(surface, 14, {surface}) == D3D_OK);
+    CHECK(invoke(surface, 13, {surface, locked_rect, 0, D3DLOCK_READONLY}) == D3D_OK);
+    CHECK(cars_load32(b, cars_load32(b, locked_rect + 4)) == 0x12345678);
+    cars_store32(b, cars_load32(b, locked_rect + 4), 0);
+    CHECK(invoke(surface, 14, {surface}) == D3D_OK);
+    CHECK(invoke(surface, 13, {surface, locked_rect, 0, D3DLOCK_READONLY}) == D3D_OK);
+    CHECK(cars_load32(b, cars_load32(b, locked_rect + 4)) == 0x12345678);
+    CHECK(invoke(surface, 14, {surface}) == D3D_OK);
+    CHECK(invoke(surface, 2, {surface}) == 0);
+
     CHECK(invoke(dev, 26, {dev, 128, D3DUSAGE_DYNAMIC, 0x44, D3DPOOL_DEFAULT, outp, 0}) == D3D_OK);
     const u32 vb = cars_load32(b, outp);
     const u32 rejected = static_cast<u32>(D3DERR_INVALIDCALL);

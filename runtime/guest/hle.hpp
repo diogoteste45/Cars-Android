@@ -72,6 +72,7 @@ struct ComObject {
     u32 lock_offset = 0, lock_size = 0, lock_flags = 0;
     u32 index_buffer = 0;
     void* locked_native = nullptr;
+    std::chrono::steady_clock::time_point lock_started{};
     u32 locked_pitch=0, locked_level=0, shadow_capacity=0;
 };
 

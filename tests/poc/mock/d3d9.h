@@ -12,6 +12,7 @@ typedef void* HWND; typedef DWORD D3DCOLOR;
 #define D3DERR_INVALIDCALL ((HRESULT)0x8876086CL)
 #define D3DCLEAR_TARGET 1
 #define D3DLOCK_READONLY 0x10
+inline constexpr HRESULT E_OUTOFMEMORY = static_cast<HRESULT>(0x8007000Eu);
 struct RECT { LONG left, top, right, bottom; };
 typedef RECT D3DRECT_;
 struct D3DRECT { LONG x1, y1, x2, y2; };
@@ -48,9 +49,14 @@ struct D3DPRESENT_PARAMETERS {
     BOOL Windowed; BOOL EnableAutoDepthStencil; D3DFORMAT AutoDepthStencilFormat; DWORD Flags;
     UINT FullScreen_RefreshRateInHz; UINT PresentationInterval;
 };
-struct D3DSURFACE_DESC { D3DFORMAT Format; UINT Width, Height; };
+struct D3DSURFACE_DESC { D3DFORMAT Format; UINT Width, Height; DWORD Usage; D3DPOOL Pool; };
 struct D3DLOCKED_RECT { int Pitch; void* pBits; };
 struct IUnknown { virtual HRESULT QueryInterface(const void*, void**) = 0; virtual ULONG AddRef() = 0; virtual ULONG Release() = 0; };
+struct IDirect3DTexture9 : IUnknown {
+    virtual HRESULT GetLevelDesc(UINT, D3DSURFACE_DESC*) = 0;
+    virtual HRESULT LockRect(UINT, D3DLOCKED_RECT*, const RECT*, DWORD) = 0;
+    virtual HRESULT UnlockRect(UINT) = 0;
+};
 struct IDirect3DSurface9 : IUnknown {
     virtual HRESULT GetDesc(D3DSURFACE_DESC*) = 0; virtual HRESULT LockRect(D3DLOCKED_RECT*, const RECT*, DWORD) = 0; virtual HRESULT UnlockRect() = 0;
 };
