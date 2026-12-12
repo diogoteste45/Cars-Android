@@ -95,13 +95,16 @@ public class ProbeActivity extends Activity {
     }
     private static int buttonMask(int key) {
         switch (key) {
-            case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_BUTTON_R2: return 1;
-            case KeyEvent.KEYCODE_DPAD_DOWN: case KeyEvent.KEYCODE_BUTTON_L2: return 2;
+            case KeyEvent.KEYCODE_DPAD_UP: return 1;
+            case KeyEvent.KEYCODE_BUTTON_R2: return 1024;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return 2;
+            case KeyEvent.KEYCODE_BUTTON_L2: return 16;
             case KeyEvent.KEYCODE_DPAD_LEFT: return 4;
             case KeyEvent.KEYCODE_DPAD_RIGHT: return 8;
-            case KeyEvent.KEYCODE_BUTTON_R1: return 16;
+            case KeyEvent.KEYCODE_BUTTON_R1: return 2048;
             case KeyEvent.KEYCODE_BUTTON_X: return 32;
-            case KeyEvent.KEYCODE_BUTTON_Y: case KeyEvent.KEYCODE_BUTTON_L1: return 64;
+            case KeyEvent.KEYCODE_BUTTON_Y: return 64;
+            case KeyEvent.KEYCODE_BUTTON_L1: return 4096;
             case KeyEvent.KEYCODE_BUTTON_A: case KeyEvent.KEYCODE_BUTTON_START: return 128;
             case KeyEvent.KEYCODE_BUTTON_B: return 256;
             case KeyEvent.KEYCODE_BUTTON_SELECT: return 512;
@@ -112,7 +115,7 @@ public class ProbeActivity extends Activity {
         int bit = buttonMask(event.getKeyCode());
         if (!started || finished || bit == 0 || !event.isFromSource(InputDevice.SOURCE_GAMEPAD)
                 || event.getAction() == KeyEvent.ACTION_MULTIPLE) return super.dispatchKeyEvent(event);
-        // Aliases (e.g. R2 and D-pad up) can be held independently.
+        // Aliases (e.g. A and Start) can be held independently.
         if (event.getAction() == KeyEvent.ACTION_DOWN) pressed.put(event.getKeyCode(), true);
         else pressed.delete(event.getKeyCode());
         buttons = 0;
@@ -129,8 +132,10 @@ public class ProbeActivity extends Activity {
         float rt = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS));
         float lt = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE));
         axes = 0;
-        if (hatY < -0.5f || rt > 0.125f) axes |= 1;
-        if (hatY > 0.5f || lt > 0.125f) axes |= 2;
+        if (hatY < -0.5f) axes |= 1;
+        if (hatY > 0.5f) axes |= 2;
+        if (rt > 0.125f) axes |= 1024;
+        if (lt > 0.125f) axes |= 16;
         if (hatX < -0.5f || x < -0.30f) axes |= 4;
         if (hatX > 0.5f || x > 0.30f) axes |= 8;
         publishInput();
@@ -152,10 +157,10 @@ public class ProbeActivity extends Activity {
     // It supports simultaneous pointers (steering plus accelerator/brake).
     private final class Pad extends View{
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        final float[] x={.17f,.17f,.10f,.24f,.12f,.85f,.74f,.85f,.95f,.50f,.61f,.85f};
-        final float[] y={.56f,.84f,.70f,.70f,.25f,.24f,.69f,.86f,.69f,.11f,.11f,.52f};
-        final String[] label={"▲","▼","◀","▶","LT","RB","X","A","B","☰","VIEW","Y"};
-        final int[] bits={1,2,4,8,2,16,32,128,256,128,512,64};
+        final float[] x={.17f,.17f,.10f,.24f,.12f,.85f,.74f,.85f,.95f,.50f,.61f,.85f,.73f};
+        final float[] y={.56f,.84f,.70f,.70f,.25f,.24f,.69f,.86f,.69f,.11f,.11f,.52f,.24f};
+        final String[] label={"▲","▼","◀","▶","LT","RB","X","A","B","☰","VIEW","Y","LB"};
+        final int[] bits={1,2,4,8,16,2048,32,128,256,128,512,64,4096};
         int mask=0;
         Pad(){super(ProbeActivity.this);setFocusable(false);}
         float radius(){return getHeight()*.087f;}
@@ -169,13 +174,13 @@ public class ProbeActivity extends Activity {
                 paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(1.5f));paint.setColor(0xaaffffff);c.drawCircle(px,py,r,paint);paint.setStyle(Paint.Style.FILL);
                 paint.setColor(0xffeeeeee);paint.setTextSize(r*.8f);paint.setTextAlign(Paint.Align.CENTER);c.drawText(label[i],px,py-(paint.ascent()+paint.descent())/2,paint);
             }
-            // RT shares the up arrow with the hardware trigger.
-            float px=w*.95f,py=h*.42f;paint.setColor((mask&1)!=0?0xcc62b44c:0x99222930);c.drawRoundRect(px-r,py-r,px+r,py+r,r*.5f,r*.5f,paint);
+            // Preset 1 uses Space for gas. Up and Down remain independent.
+            float px=w*.95f,py=h*.42f;paint.setColor((mask&1024)!=0?0xcc62b44c:0x99222930);c.drawRoundRect(px-r,py-r,px+r,py+r,r*.5f,r*.5f,paint);
             paint.setColor(0xffeeeeee);paint.setTextSize(r*.75f);c.drawText("RT",px,py-(paint.ascent()+paint.descent())/2,paint);
         }
         int hit(float px,float py){
             float w=getWidth(),h=getHeight(),r=radius()*1.25f;
-            if(Math.abs(px-w*.95f)<r&&Math.abs(py-h*.42f)<r)return 1;
+            if(Math.abs(px-w*.95f)<r&&Math.abs(py-h*.42f)<r)return 1024;
             if(Math.hypot(px-w*.17f,py-h*.70f)<h*.22f){
                 float dx=px-w*.17f,dy=py-h*.70f;int m=0;
                 if(dx>h*.045f)m|=8;if(dx< -h*.045f)m|=4;

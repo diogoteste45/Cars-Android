@@ -80,6 +80,7 @@ struct Sdl2Window final : WindowBackend {
             {SDL_SCANCODE_RIGHT,0xcd,0x27}, {SDL_SCANCODE_DOWN,0xd0,0x28},
             {SDL_SCANCODE_W,0x11,'W'}, {SDL_SCANCODE_A,0x1e,'A'},
             {SDL_SCANCODE_S,0x1f,'S'}, {SDL_SCANCODE_D,0x20,'D'},
+            {SDL_SCANCODE_C,0x2e,'C'}, {SDL_SCANCODE_LSHIFT,0x2a,0x10},
             {SDL_SCANCODE_TAB,0x0f,0x09}, {SDL_SCANCODE_BACKSPACE,0x0e,0x08},
         };
         pump();
@@ -99,10 +100,13 @@ struct Sdl2Window final : WindowBackend {
             if (button(SDL_CONTROLLER_BUTTON_B)) mask |= pad::B;
             if (button(SDL_CONTROLLER_BUTTON_DPAD_LEFT) || axis(SDL_CONTROLLER_AXIS_LEFTX) < -deadzone) mask |= pad::Left;
             if (button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || axis(SDL_CONTROLLER_AXIS_LEFTX) > deadzone) mask |= pad::Right;
-            if (button(SDL_CONTROLLER_BUTTON_DPAD_UP) || axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 4096) mask |= pad::Up;
-            if (button(SDL_CONTROLLER_BUTTON_DPAD_DOWN) || axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 4096) mask |= pad::Down;
+            if (button(SDL_CONTROLLER_BUTTON_DPAD_UP)) mask |= pad::Up;
+            if (button(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) mask |= pad::Down;
+            if (axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 4096) mask |= pad::RT;
+            if (axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 4096) mask |= pad::LT;
+            if (button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) mask |= pad::LB;
             if (button(SDL_CONTROLLER_BUTTON_X)) mask |= pad::X;
-            if (button(SDL_CONTROLLER_BUTTON_Y) || button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) mask |= pad::Y;
+            if (button(SDL_CONTROLLER_BUTTON_Y)) mask |= pad::Y;
             if (button(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) mask |= pad::RB;
             if (button(SDL_CONTROLLER_BUTTON_BACK)) mask |= pad::View;
             pad::apply(mask, directinput, win32);
