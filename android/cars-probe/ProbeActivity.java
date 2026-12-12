@@ -6,6 +6,9 @@ import android.os.Bundle;
 import android.view.Surface;
 import android.view.View;
 import android.view.MotionEvent;
+import android.view.KeyEvent;
+import android.view.InputDevice;
+import android.hardware.input.InputManager;
 import android.view.Gravity;
 import android.graphics.*;
 import android.os.Handler;
@@ -68,6 +71,67 @@ public class ProbeActivity extends Activity {
     }
     private native boolean prepareRun();
     private native void setInput(int mask);
+    private Pad pad;
+    private int buttons, axes;
+    private final InputManager.InputDeviceListener devices = new InputManager.InputDeviceListener() {
+        public void onInputDeviceAdded(int id) {}
+        public void onInputDeviceChanged(int id) {}
+        public void onInputDeviceRemoved(int id) {
+            buttons = axes = 0;
+            publishInput();
+        }
+    };
+    private void publishInput() {
+        setInput(buttons | axes | (pad == null ? 0 : pad.mask));
+    }
+    private void clearInput() {
+        buttons = axes = 0;
+        if (pad != null) {
+            pad.mask = 0;
+            pad.invalidate();
+        }
+        setInput(0);
+    }
+    private static int buttonMask(int key) {
+        switch (key) {
+            case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_BUTTON_R2: return 1;
+            case KeyEvent.KEYCODE_DPAD_DOWN: case KeyEvent.KEYCODE_BUTTON_L2: return 2;
+            case KeyEvent.KEYCODE_DPAD_LEFT: return 4;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return 8;
+            case KeyEvent.KEYCODE_BUTTON_R1: return 16;
+            case KeyEvent.KEYCODE_BUTTON_X: return 32;
+            case KeyEvent.KEYCODE_BUTTON_Y: case KeyEvent.KEYCODE_BUTTON_L1: return 64;
+            case KeyEvent.KEYCODE_BUTTON_A: case KeyEvent.KEYCODE_BUTTON_START: return 128;
+            case KeyEvent.KEYCODE_BUTTON_B: return 256;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: return 512;
+            default: return 0;
+        }
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        int bit = buttonMask(event.getKeyCode());
+        if (!started || finished || bit == 0 || !event.isFromSource(InputDevice.SOURCE_GAMEPAD)
+                || event.getAction() == KeyEvent.ACTION_MULTIPLE) return super.dispatchKeyEvent(event);
+        if (event.getAction() == KeyEvent.ACTION_DOWN) buttons |= bit;
+        else buttons &= ~bit;
+        publishInput();
+        return true;
+    }
+    @Override public boolean onGenericMotionEvent(MotionEvent event) {
+        if (!started || finished || !event.isFromSource(InputDevice.SOURCE_JOYSTICK))
+            return super.onGenericMotionEvent(event);
+        float x = event.getAxisValue(MotionEvent.AXIS_X);
+        float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+        float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+        float rt = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS));
+        float lt = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE));
+        axes = 0;
+        if (hatY < -0.5f || rt > 0.125f) axes |= 1;
+        if (hatY > 0.5f || lt > 0.125f) axes |= 2;
+        if (hatX < -0.5f || x < -0.30f) axes |= 4;
+        if (hatX > 0.5f || x > 0.30f) axes |= 8;
+        publishInput();
+        return true;
+    }
     private native void setThermal(int status);
     private native void setBackground(boolean background);
     private native long frameCount();
@@ -79,7 +143,7 @@ public class ProbeActivity extends Activity {
         p.layoutInDisplayCutoutMode=android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         getWindow().setAttributes(p);
     }
-    @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)immersive();else setInput(0);}
+    @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)immersive();else clearInput();}
     // Xbox-style touch overlay maps to the game's PC DirectInput keyboard.
     // It supports simultaneous pointers (steering plus accelerator/brake).
     private final class Pad extends View{
@@ -121,7 +185,7 @@ public class ProbeActivity extends Activity {
             if(action!=MotionEvent.ACTION_CANCEL&&action!=MotionEvent.ACTION_UP){
                 for(int i=0;i<e.getPointerCount();i++)if(action!=MotionEvent.ACTION_POINTER_UP||i!=e.getActionIndex())m|=hit(e.getX(i),e.getY(i));
             }
-            if(m!=mask){mask=m;setInput(m);invalidate();}
+            if(m!=mask){mask=m;publishInput();invalidate();}
             return true;
         }
     }
@@ -136,9 +200,9 @@ public class ProbeActivity extends Activity {
         startActivityForResult(i,28);
     }
     @Override protected void onResume(){super.onResume();setBackground(false);immersive();}
-    @Override protected void onPause(){setInput(0);super.onPause();}
+    @Override protected void onPause(){clearInput();super.onPause();}
     @Override protected void onStop(){
-        setInput(0);
+        clearInput();
         if(started&&!finished){
             if(isFinishing())requestStop(21);
             else setBackground(true);
@@ -148,6 +212,7 @@ public class ProbeActivity extends Activity {
     @Override protected void onDestroy(){
         if(started&&!finished)requestStop(25);
         if(power!=null&&thermalListener!=null)power.removeThermalStatusListener(thermalListener);
+        getSystemService(InputManager.class).unregisterInputDeviceListener(devices);
         super.onDestroy();
         // This activity runs in the dedicated :cars process. On leaving a
         // finished session, discard cached Vulkan linker namespaces/ICDs.
@@ -200,7 +265,8 @@ public class ProbeActivity extends Activity {
         // Smaller internal framebuffer; Android scales the surface to fill the screen.
         surface.getHolder().setFixedSize(960,540);
         panel.addView(surface,new FrameLayout.LayoutParams(-1,-1));
-        Pad pad=new Pad();panel.addView(pad,new FrameLayout.LayoutParams(-1,-1));
+        getSystemService(InputManager.class).registerInputDeviceListener(devices,ui);
+        pad=new Pad();panel.addView(pad,new FrameLayout.LayoutParams(-1,-1));
         TextView fps=new TextView(this);fps.setTextColor(0xffb8ff90);fps.setTextSize(13);fps.setPadding(dp(8),dp(4),dp(8),dp(4));fps.setBackgroundColor(0x99000000);
         FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);fp.setMargins(dp(12),dp(8),0,0);panel.addView(fps,fp);
         TextView text=new TextView(this);text.setTextColor(0xffffffff);text.setTextSize(12);text.setBackgroundColor(0x99000000);text.setPadding(dp(8),dp(4),dp(8),dp(4));text.setMaxLines(3);
@@ -264,7 +330,7 @@ public class ProbeActivity extends Activity {
                 getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if(isDestroyed()){android.os.Process.killProcess(android.os.Process.myPid());return;}
                 if(isFinishing())return;
-                setInput(0);pad.setVisibility(View.GONE);text.setText(resultSummary(report));share.setText("Exportar ZIP");share.setEnabled(true);
+                clearInput();pad.setVisibility(View.GONE);text.setText(resultSummary(report));share.setText("Exportar ZIP");share.setEnabled(true);
                 if(report.contains("GUEST-ERROR:")){
                     new android.app.AlertDialog.Builder(ProbeActivity.this)
                         .setTitle("Instrução do jogo ainda não suportada")

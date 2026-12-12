@@ -9,6 +9,20 @@
 namespace cars::hle {
 namespace {
 struct Sdl2Window final : WindowBackend {
+    SDL_GameController* controller = nullptr;
+
+    void connect_controller() {
+        if (controller || !SDL_WasInit(SDL_INIT_GAMECONTROLLER)) return;
+        for (int index = 0; index < SDL_NumJoysticks(); ++index) {
+            if (!SDL_IsGameController(index)) continue;
+            controller = SDL_GameControllerOpen(index);
+            if (controller) {
+                std::cerr << "[INPUT] SDL controller connected\n";
+                return;
+            }
+        }
+    }
+
     Sdl2Window() {
         if (SDL_Init(SDL_INIT_VIDEO) != 0) throw std::runtime_error(std::string("SDL_Init: ") + SDL_GetError());
         if (SDL_Vulkan_LoadLibrary(nullptr) != 0) {
@@ -23,6 +37,8 @@ struct Sdl2Window final : WindowBackend {
             SDL_Quit();
             throw std::runtime_error("SDL2 Vulkan instance extensions: " + error);
         }
+        if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0) connect_controller();
+        else std::cerr << "[INPUT] " << SDL_GetError() << '\n';
         SDL_version version{};
         SDL_GetVersion(&version);
         std::cerr << "[WSI] DXVK_WSI_DRIVER=SDL2 SDL=" << unsigned(version.major) << '.'
@@ -31,6 +47,7 @@ struct Sdl2Window final : WindowBackend {
                   << " extensions=" << extension_count << '\n';
     }
     ~Sdl2Window() override {
+        if (controller) SDL_GameControllerClose(controller);
         SDL_Vulkan_UnloadLibrary();
         SDL_Quit();
     }
@@ -39,7 +56,19 @@ struct Sdl2Window final : WindowBackend {
         if (!window) throw std::runtime_error(std::string("SDL_CreateWindow: ") + SDL_GetError());
         return window;
     }
-    void pump() override { SDL_Event e; while (SDL_PollEvent(&e)) if (e.type == SDL_QUIT) throw GuestExit{0}; }
+    void pump() override {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_QUIT) throw GuestExit{0};
+            if (event.type == SDL_CONTROLLERDEVICEREMOVED && controller &&
+                !SDL_GameControllerGetAttached(controller)) {
+                SDL_GameControllerClose(controller);
+                controller = nullptr;
+                connect_controller();
+            }
+            if (event.type == SDL_CONTROLLERDEVICEADDED) connect_controller();
+        }
+    }
     void read_keyboard(std::array<std::uint8_t,256>& directinput,
                        std::array<std::uint8_t,256>& win32) override {
         struct Key { SDL_Scancode sdl; unsigned dik, vk; };
@@ -56,7 +85,25 @@ struct Sdl2Window final : WindowBackend {
         directinput.fill(0);
         win32.fill(0);
         const auto* held = SDL_GetKeyboardState(nullptr);
-        for (const auto& key : keys) if (held[key.sdl]) {
+        std::array<bool, SDL_NUM_SCANCODES> pad{};
+        if (controller) {
+            auto button = [&](SDL_GameControllerButton id) {
+                return SDL_GameControllerGetButton(controller, id) != 0;
+            };
+            auto axis = [&](SDL_GameControllerAxis id) {
+                return SDL_GameControllerGetAxis(controller, id);
+            };
+            constexpr int deadzone = 10000;
+            pad[SDL_SCANCODE_RETURN] = button(SDL_CONTROLLER_BUTTON_A) || button(SDL_CONTROLLER_BUTTON_START);
+            pad[SDL_SCANCODE_ESCAPE] = button(SDL_CONTROLLER_BUTTON_B) || button(SDL_CONTROLLER_BUTTON_BACK);
+            pad[SDL_SCANCODE_LEFT] = button(SDL_CONTROLLER_BUTTON_DPAD_LEFT) || axis(SDL_CONTROLLER_AXIS_LEFTX) < -deadzone;
+            pad[SDL_SCANCODE_RIGHT] = button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || axis(SDL_CONTROLLER_AXIS_LEFTX) > deadzone;
+            pad[SDL_SCANCODE_UP] = button(SDL_CONTROLLER_BUTTON_DPAD_UP) || axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 4096;
+            pad[SDL_SCANCODE_DOWN] = button(SDL_CONTROLLER_BUTTON_DPAD_DOWN) || axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 4096;
+            pad[SDL_SCANCODE_A] = button(SDL_CONTROLLER_BUTTON_X);
+            pad[SDL_SCANCODE_S] = button(SDL_CONTROLLER_BUTTON_Y);
+        }
+        for (const auto& key : keys) if (held[key.sdl] || pad[key.sdl]) {
             directinput[key.dik] = 0x80;
             win32[key.vk] = 0x80;
         }
