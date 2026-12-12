@@ -222,6 +222,14 @@ public class ProbeActivity extends Activity {
     private boolean started=false,finished=false,exportPending=false,savingZip=false;
     private android.os.PowerManager power;
     private android.os.PowerManager.OnThermalStatusChangedListener thermalListener;
+    private String batteryTemperature(){
+        try{
+            Intent state=registerReceiver(null,new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if(state!=null&&state.hasExtra(android.os.BatteryManager.EXTRA_TEMPERATURE))
+                return String.format(java.util.Locale.US,"%.1f",state.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE,0)/10.0);
+        }catch(RuntimeException ignored){}
+        return "NA";
+    }
     private void exportLog(){
         File log=new File(getFilesDir(),"cars-startup.txt");
         if(!log.isFile()){Toast.makeText(this,"Diagnóstico ainda não disponível",Toast.LENGTH_SHORT).show();return;}
@@ -350,9 +358,9 @@ public class ProbeActivity extends Activity {
                 .setNegativeButton("Cancelar",null)
                 .setPositiveButton("Salvar em Downloads",(dialog,which)->{
                     savingZip=true;share.setEnabled(false);share.setText("Salvando…");
-                    final String snapshot="tempo_ms\tquadros\tbytes_lidos\tbytes_logs\n"+
+                    final String snapshot="tempo_ms\tquadros\tbytes_lidos\tbytes_logs\tbateria_c\testado_termico_android\n"+
                         (SystemClock.elapsedRealtime()-loadingStart)+"\t"+frameCount()+"\t"+
-                        readBytes()+"\t"+DiagnosticZip.bytes(getFilesDir())+"\n";
+                        readBytes()+"\t"+DiagnosticZip.bytes(getFilesDir())+"\t"+batteryTemperature()+"\t"+power.getCurrentThermalStatus()+"\n";
                     new Thread(()->{
                         String message;
                         try{message="Salvo em Downloads/"+DiagnosticZip.saveLive(getApplicationContext(),snapshot);}
@@ -409,7 +417,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.82 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.83 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");

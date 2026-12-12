@@ -18,6 +18,9 @@ final class RaceMeter extends View {
     private final HandlerThread worker=new HandlerThread("cars-meter",android.os.Process.THREAD_PRIORITY_BACKGROUND);
     private Handler samples;
     private long lastTime, lastCpu, lastFrames;
+    private final long[] times=new long[10],counts=new long[10];
+    private final int[] peaks=new int[10];
+    private int cursor=0,slowTicks=0;
     private final ProbeActivity game;
     private final int cores;
     private static final String KGSL="/sys/class/kgsl/kgsl-3d0/";
@@ -62,6 +65,15 @@ final class RaceMeter extends View {
             long now=SystemClock.elapsedRealtime(),cpu=android.os.Process.getElapsedCpuTime();
             long frames=game.frameCount(),dt=Math.max(1,now-lastTime);
             int peak=game.takePeak();
+            long frameDelta=Math.max(0,frames-lastFrames);
+            times[cursor]=dt;counts[cursor]=frameDelta;peaks[cursor]=peak;
+            cursor=(cursor+1)%times.length;
+            slowTicks=frameDelta*1000<dt*2?Math.min(slowTicks+1,times.length):0;
+            long window=dt,shown=frameDelta;
+            for(int i=2;i<=slowTicks;i++){
+                int j=(cursor+times.length-i)%times.length;
+                window+=times[j];shown+=counts[j];peak=Math.max(peak,peaks[j]);
+            }
             long freq=0;
             for(int i=0;i<cores;i++)freq=Math.max(freq,number("/sys/devices/system/cpu/cpu"+i+"/cpufreq/scaling_cur_freq"));
             ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();
@@ -69,7 +81,7 @@ final class RaceMeter extends View {
             long load=Math.min(100,Math.round(100.0*(cpu-lastCpu)/dt/cores));
             values=new String[]{gpuLoad()+"   "+clock(number(KGSL+"gpuclk")/1000000),rss(),
                 load+"%   "+clock(freq/1000),(info.totalMem-info.availMem)/1048576+" MB",
-                String.format(Locale.US,"%.1f FPS  pico %s",1000.0*Math.max(0,frames-lastFrames)/dt,peak>0?peak+" ms":"—")};
+                String.format(Locale.US,slowTicks>1?"%.2f FPS (%.0fs) %s":"%.1f FPS (%.0fs) %s",1000.0*shown/window,window/1000.0,peak>0?"pico "+peak+" ms":"—")};
             lastCpu=cpu;lastTime=now;lastFrames=frames;
             postInvalidateOnAnimation();
             samples.postDelayed(this,1000);

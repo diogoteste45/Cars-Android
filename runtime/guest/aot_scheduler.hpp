@@ -1,6 +1,10 @@
 #pragma once
 #include "hle.hpp"
 #include <thread>
+#ifdef __ANDROID__
+#include <sched.h>
+#include <time.h>
+#endif
 #include <exception>
 #include <algorithm>
 #include <system_error>
@@ -37,14 +41,38 @@ class AotScheduler {
   Clock::time_point start=Clock::now();
   std::map<u32,unsigned> ips;
   unsigned total=0;
+  std::array<unsigned,16> cores{};
+  long long previous_cpu=-1;
   void add(u32 tid,u32 ip,unsigned frame,Clock::time_point now){
    ++total;
+   const int core=sched_getcpu();
+   if(core>=0&&unsigned(core)<cores.size())++cores[core];
+   auto cpu_time=[](){
+    timespec t{};
+    if(clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t))return -1LL;
+    return t.tv_sec*1000000LL+t.tv_nsec/1000;
+   };
+   if(previous_cpu<0)previous_cpu=cpu_time();
    ++ips[ip];
    if(now-start<std::chrono::seconds(5)&&total<2500)return;
    auto top=std::max_element(ips.begin(),ips.end(),
        [](const auto& a,const auto& b){return a.second<b.second;});
    std::fprintf(stderr,"[SLICE] tid=%u frame=%u samples=%u hot_ip=0x%08X hits=%u\n",
        tid,frame,total,top->first,top->second);
+   const auto current=cpu_time();
+   const auto wall=std::chrono::duration_cast<std::chrono::milliseconds>(now-start).count();
+   char buf[512];int used=0;
+   for(unsigned i=0;i<cores.size();++i)if(cores[i])
+    used+=std::snprintf(buf+used,sizeof(buf)-used," cpu%u=%u",i,cores[i]);
+   cores.fill(0);
+   for(unsigned n=0;n<6&&!ips.empty();++n){
+    auto high=std::max_element(ips.begin(),ips.end(),[](auto& a,auto& b){return a.second<b.second;});
+    used+=std::snprintf(buf+used,sizeof(buf)-used," %08X=%u",high->first,high->second);
+    ips.erase(high);
+   }
+   std::fprintf(stderr,"[CORE] tid=%u wall_ms=%lld thread_us=%lld%s\n",
+    tid,(long long)wall,current<0||previous_cpu<0?-1LL:current-previous_cpu,buf);
+   previous_cpu=current;
    start=now;ips.clear();total=0;
   }
  };
