@@ -219,7 +219,7 @@ public class ProbeActivity extends Activity {
         }
     }
     private native void requestStop(int reason);
-    private boolean started=false,finished=false,exportPending=false;
+    private boolean started=false,finished=false,exportPending=false,savingZip=false;
     private android.os.PowerManager power;
     private android.os.PowerManager.OnThermalStatusChangedListener thermalListener;
     private void exportLog(){
@@ -307,7 +307,7 @@ public class ProbeActivity extends Activity {
         }
         TextView text=new TextView(this);text.setTextColor(0xffffffff);text.setTextSize(12);text.setBackgroundColor(0x99000000);text.setPadding(dp(8),dp(4),dp(8),dp(4));text.setMaxLines(3);
         FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER);panel.addView(text,tp);
-        Button share=new Button(this);share.setText("LOG");share.setTextSize(10);share.setPadding(0,0,0,0);share.setIncludeFontPadding(false);share.setSingleLine(false);share.setMaxLines(2);share.setGravity(android.view.Gravity.CENTER);share.setAlpha(.8f);
+        Button share=new Button(this);share.setText("ZIP");share.setTextSize(10);share.setPadding(0,0,0,0);share.setIncludeFontPadding(false);share.setSingleLine(false);share.setMaxLines(2);share.setGravity(android.view.Gravity.CENTER);share.setAlpha(.8f);
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
         bg.setColor(0xbb181723);bg.setCornerRadius(dp(12));bg.setStroke(dp(1),0x77ffffff);share.setBackground(bg);
         FrameLayout.LayoutParams sp=new FrameLayout.LayoutParams(dp(76),dp(44),Gravity.TOP|Gravity.CENTER_HORIZONTAL);sp.setMargins(dp(116),dp(6),0,0);panel.addView(share,sp);
@@ -326,8 +326,9 @@ public class ProbeActivity extends Activity {
                 if(report)nextReport=sec+5;
                 if(frames>=5){
                     text.setVisibility(View.GONE);
-                    long kb=readBytes()/1000;
-                    share.setText(String.format(java.util.Locale.US,"LOG\n%.2f MB",kb/1000.0));
+                    if(savingZip){ui.postDelayed(this,1000);return;}
+                    long kb=DiagnosticZip.bytes(getFilesDir())/1000;
+                    share.setText(String.format(java.util.Locale.US,"ZIP\n%d KB",kb));
                     ui.postDelayed(this,1000);
                     return;
                 }
@@ -339,11 +340,34 @@ public class ProbeActivity extends Activity {
         },500);
         share.setOnClickListener(v -> {
             if(finished){exportLog();return;}
+            if(savingZip)return;
+            final long read=readBytes();
             new android.app.AlertDialog.Builder(this)
-                .setTitle("Exportar diagnóstico")
-                .setMessage("O contador mostra o total lido pelo jogo, incluindo leituras repetidas. Exportar encerra a sessão.")
-                .setNegativeButton("Continuar jogando",null)
-                .setPositiveButton("Encerrar e exportar",(dialog,which)->{
+                .setTitle("Diagnóstico da sessão")
+                .setMessage(String.format(java.util.Locale.US,
+                    "Lidos pelo jogo: %.2f MB (inclui repetições).\nLogs antes da compressão: %d KB.\nO ZIP contém apenas diagnósticos.",
+                    read/1e6,DiagnosticZip.bytes(getFilesDir())/1000))
+                .setNegativeButton("Cancelar",null)
+                .setPositiveButton("Salvar em Downloads",(dialog,which)->{
+                    savingZip=true;share.setEnabled(false);share.setText("Salvando…");
+                    final String snapshot="tempo_ms\tquadros\tbytes_lidos\tbytes_logs\n"+
+                        (SystemClock.elapsedRealtime()-loadingStart)+"\t"+frameCount()+"\t"+
+                        readBytes()+"\t"+DiagnosticZip.bytes(getFilesDir())+"\n";
+                    new Thread(()->{
+                        String message;
+                        try{message="Salvo em Downloads/"+DiagnosticZip.saveLive(getApplicationContext(),snapshot);}
+                        catch(Exception error){message="Falha ao salvar: "+error.getMessage()+". Use Exportar no launcher.";}
+                        final String result=message;
+                        runOnUiThread(()->{
+                            savingZip=false;
+                            if(!isDestroyed()){
+                                share.setEnabled(true);share.setText(finished?"Exportar ZIP":"ZIP");
+                                Toast.makeText(this,result,Toast.LENGTH_LONG).show();
+                            }
+                        });
+                    },"cars-snapshot").start();
+                })
+                .setNeutralButton("Encerrar e exportar",(dialog,which)->{
                     if(finished){exportLog();return;}
                     exportPending=true;requestStop(22);share.setEnabled(false);
                     text.setVisibility(View.VISIBLE);text.setText("Preparando diagnóstico…");
@@ -385,7 +409,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.81 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.82 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");
