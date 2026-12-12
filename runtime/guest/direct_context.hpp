@@ -26,10 +26,12 @@ class DirectContext {
  using Ins=ZydisDecodedInstruction;
  // Decoded operands only, never register values or effective addresses.
  // Recheck mapped live bytes on every writable-region dispatch.
+ enum class Family : std::uint8_t { Integer, String, Mmx, Sse, X87 };
  struct Decoded {
   Ins ins;
   Op ops[ZYDIS_MAX_OPERAND_COUNT];
   bool supported;
+  Family family;
  };
  struct Slot {
   Decoded decoded;
@@ -124,7 +126,6 @@ class DirectContext {
   return read(c,o);
  }
  bool mmx(X86Context& c,const Ins& ins,const Op* o){
-  if(!cars::direct::mmx_supported(ins,o))return false;
   const std::string_view name=ZydisMnemonicGetString(ins.mnemonic);
   if(name=="emms"){cars_mmx_emms(c);return true;}
   auto get64=[&](const Op& p)->std::uint64_t{
@@ -205,6 +206,19 @@ public:
   auto* self=current.load();
   if(!self||b!=self->rt.base)x86_trap(c,c.eip_atual,"direct context unavailable");
   self->step(c,c.indirect_target);
+ }
+ // Keep straight-line fallback work local. Always return to the scheduler
+ // for backward edges, callbacks, compiled handlers and at the batch limit.
+ static void dispatch_batch(X86Context& c,std::uint8_t* b){
+  auto* self=current.load();
+  if(!self||b!=self->rt.base)x86_trap(c,c.eip_atual,"direct context unavailable");
+  u32 ip=c.indirect_target;
+  for(unsigned count=1;;++count){
+   self->step(c,ip);
+   const auto next=c.eip_atual;
+   if(count==64||next<=ip||next==c.block_end||cars_lookup(c,next))return;
+   c.indirect_target=ip=next;
+  }
  }
  static void dispatch_aot_gap(X86Context& c,std::uint8_t* b){
   auto* self=current.load();
@@ -420,6 +434,14 @@ public:
    if(!size||!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder,bytes,size,&result.ins,result.ops)))
     x86_trap(c,ip,"direct context: invalid/truncated instruction");
    result.supported=cars::direct::supported(result.ins,result.ops);
+   if(result.supported){
+    const auto& i=result.ins;
+    const auto& o=result.ops;
+    result.family=cars::direct::string_op(i)?Family::String:
+      cars::direct::mmx_supported(i,o)?Family::Mmx:
+      cars::direct::sse_supported(i,o)?Family::Sse:
+      cars::direct::x87_supported(i,o)?Family::X87:Family::Integer;
+   }
    std::memcpy(slot.bytes.data(),bytes,result.ins.length);
    slot.ip=ip;
    slot.valid=true;
@@ -453,10 +475,10 @@ public:
    throw CarsGuestFault(ip,0xc000001du);
   }
   const auto next=ip+ins.length;
-  if(cars::direct::string_op(ins)){string_step(c,ins,ip,next);++instructions;return;}
-  if(mmx(c,ins,ops)){c.eip_atual=next;++instructions;return;}
-  if(cars::direct::sse_supported(ins,ops)){sse_step(c,ins,ops);c.eip_atual=next;++instructions;return;}
-  if(cars::direct::x87_supported(ins,ops)){x87_step(c,ins,ops);c.eip_atual=next;++instructions;return;}
+  if(result.family==Family::String){string_step(c,ins,ip,next);++instructions;return;}
+  if(result.family==Family::Mmx&&mmx(c,ins,ops)){c.eip_atual=next;++instructions;return;}
+  if(result.family==Family::Sse){sse_step(c,ins,ops);c.eip_atual=next;++instructions;return;}
+  if(result.family==Family::X87){x87_step(c,ins,ops);c.eip_atual=next;++instructions;return;}
   auto m=ins.mnemonic;
   if(const auto flag=cars::direct::flag_condition(m);flag!=ZYDIS_MNEMONIC_INVALID){
    bool known=false;

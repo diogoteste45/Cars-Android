@@ -424,6 +424,10 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             if(!rt.equivalence)throw std::runtime_error("Cannot open equivalence trace");
         }
         rt.trace = std::getenv("CARS_TRACE") != nullptr || std::getenv("CARS_COVERAGE") != nullptr || rt.equivalence.is_open(); rt.verify = std::getenv("CARS_VERIFY") != nullptr;
+#if defined(__ANDROID__) && defined(CARS_DIRECT_CONTEXT)
+        if (!emulate && !rt.trace && !rt.verify && !rt.missing_collector && !direct.log)
+            table->direct_fallback=&DirectContext::dispatch_batch;
+#endif
         rt.verify_triangle = rt.verify && std::getenv("CARS_VERIFY_TRIANGLE") != nullptr;
         rt.verify_indexed_quad = rt.verify && std::getenv("CARS_VERIFY_INDEXED_QUAD") != nullptr;
         if (const char* m = std::getenv("CARS_EXPECT_MUL")) rt.expect_mul = std::atoi(m);
@@ -467,6 +471,8 @@ int cars::hle::run_guest(const char* pe_path, const char* library_path, WindowBa
             cars_store32(rt.base, imp.iat_va, thunk);
         }
 
+        std::cerr<<"[IMPORTS] total="<<std::dec<<pe.imports.size()
+                 <<" unresolved="<<rt.unresolved_imports.size()<<" before_entry=1\n";
         X86Context ctx; ctx.dispatch = table.get(); ctx.fs_base = teb;
         if(rt.measure_thunks)ctx.observe_thunk=&measure_thunk;
         if (rt.trace) {
