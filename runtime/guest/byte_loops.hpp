@@ -14,6 +14,25 @@ inline bool fixed(const X86Context& c,Word address,Word bytes){
   if(address>=lo&&end<=hi)return true;
  return false;
 }
+// Leave one scalar iteration for flags and live registers. Reject any
+// destination alias with the control fields, executable code or a mapping edge.
+inline Word fill_prefix(X86Context& c,std::uint8_t* base,Word object,Word index,
+                        Word countOffset,Word dataOffset,Word valueOffset){
+ const Word last=std::max({countOffset,dataOffset,valueOffset});
+ if(c.observe_icall||last>4092||!fixed(c,object,last+4))return 0;
+ const Word count=cars_load32(base,object+countOffset);
+ if(index>=count||count-index<8)return 0;
+ const auto dst=std::uint64_t(cars_load32(base,object+dataOffset))+std::uint64_t(index)*4;
+ const Word n=std::min(4096u,count-index-1);
+ const auto end=dst+4*n;
+ if(end>0x100000000ull||!fixed(c,Word(dst),4*n)||
+    (dst<std::uint64_t(object)+last+4&&end>object))return 0;
+ for(const auto& [lo,hi]:c.dispatch->executable)if(dst<hi&&end>lo)return 0;
+ const Word value=cars_load32(base,object+valueOffset);
+ if(value==(value&255u)*0x01010101u)std::memset(base+dst,value&255u,4*n);
+ else for(Word i=0;i<n;++i)std::memcpy(base+dst+4*i,&value,4);
+ return n;
+}
 // Consume only matching, nonzero bytes. Leave mismatches, locale-specific
 // folding and string terminators to the scalar code. Never cross a page.
 inline Word equal_prefix(const X86Context& c,const std::uint8_t* base,Word a,Word b){

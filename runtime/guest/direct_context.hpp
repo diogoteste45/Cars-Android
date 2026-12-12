@@ -40,10 +40,15 @@ class DirectContext {
   bool valid;
   bool visited;
  };
- std::vector<Slot> cache = std::vector<Slot>(4096);
- static_assert(sizeof(Slot)*4096 <= 8*1024*1024);
+ // Four choices per set keep unrelated hot paths from repeatedly
+ // evicting one another. Keep tags together and validate bytes on every hit.
+ static constexpr unsigned sets=4096, ways=4;
+ struct Tags {std::array<u32,ways> ip{};unsigned used=0,next=0;};
+ std::vector<Tags> tags=std::vector<Tags>(sets);
+ std::vector<Slot> cache=std::vector<Slot>(sets*ways);
+ static_assert(sizeof(Slot)*sets*ways<=32*1024*1024);
  // A small open-addressed directory keeps frequently reused decodes
- // independent of the direct-mapped fallback. Zero denotes an empty bucket.
+ // independent of the associative fallback. Zero denotes an empty bucket.
  std::vector<std::uint16_t> buckets;
  std::vector<Slot> startup;
  unsigned bucket(u32 ip) const {
@@ -56,7 +61,13 @@ class DirectContext {
    const auto id=buckets[bucket(ip)];
    if(id)return startup[id-1];
   }
-  return cache[(ip^(ip>>12)) % cache.size()];
+  const auto set=(ip*2654435761u)>>20;
+  auto& t=tags[set];
+  for(unsigned i=0;i<t.used;++i)
+   if(t.ip[i]==ip)return cache[set*ways+i];
+  const auto i=t.used<ways?t.used++:t.next++%ways;
+  t.ip[i]=ip;
+  return cache[set*ways+i];
  }
  bool decode(Slot& slot,u32 ip,const std::uint8_t* bytes,std::size_t size){
    auto& result=slot.decoded;
