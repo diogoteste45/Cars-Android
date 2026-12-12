@@ -1,5 +1,6 @@
 // Backend de janela SDL2. O DXVK Native trata HWND como SDL_Window* quando DXVK_WSI_DRIVER=SDL2.
 #include "hle.hpp"
+#include "pad_keyboard.hpp"
 #include <SDL.h>
 #include <SDL_vulkan.h>
 #include <iostream>
@@ -85,7 +86,7 @@ struct Sdl2Window final : WindowBackend {
         directinput.fill(0);
         win32.fill(0);
         const auto* held = SDL_GetKeyboardState(nullptr);
-        std::array<bool, SDL_NUM_SCANCODES> pad{};
+        unsigned mask = 0;
         if (controller) {
             auto button = [&](SDL_GameControllerButton id) {
                 return SDL_GameControllerGetButton(controller, id) != 0;
@@ -94,16 +95,19 @@ struct Sdl2Window final : WindowBackend {
                 return SDL_GameControllerGetAxis(controller, id);
             };
             constexpr int deadzone = 10000;
-            pad[SDL_SCANCODE_RETURN] = button(SDL_CONTROLLER_BUTTON_A) || button(SDL_CONTROLLER_BUTTON_START);
-            pad[SDL_SCANCODE_ESCAPE] = button(SDL_CONTROLLER_BUTTON_B) || button(SDL_CONTROLLER_BUTTON_BACK);
-            pad[SDL_SCANCODE_LEFT] = button(SDL_CONTROLLER_BUTTON_DPAD_LEFT) || axis(SDL_CONTROLLER_AXIS_LEFTX) < -deadzone;
-            pad[SDL_SCANCODE_RIGHT] = button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || axis(SDL_CONTROLLER_AXIS_LEFTX) > deadzone;
-            pad[SDL_SCANCODE_UP] = button(SDL_CONTROLLER_BUTTON_DPAD_UP) || axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 4096;
-            pad[SDL_SCANCODE_DOWN] = button(SDL_CONTROLLER_BUTTON_DPAD_DOWN) || axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 4096;
-            pad[SDL_SCANCODE_A] = button(SDL_CONTROLLER_BUTTON_X);
-            pad[SDL_SCANCODE_S] = button(SDL_CONTROLLER_BUTTON_Y);
+            if (button(SDL_CONTROLLER_BUTTON_A) || button(SDL_CONTROLLER_BUTTON_START)) mask |= pad::A;
+            if (button(SDL_CONTROLLER_BUTTON_B)) mask |= pad::B;
+            if (button(SDL_CONTROLLER_BUTTON_DPAD_LEFT) || axis(SDL_CONTROLLER_AXIS_LEFTX) < -deadzone) mask |= pad::Left;
+            if (button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || axis(SDL_CONTROLLER_AXIS_LEFTX) > deadzone) mask |= pad::Right;
+            if (button(SDL_CONTROLLER_BUTTON_DPAD_UP) || axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 4096) mask |= pad::Up;
+            if (button(SDL_CONTROLLER_BUTTON_DPAD_DOWN) || axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 4096) mask |= pad::Down;
+            if (button(SDL_CONTROLLER_BUTTON_X)) mask |= pad::X;
+            if (button(SDL_CONTROLLER_BUTTON_Y) || button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) mask |= pad::Y;
+            if (button(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) mask |= pad::RB;
+            if (button(SDL_CONTROLLER_BUTTON_BACK)) mask |= pad::View;
+            pad::apply(mask, directinput, win32);
         }
-        for (const auto& key : keys) if (held[key.sdl] || pad[key.sdl]) {
+        for (const auto& key : keys) if (held[key.sdl]) {
             directinput[key.dik] = 0x80;
             win32[key.vk] = 0x80;
         }

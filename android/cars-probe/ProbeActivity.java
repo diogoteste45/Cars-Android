@@ -73,11 +73,12 @@ public class ProbeActivity extends Activity {
     private native void setInput(int mask);
     private Pad pad;
     private int buttons, axes;
+    private final android.util.SparseBooleanArray pressed = new android.util.SparseBooleanArray();
     private final InputManager.InputDeviceListener devices = new InputManager.InputDeviceListener() {
         public void onInputDeviceAdded(int id) {}
         public void onInputDeviceChanged(int id) {}
         public void onInputDeviceRemoved(int id) {
-            buttons = axes = 0;
+            pressed.clear(); buttons = axes = 0;
             publishInput();
         }
     };
@@ -85,7 +86,7 @@ public class ProbeActivity extends Activity {
         setInput(buttons | axes | (pad == null ? 0 : pad.mask));
     }
     private void clearInput() {
-        buttons = axes = 0;
+        pressed.clear(); buttons = axes = 0;
         if (pad != null) {
             pad.mask = 0;
             pad.invalidate();
@@ -111,8 +112,11 @@ public class ProbeActivity extends Activity {
         int bit = buttonMask(event.getKeyCode());
         if (!started || finished || bit == 0 || !event.isFromSource(InputDevice.SOURCE_GAMEPAD)
                 || event.getAction() == KeyEvent.ACTION_MULTIPLE) return super.dispatchKeyEvent(event);
-        if (event.getAction() == KeyEvent.ACTION_DOWN) buttons |= bit;
-        else buttons &= ~bit;
+        // Aliases (e.g. R2 and D-pad up) can be held independently.
+        if (event.getAction() == KeyEvent.ACTION_DOWN) pressed.put(event.getKeyCode(), true);
+        else pressed.delete(event.getKeyCode());
+        buttons = 0;
+        for (int i = 0; i < pressed.size(); ++i) buttons |= buttonMask(pressed.keyAt(i));
         publishInput();
         return true;
     }
@@ -148,10 +152,10 @@ public class ProbeActivity extends Activity {
     // It supports simultaneous pointers (steering plus accelerator/brake).
     private final class Pad extends View{
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        final float[] x={.17f,.17f,.10f,.24f,.87f,.82f,.73f,.86f,.50f,.61f};
-        final float[] y={.56f,.84f,.70f,.70f,.25f,.70f,.25f,.86f,.11f,.11f};
-        final String[] label={"▲","▼","◀","▶","LT","B","LB","A","☰","VIEW"};
-        final int[] bits={1,2,4,8,16,32,64,128,256,512};
+        final float[] x={.17f,.17f,.10f,.24f,.12f,.85f,.74f,.85f,.95f,.50f,.61f,.85f};
+        final float[] y={.56f,.84f,.70f,.70f,.25f,.24f,.69f,.86f,.69f,.11f,.11f,.52f};
+        final String[] label={"▲","▼","◀","▶","LT","RB","X","A","B","☰","VIEW","Y"};
+        final int[] bits={1,2,4,8,2,16,32,128,256,128,512,64};
         int mask=0;
         Pad(){super(ProbeActivity.this);setFocusable(false);}
         float radius(){return getHeight()*.087f;}
@@ -165,13 +169,13 @@ public class ProbeActivity extends Activity {
                 paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(1.5f));paint.setColor(0xaaffffff);c.drawCircle(px,py,r,paint);paint.setStyle(Paint.Style.FILL);
                 paint.setColor(0xffeeeeee);paint.setTextSize(r*.8f);paint.setTextAlign(Paint.Align.CENTER);c.drawText(label[i],px,py-(paint.ascent()+paint.descent())/2,paint);
             }
-            // RT is the standard PC accelerate key (up arrow).
-            float px=w*.94f,py=h*.45f;paint.setColor((mask&1)!=0?0xcc62b44c:0x99222930);c.drawRoundRect(px-r,py-r,px+r,py+r,r*.5f,r*.5f,paint);
+            // RT shares the up arrow with the hardware trigger.
+            float px=w*.95f,py=h*.42f;paint.setColor((mask&1)!=0?0xcc62b44c:0x99222930);c.drawRoundRect(px-r,py-r,px+r,py+r,r*.5f,r*.5f,paint);
             paint.setColor(0xffeeeeee);paint.setTextSize(r*.75f);c.drawText("RT",px,py-(paint.ascent()+paint.descent())/2,paint);
         }
         int hit(float px,float py){
             float w=getWidth(),h=getHeight(),r=radius()*1.25f;
-            if(Math.abs(px-w*.94f)<r&&Math.abs(py-h*.45f)<r)return 1;
+            if(Math.abs(px-w*.95f)<r&&Math.abs(py-h*.42f)<r)return 1;
             if(Math.hypot(px-w*.17f,py-h*.70f)<h*.22f){
                 float dx=px-w*.17f,dy=py-h*.70f;int m=0;
                 if(dx>h*.045f)m|=8;if(dx< -h*.045f)m|=4;

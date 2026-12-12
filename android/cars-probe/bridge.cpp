@@ -1,4 +1,5 @@
 #include "hle.hpp"
+#include "pad_keyboard.hpp"
 #include "vulkan_diagnostics.hpp"
 #include <android/native_window_jni.h>
 #include <jni.h>
@@ -83,10 +84,7 @@ struct Window final : cars::hle::WindowBackend {
     void read_keyboard(std::array<uint8_t,256>& dik,std::array<uint8_t,256>& vk) override {
         dik.fill(0);vk.fill(0);
         const auto mask=input_mask.load(std::memory_order_acquire);
-        // Up/down/left/right, D(brake), A(boost), S(drift), Enter, Esc, Tab.
-        constexpr uint8_t scan[]={0xc8,0xd0,0xcb,0xcd,0x20,0x1e,0x1f,0x1c,0x01,0x0f};
-        constexpr uint8_t virt[]={0x26,0x28,0x25,0x27,0x44,0x41,0x53,0x0d,0x1b,0x09};
-        for(unsigned i=0;i<10;++i)if(mask&(1u<<i)){dik[scan[i]]=0x80;vk[virt[i]]=0x80;}
+        cars::hle::pad::apply(mask,dik,vk);
     }
     void pump() override {if(const int reason=stop_reason())throw cars::hle::GuestExit{reason};}
     void destroy(void*) override {live=false;}
