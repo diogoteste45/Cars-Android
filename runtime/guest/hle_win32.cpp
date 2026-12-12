@@ -1186,7 +1186,12 @@ void create_file(X86Context& c,std::uint8_t* b,bool wide){
             if(rt().window)rt().window->archive_opened(true);
             return ret(c,b,handle,7);
         }
-    }else if(write||creation!=3)rt().archives.clear();
+    }else if(write||creation!=3){
+        rt().archives.clear();
+#ifdef __ANDROID__
+        rt().archive_streams.clear();
+#endif
+    }
     // Resolve the parent for OPEN_EXISTING too, so a missing leaf yields ERROR_FILE_NOT_FOUND.
     const auto path=resolve_guest_path(requested,true);
     if(rt().trace)std::cerr<<"[FILE] CreateFile "<<requested<<" access=0x"<<std::hex<<access<<std::dec<<" creation="<<creation<<"\n";
@@ -1203,6 +1208,13 @@ void create_file(X86Context& c,std::uint8_t* b,bool wide){
     rt().file_handles.emplace(handle,std::shared_ptr<int>(new int(fd),[](int* f){close(*f);delete f;}));
     if(archive && rt().archives.size()<16){
         rt().archives.emplace(key,rt().file_handles.at(handle));
+#ifdef __ANDROID__
+        rt().archive_streams.emplace(fd,Runtime::ArchiveStream{after.st_size});
+        // A small prefix for the first directory reads. The kernel owns and
+        // invalidates cached data. No guest-visible file position changes.
+        if(after.st_size>0)
+            (void)posix_fadvise(fd,0,std::min<off_t>(65536,after.st_size),POSIX_FADV_WILLNEED);
+#endif
         rt().archive_positions.emplace(handle,std::make_shared<std::int64_t>(0));
         if(rt().window)rt().window->archive_opened(false);
     }
@@ -1233,7 +1245,26 @@ void file_io(X86Context& c,std::uint8_t* b,bool writing){
         auto& pos=*cursor->second;
         if(pos>std::numeric_limits<std::int64_t>::max()-n)return file_fail(c,b,87,5);
         do{count=pread(fd,b+data,n,pos);}while(count<0&&errno==EINTR);
-        if(count>0)pos+=count;
+        if(count>0){
+#ifdef __ANDROID__
+            // Only prefetch after consecutive reads on the same archive.
+            // Random seeks still use pread directly, even on shared descriptors.
+            auto& streams=rt().archive_streams;
+            if(auto it=streams.find(fd);it!=streams.end()&&it->second.enabled){
+                auto& stream=it->second;
+                const auto next=pos+count;
+                if(pos==stream.next&&next<stream.size&&
+                   (next<stream.start||next>=stream.end)){
+                    stream.start=next;
+                    const auto length=std::min<std::int64_t>(262144,stream.size-next);
+                    stream.end=next+length;
+                    stream.enabled=posix_fadvise(fd,next,length,POSIX_FADV_WILLNEED)==0;
+                }
+                stream.next=next;
+            }
+#endif
+            pos+=count;
+        }
     }else{
         do{count=writing?write(fd,b+data,n):read(fd,b+data,n);}while(count<0&&errno==EINTR);
     }

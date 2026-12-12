@@ -152,6 +152,13 @@ struct Runtime {
     // Each CreateFile gets an independent cursor; DuplicateHandle shares it.
     std::map<std::pair<std::filesystem::path,std::string>,std::shared_ptr<int>> archives;
     std::map<u32,std::shared_ptr<std::int64_t>> archive_positions;
+#ifdef __ANDROID__
+    struct ArchiveStream {
+        std::int64_t size=0, next=-1, start=0, end=0;
+        bool enabled=true;
+    };
+    std::map<int,ArchiveStream> archive_streams;
+#endif
     std::set<u32> overlapped_handles;
     struct IoCompletion {u32 handle,overlap,callback,error,bytes;};
     std::map<u32,std::vector<IoCompletion>> io_completions;
