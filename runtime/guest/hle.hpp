@@ -42,6 +42,7 @@ struct WindowBackend {                                // única fronteira com SD
     virtual void archive_opened(bool) {}
     virtual void read_keyboard(std::array<std::uint8_t,256>&,std::array<std::uint8_t,256>&) {}
     virtual int stop_reason() const { return 0; }
+    virtual bool ease_main_cpu() const {return false;}
     virtual unsigned vertex_budget() const {return 1;}
     virtual u32 frame_interval_ms() const { return 0; }
     virtual void destroy(void* native) = 0;

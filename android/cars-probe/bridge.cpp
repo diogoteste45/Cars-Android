@@ -18,6 +18,7 @@
 #include <unistd.h>
 namespace {
 std::mutex runtime_mutex;
+std::atomic<bool> ease_cpu{true};
 std::atomic<int> requested_stop{0},thermal_status{0},frame_cap{30};
 std::atomic<bool> background{false};
 std::mutex lifecycle_mutex;
@@ -98,6 +99,10 @@ struct Window final : cars::hle::WindowBackend {
         deadline=std::max(now,deadline+interval);
         delay=static_cast<cars::hle::u32>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline-now).count());
     }
+    bool ease_main_cpu() const override {
+        // At MODERATE and above stop_reason already throttles work.
+        return ease_cpu.load(std::memory_order_relaxed)&&thermal_status.load(std::memory_order_relaxed)<2;
+    }
     unsigned vertex_budget() const override {
         const int status=thermal_status.load(std::memory_order_relaxed);
         if(status>=2)return 1;
@@ -140,11 +145,11 @@ void append_file(const std::string& path,const char* label){
 }
 }
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_prepareRun(JNIEnv*,jobject,jint cap){
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_prepareRun(JNIEnv*,jobject,jint cap,jboolean eco){
     std::unique_lock lock(runtime_mutex,std::try_to_lock);
     if(!lock.owns_lock())return JNI_FALSE;
     requested_stop.store(0,std::memory_order_release);thermal_status.store(0);background.store(false);input_mask.store(0);presented_frames.store(0);peak_ms.store(0);interpreted=0;reused=0;pack_opens=0;pack_hits=0;
-    bytes_read=0;frame_cap=cap==60?60:30;
+    ease_cpu.store(eco==JNI_TRUE);bytes_read=0;frame_cap=cap==60?60:30;
     return JNI_TRUE;
 }
 extern "C" JNIEXPORT void JNICALL
@@ -190,7 +195,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             // The Android scheduler owns pacing, including thermal throttling.
             if(graphics=="modern")setenv("DXVK_CONFIG","d3d9.maxFrameRate = -1",1);
             else unsetenv("DXVK_CONFIG");
-            std::cerr<<"[PACE] app_cap="<<frame_cap.load()<<" thermal_cap=15\n";
+            std::cerr<<"[PACE] app_cap="<<frame_cap.load()<<" eco="<<ease_cpu.load()<<" thermal_cap=15\n";
             setenv("DXVK_WSI_DRIVER","Android",1);setenv("DXVK_LOG_PATH",dir.c_str(),1);
             setenv("DXVK_LOG_LEVEL","info",1);setenv("CARS_DXVK_RELAX",selection=="gen8"?"1":"0",1);
             // Separate persistent shader state cache per backend/driver.

@@ -69,7 +69,7 @@ public class ProbeActivity extends Activity {
         }
         return false;
     }
-    private native boolean prepareRun(int cap);
+    private native boolean prepareRun(int cap, boolean eco);
     private native void setInput(int mask);
     private Pad pad;
     private int buttons, axes;
@@ -291,7 +291,7 @@ public class ProbeActivity extends Activity {
     }
     public void onCreate(Bundle b) {
         super.onCreate(b);
-        if(!prepareRun(getIntent().getIntExtra("cap",30))){Toast.makeText(this,"Execução anterior ainda está encerrando",Toast.LENGTH_LONG).show();finish();return;}
+        if(!prepareRun(getIntent().getIntExtra("cap",30),getIntent().getBooleanExtra("eco",true))){Toast.makeText(this,"Execução anterior ainda está encerrando",Toast.LENGTH_LONG).show();finish();return;}
         getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN,android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
@@ -417,7 +417,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.84 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.85 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");

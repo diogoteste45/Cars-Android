@@ -133,6 +133,10 @@ public class MainActivity extends Activity {
         Spinner opacity=choice(touch,new String[]{"Opacidade 70%","Opacidade 45%","Opacidade 100%"},"opacity",0);
         TextView guide=new TextView(this);guide.setText("RT  Acelerar    •    LT  Frear e dar ré\nX  Turbo    •    Y  Derrapar    •    RB  Freio de mão");touch.addView(guide);
         LinearLayout diag=card(root,"04    TELEMETRIA");
+        CheckBox eco=new CheckBox(this);
+        eco.setText("Aliviar CPU · pode aumentar o tempo de carga e reduzir FPS");
+        eco.setChecked(getPreferences(0).getBoolean("eco",true));
+        diag.addView(eco);
         CheckBox meter=new CheckBox(this);meter.setText("Medidor de desempenho");meter.setChecked(getPreferences(0).getBoolean("meter",true));diag.addView(meter);
         CheckBox collect=new CheckBox(this);collect.setText("Coletar instruções e chamadas ausentes");diag.addView(collect);
         run.setOnClickListener(v->{
@@ -156,8 +160,8 @@ public class MainActivity extends Activity {
                 getPreferences(0).edit().putString("driver",driver)
                     .putInt("cap",cap.getSelectedItemPosition()).putInt("videoMode",quality.getSelectedItemPosition()).putInt("layout",layout.getSelectedItemPosition())
                     .putInt("opacity",opacity.getSelectedItemPosition()).putInt("size",size.getSelectedItemPosition())
-                    .putBoolean("meter",meter.isChecked()).apply();
-                startActivity(new Intent(this,ProbeActivity.class).putExtra("meter",meter.isChecked())
+                    .putBoolean("eco",eco.isChecked()).putBoolean("meter",meter.isChecked()).apply();
+                startActivity(new Intent(this,ProbeActivity.class).putExtra("eco",eco.isChecked()).putExtra("meter",meter.isChecked())
                     .putExtra("gpu",gpu.isEmpty()?"GPU":gpu).putExtra("layout",layout.getSelectedItemPosition())
                     .putExtra("opacity",opacity.getSelectedItemPosition()).putExtra("size",size.getSelectedItemPosition())
                     .putExtra("cap",cap.getSelectedItemPosition()==1?60:30)

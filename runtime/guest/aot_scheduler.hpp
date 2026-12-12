@@ -1,5 +1,6 @@
 #pragma once
 #include "hle.hpp"
+#include "cpu_share.hpp"
 #include <thread>
 #ifdef __ANDROID__
 #include <sched.h>
@@ -35,12 +36,13 @@ class AotScheduler {
  // Only the active guest can consume this budget. Blocking HLE calls
  // still park immediately. Keep the 2 ms time slice and bound poll cost.
  unsigned poll_budget=0;
+ CpuShare share;
  // Sample at the end of a time slice, never per instruction. Each task
  // keeps a bounded histogram so a spinning renderer cannot hide the loader.
  struct Samples {
   Clock::time_point start=Clock::now();
   std::map<u32,unsigned> ips;
-  unsigned total=0;
+  unsigned total=0,requested_ms=0;
   std::array<unsigned,16> cores{};
   long long previous_cpu=-1;
   void add(u32 tid,u32 ip,unsigned frame,Clock::time_point now){
@@ -70,8 +72,9 @@ class AotScheduler {
     used+=std::snprintf(buf+used,sizeof(buf)-used," %08X=%u",high->first,high->second);
     ips.erase(high);
    }
-   std::fprintf(stderr,"[CORE] tid=%u wall_ms=%lld thread_us=%lld%s\n",
-    tid,(long long)wall,current<0||previous_cpu<0?-1LL:current-previous_cpu,buf);
+   std::fprintf(stderr,"[CORE] tid=%u wall_ms=%lld thread_us=%lld pause_ms=%u%s\n",
+    tid,(long long)wall,current<0||previous_cpu<0?-1LL:current-previous_cpu,requested_ms,buf);
+   requested_ms=0;
    previous_cpu=current;
    start=now;ips.clear();total=0;
   }
@@ -216,7 +219,14 @@ public:
    const auto slice=now-tasks.at(tid)->last_run;
    if(slice>=std::chrono::milliseconds(2)){
 #ifdef __ANDROID__
-    samples[tid].add(tid,c.eip_atual,rt.presents,now);
+    auto& sample=samples[tid];
+    sample.add(tid,c.eip_atual,rt.presents,now);
+    if(tid==main_tid&&rt.window&&rt.window->ease_main_cpu()){
+     timespec t{};
+     const auto cpu=clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t)?-1LL:t.tv_sec*1000000LL+t.tv_nsec/1000;
+     const auto ms=share.pause_ms(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count(),cpu);
+     if(ms){sample.requested_ms+=ms;yield(c,ms);return;}
+    }
 #endif
     if(rt.trace&&slice>=std::chrono::milliseconds(100))
      std::fprintf(stderr,"[LONG-SLICE] tid=%u frame=%u ms=%lld next=0x%08X\n",tid,rt.presents,
