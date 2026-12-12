@@ -130,7 +130,7 @@ void trace_winmain(X86Context& ctx, std::uint8_t* base) {
 }
 void trace_missing(const X86Context& ctx, const std::uint8_t* base, std::uint32_t target) {
     const auto& rt = *cars::hle::g_rt;
-    for(const auto& api:rt.recent_api_calls)std::cerr<<"[RECENT-API] "<<api<<"\n";
+    rt.recent_api_calls.dump(std::cerr);
     if(const char* file=std::getenv("CARS_MISSING_EDGES")){std::ofstream log(file,std::ios::app);log<<"missing\t"<<ctx.eip_atual<<'\t'<<target<<"\n";}
     std::cerr << "[CARS] Alvo indireto 0x" << std::hex << target << " desde 0x" << ctx.eip_atual << std::dec;
     for (const auto& section : rt.code_regions) {
@@ -187,21 +187,13 @@ void trace_api(const X86Context& ctx, std::uint32_t target) {
     if (it == labels.end()) return;
     auto& r=*cars::hle::g_rt;
     const auto key = cars::hle::lower(it->second);
-    std::ostringstream event;
-    event << "api\t" << key;
-    if (const auto* abi = cars::hle::find_import_abi(key)) {
-        for (unsigned i=0; i<abi->words; ++i) {
-            const auto at=std::uint64_t(ctx.esp)+4+4*i;
-            if(at>0xffffffffull||!r.mapped(static_cast<std::uint32_t>(at),4)){event<<"\t?";continue;}
-            event<<'\t'<<cars_load32(r.base,static_cast<std::uint32_t>(at));
-        }
-    } else {
-        event << "\t?";
-    }
-    const auto line = event.str();
-    if(r.equivalence.is_open())r.equivalence<<line<<'\n';
-    r.recent_api_calls.push_back(line+" eip="+std::to_string(ctx.eip_atual)+" esp="+std::to_string(ctx.esp));
-    if(r.recent_api_calls.size()>50)r.recent_api_calls.pop_front();
+    const auto* abi = cars::hle::find_import_abi(key);
+    r.recent_api_calls.record(key, ctx.eip_atual, ctx.esp,
+        abi ? std::optional<unsigned>(abi->words) : std::nullopt,
+        [&](std::uint32_t at)->std::optional<std::uint32_t> {
+            if (!r.mapped(at,4)) return std::nullopt;
+            return cars_load32(r.base,at);
+        }, r.equivalence.is_open() ? &r.equivalence : nullptr);
     auto count=++r.api_trace_counts[target];
     if(!std::getenv("CARS_TRACE_FULL")&&count>8&&(count&(count-1)))return;
     std::cerr << "[API] " << it->second << " count="<<count<<" tid="<<cars_load32(r.base,ctx.fs_base+0x24);
