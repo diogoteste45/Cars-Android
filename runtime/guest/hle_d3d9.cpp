@@ -255,9 +255,38 @@ void adapter_identifier(X86Context& c,std::uint8_t* b){
     }
     ret(c,b,static_cast<u32>(hr),4);
 }
+// DXVK Android offers downscaled modes as well as the launcher surface.
+// Expose the selected mode alone only if it actually exists for this format.
+// Otherwise leave the driver's mode list intact.
+#ifdef __ANDROID__
+static bool surface_mode(IDirect3D9* f,u32 adapter,D3DFORMAT format,u32 count,D3DDISPLAYMODE& selected){
+    D3DDISPLAYMODE current{};
+    if(!count||count>128||FAILED(f->GetAdapterDisplayMode(adapter,&current))||
+       current.Width<640||current.Height<480||current.Format!=format)return false;
+    for(u32 i=count;i>0;--i){
+        D3DDISPLAYMODE m{};
+        if(SUCCEEDED(f->EnumAdapterModes(adapter,format,i-1,&m))&&
+           m.Width==current.Width&&m.Height==current.Height&&m.Format==format){
+            selected=m;
+            return true;
+        }
+    }
+    return false;
+}
+#endif
 void adapter_modes(X86Context& c,std::uint8_t* b){
     auto* f=factory(c,b,"IDirect3D9::GetAdapterModeCount");
-    ret(c,b,f->GetAdapterModeCount(arg(c,b,1),fmt(c,b,2)),3);
+    const auto adapter=arg(c,b,1);
+    const auto format=fmt(c,b,2);
+    auto count=f->GetAdapterModeCount(adapter,format);
+#ifdef __ANDROID__
+    D3DDISPLAYMODE mode{};
+    if(surface_mode(f,adapter,format,count,mode)){
+        std::fprintf(stderr,"[D3D9] launcher mode=%ux%u available=%u\n",mode.Width,mode.Height,count);
+        count=1;
+    }
+#endif
+    ret(c,b,count,3);
 }
 void adapter_display(X86Context& c,std::uint8_t* b,bool enumerate){
     auto* f=factory(c,b,enumerate?"IDirect3D9::EnumAdapterModes":"IDirect3D9::GetAdapterDisplayMode");
@@ -265,6 +294,18 @@ void adapter_display(X86Context& c,std::uint8_t* b,bool enumerate){
     const auto out=arg(c,b,argc-1);
     if(!output_ok(out,16))return ret(c,b,static_cast<u32>(D3DERR_INVALIDCALL),argc);
     D3DDISPLAYMODE m{};
+#ifdef __ANDROID__
+    if(enumerate){
+        const auto adapter=arg(c,b,1);
+        const auto format=fmt(c,b,2);
+        if(surface_mode(f,adapter,format,f->GetAdapterModeCount(adapter,format),m)){
+            if(arg(c,b,3)!=0)return ret(c,b,static_cast<u32>(D3DERR_INVALIDCALL),argc);
+            const u32 words[]={m.Width,m.Height,m.RefreshRate,static_cast<u32>(m.Format)};
+            write_guest(b,out,words,sizeof(words));
+            return ret(c,b,0,argc);
+        }
+    }
+#endif
     const auto hr=enumerate?f->EnumAdapterModes(arg(c,b,1),fmt(c,b,2),arg(c,b,3),&m):f->GetAdapterDisplayMode(arg(c,b,1),&m);
     if(SUCCEEDED(hr)){
         const u32 words[]={m.Width,m.Height,m.RefreshRate,static_cast<u32>(m.Format)};
@@ -832,7 +873,7 @@ void gfx_Reset(X86Context& c,std::uint8_t* b){
         g.FullScreen_RefreshRateInHz=h.FullScreen_RefreshRateInHz;g.PresentationInterval=h.PresentationInterval;
         write_guest(b,p,&g,sizeof g);
     }
-    if(rt().trace)std::fprintf(stderr,"[D3D9] Reset hr=0x%08X resolved=%ux%u\n",static_cast<u32>(hr),h.BackBufferWidth,h.BackBufferHeight);
+    std::fprintf(stderr,"[D3D9] Reset hr=0x%08X resolved=%ux%u\n",static_cast<u32>(hr),h.BackBufferWidth,h.BackBufferHeight);
     GFX_RET(hr,2);
 }
 bool gfx_rect(std::uint8_t* b,u32 p,RECT& out){if(!p)return true;if(!gfx_range(p,sizeof out))return false;read_guest(b,p,&out,sizeof out);return true;}

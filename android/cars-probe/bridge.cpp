@@ -194,6 +194,16 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             const bool cache_ready=(mkdir(cache.c_str(),0700)==0||errno==EEXIST)
                 &&stat(cache.c_str(),&cache_stat)==0&&S_ISDIR(cache_stat.st_mode)
                 &&access(cache.c_str(),W_OK)==0;
+            // Use writable private directories before loading either Vulkan or DXVK.
+            unsetenv("DXVK_SHADER_CACHE_PATH");
+            unsetenv("MESA_SHADER_CACHE_DIR");
+            unsetenv("MESA_SHADER_CACHE_MAX_SIZE");
+            if(cache_ready&&graphics=="modern"){
+                const bool dx=setenv("DXVK_SHADER_CACHE_PATH",cache.c_str(),1)==0;
+                const bool mesa=selection=="gen8"&&setenv("MESA_SHADER_CACHE_DIR",cache.c_str(),1)==0;
+                if(mesa)setenv("MESA_SHADER_CACHE_MAX_SIZE","128M",1);
+                std::cerr<<"[CACHE] configured dxvk="<<dx<<" turnip="<<mesa<<"\n";
+            }
             if(graphics=="legacy"){
                 if(cache_ready){
                     setenv("DXVK_STATE_CACHE_PATH",cache.c_str(),1);
