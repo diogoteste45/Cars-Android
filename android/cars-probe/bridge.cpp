@@ -293,6 +293,11 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_takePeak(JNIEnv*,jobject){
 }
 
 extern "C" JNIEXPORT jlong JNICALL
+Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_readBytes(JNIEnv*,jobject){
+    return static_cast<jlong>(bytes_read.load(std::memory_order_relaxed));
+}
+
+extern "C" JNIEXPORT jlong JNICALL
 Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_loadStats(JNIEnv*,jobject,jboolean report,jlong elapsed,jlong cpu){
     const auto ops=interpreted.load(), opens=pack_opens.load();
     if(report)std::fprintf(stderr,"[LOAD] frames=%llu instructions_sample=%llu decode_hits=%llu pak_opens=%llu pak_hits=%llu bytes_read=%llu elapsed_ms=%lld cpu_ms=%lld\n",

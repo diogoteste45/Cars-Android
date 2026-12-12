@@ -145,6 +145,7 @@ public class ProbeActivity extends Activity {
     private native void setBackground(boolean background);
     native long frameCount();
     native int takePeak();
+    private native long readBytes();
     private native long loadStats(boolean report,long elapsed,long cpu);
     private final Handler ui=new Handler(android.os.Looper.getMainLooper());
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
@@ -323,7 +324,13 @@ public class ProbeActivity extends Activity {
                 boolean report=sec>=nextReport||(frames>=5&&text.getVisibility()!=View.GONE);
                 long stats=loadStats(report,elapsed,android.os.Process.getElapsedCpuTime()-cpuStart);
                 if(report)nextReport=sec+5;
-                if(frames>=5){text.setVisibility(View.GONE);ui.postDelayed(this,5000);return;}
+                if(frames>=5){
+                    text.setVisibility(View.GONE);
+                    long kb=readBytes()/1000;
+                    share.setText(String.format(java.util.Locale.US,"LOG\n%.2f MB",kb/1000.0));
+                    ui.postDelayed(this,1000);
+                    return;
+                }
                 long packs=stats&0xffffffffL,millions=((stats>>>32)*1048576L)/1000000L;
                 String stage=frames>0?"Preparando a cena":millions>0?"Iniciando o motor":"Iniciando Vulkan";
                 text.setText(stage+"   •   "+sec+" s\n"+frames+" quadros   •   "+packs+" acessos a pacotes   •   "+millions+" mi de instruções");
@@ -334,7 +341,7 @@ public class ProbeActivity extends Activity {
             if(finished){exportLog();return;}
             new android.app.AlertDialog.Builder(this)
                 .setTitle("Exportar diagnóstico")
-                .setMessage("Encerrar o jogo para salvar o ZIP? Se ainda estiver carregando, você pode continuar aguardando.")
+                .setMessage("O contador mostra o total lido pelo jogo, incluindo leituras repetidas. Exportar encerra a sessão.")
                 .setNegativeButton("Continuar jogando",null)
                 .setPositiveButton("Encerrar e exportar",(dialog,which)->{
                     if(finished){exportLog();return;}
@@ -378,7 +385,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.78 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.79 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");
