@@ -619,21 +619,42 @@ void dev_draw_indexed(X86Context& c, std::uint8_t* b) {
     const auto type = static_cast<D3DPRIMITIVETYPE>(arg(c, b, 1));
     const u32 start = arg(c, b, 5), primitives = arg(c, b, 6);
     const auto it = rt().com.find(device.index_buffer);
-    if (type != D3DPT_TRIANGLELIST || it == rt().com.end() || it->second.lock_size) {
+    const auto reject = [&](const char* reason) {
+        if (rt().trace) {
+            auto n = ++rt().d3d_trace_counts[reason];
+            if (n <= 8 || !(n & (n-1)))
+                std::fprintf(stderr, "[D3D9] DrawIndexedPrimitive rejected reason=%s type=%u first=%u primitives=%u\n",
+                             reason, static_cast<u32>(type), start, primitives);
+        }
         ret(c, b, invalid_call, 7);
-        return;
+    };
+    if (it == rt().com.end() || it->second.kind != ComObject::IndexBuffer || it->second.lock_size)
+        return reject("unavailable-index-buffer");
+    // Index buffers admitted by CreateIndexBuffer are UINT16. Widen before
+    // arithmetic so a large primitive count cannot wrap past the bounds check.
+    const std::uint64_t n = primitives;
+    std::uint64_t count;
+    switch (type) {
+        case D3DPT_LINELIST: count = 2 * n; break;
+        case D3DPT_LINESTRIP: count = n + 1; break;
+        case D3DPT_TRIANGLELIST: count = 3 * n; break;
+        case D3DPT_TRIANGLESTRIP:
+        case D3DPT_TRIANGLEFAN: count = n + 2; break;
+        default: return reject("invalid-indexed-topology");
     }
     const auto offset = std::uint64_t{start} * 2;
-    const auto count = std::uint64_t{primitives} * 3;
-    if (offset + count * 2 > it->second.size) {
-        ret(c, b, invalid_call, 7);
-        return;
+    if (offset + count * 2 > it->second.size)
+        return reject("index-range");
+    const HRESULT hr = dev->DrawIndexedPrimitive(type,
+        static_cast<std::int32_t>(arg(c, b, 2)), arg(c, b, 3), arg(c, b, 4), start, primitives);
+    if (rt().trace || (rt().verify_indexed_quad && rt().presents == 0)) {
+        const auto draws = rt().d3d_trace_counts["IDirect3DDevice9::DrawIndexedPrimitive"];
+        if (rt().verify_indexed_quad || draws <= 8 || !(draws & (draws-1)) || std::getenv("CARS_TRACE_FULL"))
+            std::cerr << "[CARS] Índices: buffer=0x" << hx(device.index_buffer) << " offset=" << offset
+                      << " tipo=UINT16 count=" << count << " tamanho=" << it->second.size
+                      << " topology=" << static_cast<u32>(type) << " hr=0x" << hx(static_cast<u32>(hr)) << '\n';
     }
-    if (rt().trace || (rt().verify_indexed_quad && rt().presents == 0))
-        std::cerr << "[CARS] Índices: buffer=0x" << hx(device.index_buffer) << " offset=" << offset
-                  << " tipo=UINT16 count=" << count << " tamanho=" << it->second.size << '\n';
-    ret(c, b, static_cast<u32>(dev->DrawIndexedPrimitive(type,
-        static_cast<std::int32_t>(arg(c, b, 2)), arg(c, b, 3), arg(c, b, 4), start, primitives)), 7);
+    ret(c, b, static_cast<u32>(hr), 7);
 }
 
 void dev_set_stream_source(X86Context& c, std::uint8_t* b) {

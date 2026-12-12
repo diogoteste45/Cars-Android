@@ -62,7 +62,10 @@ struct MockDevice : IDirect3DDevice9 {
     }
     HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE type, int base, UINT min, UINT num,
                                  UINT first, UINT count) override {
-        CHECK(type == D3DPT_TRIANGLELIST && base == 4 && min == 0 && num == 4 && first == 10 && count == 2);
+        CHECK(base == 4 && min == 0 && num == 4 && count == 2);
+        if (type == D3DPT_TRIANGLELIST) CHECK(first == 10);
+        else if (type == D3DPT_LINESTRIP) CHECK(first == 61);
+        else CHECK(first == 60 && (type == D3DPT_TRIANGLESTRIP || type == D3DPT_TRIANGLEFAN || type == D3DPT_LINELIST));
         CHECK(index && index->bytes[20] == 1);
         ++indexed_draws;
         return D3D_OK;
@@ -322,6 +325,15 @@ int main() {
     CHECK(invoke(dev, 82, {dev, D3DPT_TRIANGLELIST, 4, 0, 4, 10, 0xFFFFFFFFu}) == rejected);
     CHECK(invoke(dev, 82, {dev, D3DPT_TRIANGLELIST, 4, 0, 4, 10, 2}) == D3D_OK);
     CHECK(mock->dev->indexed_draws == 1);
+    // The 128-byte buffer has exactly four UINT16 indices left at offset 60.
+    for (auto type : {D3DPT_TRIANGLESTRIP, D3DPT_TRIANGLEFAN, D3DPT_LINELIST, D3DPT_LINESTRIP}) {
+        const u32 first = type == D3DPT_LINESTRIP ? 61 : 60;
+        CHECK(invoke(dev, 82, {dev, type, 4, 0, 4, first, 2}) == D3D_OK);
+        CHECK(invoke(dev, 82, {dev, type, 4, 0, 4, first+1, 2}) == rejected);
+        CHECK(invoke(dev, 82, {dev, type, 4, 0, 4, 0, 0xffffffffu}) == rejected);
+    }
+    CHECK(invoke(dev, 82, {dev, 1, 4, 0, 4, 0, 2}) == rejected);
+    CHECK(mock->dev->indexed_draws == 5);
     CHECK(invoke(dev, 104, {dev, 0}) == D3D_OK);
     CHECK(invoke(ib, 2, {ib}) == 0);
     // slot sem implementação -> trap explícito

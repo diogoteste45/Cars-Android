@@ -121,4 +121,5 @@ struct IDirect3DDevice9 : IUnknown {
 IDirect3D9* Direct3DCreate9(UINT);
 
 inline constexpr DWORD D3DFVF_XYZRHW = 0x04, D3DFVF_DIFFUSE = 0x40;
-inline constexpr unsigned D3DPT_TRIANGLELIST = 4;
+inline constexpr unsigned D3DPT_LINELIST = 2, D3DPT_LINESTRIP = 3;
+inline constexpr unsigned D3DPT_TRIANGLELIST = 4, D3DPT_TRIANGLESTRIP = 5, D3DPT_TRIANGLEFAN = 6;
