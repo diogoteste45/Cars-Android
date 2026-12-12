@@ -30,6 +30,9 @@
 
 #if defined(CARS_BINK_FFMPEG)
 #include <fstream>
+#include <condition_variable>
+#include <exception>
+#include <mutex>
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>

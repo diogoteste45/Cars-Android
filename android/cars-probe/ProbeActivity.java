@@ -307,7 +307,7 @@ public class ProbeActivity extends Activity {
         }
         TextView text=new TextView(this);text.setTextColor(0xffffffff);text.setTextSize(12);text.setBackgroundColor(0x99000000);text.setPadding(dp(8),dp(4),dp(8),dp(4));text.setMaxLines(3);
         FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER);panel.addView(text,tp);
-        Button share=new Button(this);share.setText("LOG");share.setTextSize(11);share.setAlpha(.8f);
+        Button share=new Button(this);share.setText("LOG");share.setTextSize(10);share.setPadding(0,0,0,0);share.setIncludeFontPadding(false);share.setSingleLine(false);share.setMaxLines(2);share.setGravity(android.view.Gravity.CENTER);share.setAlpha(.8f);
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
         bg.setColor(0xbb181723);bg.setCornerRadius(dp(12));bg.setStroke(dp(1),0x77ffffff);share.setBackground(bg);
         FrameLayout.LayoutParams sp=new FrameLayout.LayoutParams(dp(76),dp(44),Gravity.TOP|Gravity.CENTER_HORIZONTAL);sp.setMargins(dp(116),dp(6),0,0);panel.addView(share,sp);
@@ -385,7 +385,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.79 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.80 | "+w+"x"+h+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");

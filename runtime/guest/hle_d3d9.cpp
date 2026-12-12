@@ -504,7 +504,7 @@ void dev_present(X86Context& c, std::uint8_t* b) {
     }
     if(r.window)if(const auto stop=r.window->stop_reason())throw GuestExit{stop};
     using Clock = std::chrono::steady_clock;
-    const auto before = r.trace ? Clock::now() : Clock::time_point{};
+    const auto before = Clock::now();
     const auto window=static_cast<HWND>(native_hwnd(wnd_g));
     const auto present=[=] {
         return dev->Present(src_g ? &s : nullptr, dst_g ? &d : nullptr, window, nullptr);
@@ -513,6 +513,20 @@ void dev_present(X86Context& c, std::uint8_t* b) {
         object(arg(c,b,0),ComObject::Device).multithreaded_device && !std::getenv("CARS_SYNC_PRESENT");
     if(cooperative && !r.present_worker) r.present_worker=std::make_shared<PresentWorker>();
     const HRESULT hr=cooperative ? r.present_worker->run(r,c,present) : present();
+#if defined(__ANDROID__)
+    // Includes scheduler time while waiting for Present, not GPU execution time.
+    static thread_local auto start=before;
+    static thread_local long long total=0,peak=0,frames=0;
+    const auto done=Clock::now();
+    const long long us=std::chrono::duration_cast<std::chrono::microseconds>(done-before).count();
+    total+=us;peak=std::max(peak,us);++frames;
+    if(done-start>=std::chrono::seconds(5)){
+        const auto elapsed=std::chrono::duration<double,std::milli>(done-start).count();
+        std::fprintf(stderr,"[PERF] frames=%lld frame_avg_ms=%.2f present_avg_ms=%.2f present_peak_ms=%.2f\n",
+                     frames,elapsed/frames,total/(1000.0*frames),peak/1000.0);
+        start=done;frames=total=peak=0;
+    }
+#endif
     if (r.trace) {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-before).count();
         if (ms >= 100) std::fprintf(stderr,"[SLOW-PRESENT] frame=%u ms=%lld hr=0x%08X\n",
