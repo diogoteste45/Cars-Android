@@ -1062,6 +1062,9 @@ private:
  }
 #endif
 #include "cars_fused.inc"
+#if __has_include("cars_extra.inc")
+#include "cars_extra.inc"
+#endif
 #endif
 #if __has_include("cars_vertex.inc")
  VertexStream vertex_stream;
@@ -1112,6 +1115,10 @@ public:
   // Consume bulk prefixes before dispatching the scalar tail.
   if(!aot_gap&&grouped(c,ip))return;
 #if __has_include("cars_fused.inc")
+#if __has_include("cars_extra.inc")
+  // Private verified blocks must pass matches_group before changing guest state.
+  if(!aot_gap&&!rt.trace&&!rt.verify&&!rt.missing_collector&&!log&&run_extra(c,ip))return;
+#endif
   if(!aot_gap&&fusion_candidate(ip)&&!rt.trace&&!rt.verify&&!rt.missing_collector&&!log&&run_fused(c,ip))return;
 #endif
 #endif
