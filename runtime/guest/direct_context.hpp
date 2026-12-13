@@ -50,7 +50,7 @@ class DirectContext {
  // Session-local L1. The backing vectors have stable storage after prepare().
  // A tag alone is insufficient: a backing slot can be reassigned.
  enum class Fast : std::uint8_t { Generic, Copy, Constant, Load, Store, Address,
-     Push, Pop, Add, Sub, Compare, Test, Xor, And, Or, Branch, Call, Jump, Return, PushImm, Inc, Dec, ScalarLoad, ScalarStore, ScalarCopy, ScalarMath, StoreImm, CompareImm, Shift };
+     Push, Pop, Add, Sub, Compare, Test, Xor, And, Or, Branch, Call, Jump, Return, PushImm, Inc, Dec, ScalarLoad, ScalarStore, ScalarCopy, ScalarMath, StoreImm, CompareImm, Shift, IndexedLoad, IndexedStore, IndexedAddress };
  struct Recent {
   u32 ip=0;
   Fast op=Fast::Generic;
@@ -59,6 +59,7 @@ class DirectContext {
   u32 immediate=0,offset=0;
   ZydisMnemonic branch=ZYDIS_MNEMONIC_INVALID;
   bool literal=false,memory_source=false;
+  std::uint8_t index=0,scale=0;
  };
  std::uint64_t compact_hits=0;
  std::uint64_t recent_hits=0;
@@ -380,6 +381,26 @@ class DirectContext {
           o.mem.base>=ZYDIS_REGISTER_EAX&&o.mem.base<=ZYDIS_REGISTER_EDI&&
           o.mem.index==ZYDIS_REGISTER_NONE;
   };
+  // Predecode base + scaled index + displacement. Read all operands
+  // before updating the destination, which may also be the index.
+  if(i.operand_count_visible==2&&(i.mnemonic==ZYDIS_MNEMONIC_MOV||i.mnemonic==ZYDIS_MNEMONIC_LEA)){
+   const bool store=a.type==ZYDIS_OPERAND_TYPE_MEMORY;
+   const auto& m=store?a:b;
+   const auto& reg=store?b:a;
+   if(m.type==ZYDIS_OPERAND_TYPE_MEMORY&&m.size==32&&gpr(reg)&&
+      (!store||i.mnemonic==ZYDIS_MNEMONIC_MOV)&&
+      (m.mem.segment==ZYDIS_REGISTER_DS||m.mem.segment==ZYDIS_REGISTER_SS)&&
+      m.mem.base>=ZYDIS_REGISTER_EAX&&m.mem.base<=ZYDIS_REGISTER_EDI&&
+      m.mem.index>=ZYDIS_REGISTER_EAX&&m.mem.index<=ZYDIS_REGISTER_EDI){
+    line.dst=reg.reg.value-ZYDIS_REGISTER_EAX;
+    line.src=m.mem.base-ZYDIS_REGISTER_EAX;
+    line.index=m.mem.index-ZYDIS_REGISTER_EAX;
+    line.scale=m.mem.scale;
+    line.immediate=u32(m.mem.disp.value);
+    line.op=store?Fast::IndexedStore:(i.mnemonic==ZYDIS_MNEMONIC_LEA?Fast::IndexedAddress:Fast::IndexedLoad);
+    return;
+   }
+  }
   if(simple(a)&&b.type==ZYDIS_OPERAND_TYPE_IMMEDIATE&&i.operand_count_visible==2&&
      (i.mnemonic==ZYDIS_MNEMONIC_MOV||i.mnemonic==ZYDIS_MNEMONIC_CMP)){
    line.dst=a.mem.base-ZYDIS_REGISTER_EAX;
@@ -460,6 +481,12 @@ class DirectContext {
        line.branch==ZYDIS_MNEMONIC_SHR?1u:2u,32);break;
    case Fast::Copy:dst=src;break;
    case Fast::Constant:dst=line.immediate;break;
+   case Fast::IndexedLoad:case Fast::IndexedStore:case Fast::IndexedAddress:{
+    const u32 addr=src+(c.*regs[line.index])*line.scale+line.immediate;
+    if(line.op==Fast::IndexedStore)write_word(c,addr,dst,4);
+    else dst=line.op==Fast::IndexedLoad?read_word(c,addr,4):addr;
+    break;
+   }
    case Fast::Load:dst=read_word(c,src+line.immediate,4);break;
    case Fast::StoreImm:write_word(c,dst+line.offset,line.immediate,4);break;
    case Fast::CompareImm:cars_arit_n(c,read_word(c,dst+line.offset,4),line.immediate,32,true);break;
