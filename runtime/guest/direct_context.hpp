@@ -5,6 +5,7 @@
 // regions are interpreted from live memory. No persistent instruction cache.
 #include "hle.hpp"
 #include "vertex_batch.hpp"
+#include "group_math.hpp"
 #include "missing_collector.hpp"
 #include "visited_addresses.hpp"
 #include <Zydis/Zydis.h>
@@ -48,7 +49,7 @@ class DirectContext {
  // Session-local L1. The backing vectors have stable storage after prepare().
  // A tag alone is insufficient: a four-way slot can be reassigned.
  enum class Fast : std::uint8_t { Generic, Copy, Constant, Load, Store, Address,
-     Push, Pop, Add, Sub, Compare, Test, Xor, And, Or, Branch, Call, Jump, Return, PushImm, Inc, Dec, ScalarLoad, ScalarStore, ScalarCopy, Shift };
+     Push, Pop, Add, Sub, Compare, Test, Xor, And, Or, Branch, Call, Jump, Return, PushImm, Inc, Dec, ScalarLoad, ScalarStore, ScalarCopy, ScalarMath, Shift };
  struct Recent {
   u32 ip=0;
   Fast op=Fast::Generic;
@@ -56,7 +57,7 @@ class DirectContext {
   Slot* entry=nullptr;
   u32 immediate=0;
   ZydisMnemonic branch=ZYDIS_MNEMONIC_INVALID;
-  bool literal=false;
+  bool literal=false,memory_source=false;
  };
  std::uint64_t compact_hits=0;
  std::uint64_t recent_hits=0;
@@ -308,7 +309,9 @@ class DirectContext {
   const auto& d=slot.decoded;
   const auto& i=d.ins;
   line.length=i.length;
-  if(d.family==Family::Sse&&i.mnemonic==ZYDIS_MNEMONIC_MOVSS&&i.address_width==32&&
+  if(d.family==Family::Sse&&i.address_width==32&&
+     (i.mnemonic==ZYDIS_MNEMONIC_MOVSS||i.mnemonic==ZYDIS_MNEMONIC_MULSS||
+      i.mnemonic==ZYDIS_MNEMONIC_ADDSS||i.mnemonic==ZYDIS_MNEMONIC_SUBSS)&&
      i.operand_count_visible==2&&i.raw.prefix_count==1){
    const auto& a=d.ops[0];const auto& b=d.ops[1];
    const auto xmm=[](const Op& o){return cars::direct::xmm(o)&&o.reg.value<=ZYDIS_REGISTER_XMM7;};
@@ -317,7 +320,17 @@ class DirectContext {
       (o.mem.segment==ZYDIS_REGISTER_DS||o.mem.segment==ZYDIS_REGISTER_SS)&&
       o.mem.base>=ZYDIS_REGISTER_EAX&&o.mem.base<=ZYDIS_REGISTER_EDI&&o.mem.index==ZYDIS_REGISTER_NONE;
    };
-   if(xmm(a)&&mem(b)){
+   if(i.mnemonic!=ZYDIS_MNEMONIC_MOVSS){
+    if(!xmm(a)||(!mem(b)&&!xmm(b)))return;
+    line.op=Fast::ScalarMath;
+    line.dst=a.reg.value-ZYDIS_REGISTER_XMM0;
+    line.branch=i.mnemonic;
+    if(mem(b)){
+     line.src=b.mem.base-ZYDIS_REGISTER_EAX;
+     line.immediate=u32(b.mem.disp.value);
+    }else line.src=b.reg.value-ZYDIS_REGISTER_XMM0;
+    line.memory_source=mem(b);
+   }else if(xmm(a)&&mem(b)){
     line.op=Fast::ScalarLoad;line.dst=a.reg.value-ZYDIS_REGISTER_XMM0;
     line.src=b.mem.base-ZYDIS_REGISTER_EAX;line.immediate=u32(b.mem.disp.value);
    }else if(mem(a)&&xmm(b)){
@@ -420,6 +433,13 @@ class DirectContext {
    case Fast::PushImm:push(c,line.immediate);break;
    case Fast::And:dst=cars_logic_n(c,dst&src,32);break;
    case Fast::Or:dst=cars_logic_n(c,dst|src,32);break;
+   case Fast::ScalarMath:{
+    const auto rhs=line.memory_source?read_word(c,src+line.immediate,4):c.xmm[line.src][0];
+    if(line.branch==ZYDIS_MNEMONIC_ADDSS)scalar_group<CarsSse::addss>(c,line.dst,rhs);
+    else if(line.branch==ZYDIS_MNEMONIC_SUBSS)scalar_group<CarsSse::subss>(c,line.dst,rhs);
+    else scalar_group<CarsSse::mulss>(c,line.dst,rhs);
+    break;
+   }
    case Fast::ScalarLoad:c.xmm[line.dst]={read_word(c,src+line.immediate,4),0,0,0};break;
    case Fast::ScalarStore:write_word(c,dst+line.immediate,c.xmm[line.src][0],4);break;
    case Fast::ScalarCopy:c.xmm[line.dst][0]=c.xmm[line.src][0];break;
@@ -939,13 +959,14 @@ private:
   }
   return &slot;
  }
- std::uint64_t transforms=0,copied=0,decode_misses=0,next_progress=0,next_report=33554432;
+ std::uint64_t transforms=0,copied=0,decode_misses=0,next_progress=0,next_report=8388608;
 #if defined(__ANDROID__) && defined(CARS_SOFTFLOAT) && __has_include("cars_groups.inc")
  // Optional private grouping metadata. Never admit writable or patched
  // instructions, interior handlers or ranges that cross an execution boundary.
  template<std::size_t N>
  bool matches_group(X86Context& c,u32 ip,const std::uint8_t (&expected)[N]){
-  if(!rt.mapped||!rt.mapped(ip,N)||std::memcmp(rt.base+ip,expected,N))return false;
+  if(!permanent(c,ip,N)&&(!rt.mapped||!rt.mapped(ip,N)))return false;
+  if(std::memcmp(rt.base+ip,expected,N))return false;
   if(c.block_end>=ip&&c.block_end-ip<N)return false;
   for(const auto& r:rt.code_regions){
    if(r.writable||r.name!=".text"||ip<r.first||std::uint64_t(ip)+N>r.end)continue;
@@ -957,7 +978,12 @@ private:
     const auto a=ip+i;
     const auto n=std::min<unsigned>(N-i,4096-(a&4095));
     const auto& page=c.dispatch->pages[a>>12];
-    if(page)for(unsigned j=0;j<n;++j)if(page[(a&4095)+j])return false;
+    if(page){
+     // Compare the same live handler interval in bulk. A newly installed
+     // entry must invalidate a group even if its instruction bytes match.
+     static constexpr std::array<X86Handler,std::min<std::size_t>(N,4096)> empty{};
+     if(std::memcmp(page.get()+(a&4095),empty.data(),n*sizeof(X86Handler)))return false;
+    }
     i+=n;
    }
    return true;
@@ -965,6 +991,12 @@ private:
   return false;
  }
 #include "cars_groups.inc"
+#if __has_include("cars_fused.inc")
+ // Private groups are restricted to unchanged read-only spans by
+ // matches_group(). Never cross an installed handler or a backward edge.
+ std::uint64_t fused_steps=0,fused_calls=0;
+#include "cars_fused.inc"
+#endif
 #if __has_include("cars_vertex.inc")
  VertexStream vertex_stream;
  std::uint64_t applied=0,declined=0;
@@ -980,9 +1012,13 @@ public:
    rt.window->load_progress(instructions,decode_hits);
 #ifdef __ANDROID__
    if(instructions>=next_report){
-    next_report=instructions+33554432;
+    next_report=instructions+8388608;
 #if defined(CARS_SOFTFLOAT) && __has_include("cars_groups.inc") && __has_include("cars_vertex.inc")
     report_vertices();
+#if __has_include("cars_fused.inc")
+    std::fprintf(stderr,"[FUSION] frame=%u blocks=%llu operations=%llu\n",
+      rt.presents,(unsigned long long)fused_calls,(unsigned long long)fused_steps);
+#endif
 #endif
     std::fprintf(stderr,"[CPU] interpreted=%llu l1_hits=%llu decode_hits=%llu compact=%llu\n",
        (unsigned long long)instructions,(unsigned long long)recent_hits,(unsigned long long)decode_hits,(unsigned long long)compact_hits);
@@ -1002,6 +1038,9 @@ public:
    if(vertex_step(c,ip))return;
    ++declined;
   }
+#endif
+#if __has_include("cars_fused.inc")
+  if(!aot_gap&&fusion_candidate(ip)&&!rt.trace&&!rt.verify&&!rt.missing_collector&&!log&&run_fused(c,ip))return;
 #endif
   if(!aot_gap&&grouped(c,ip))return;
 #endif

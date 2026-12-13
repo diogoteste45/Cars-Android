@@ -23,10 +23,15 @@ struct VertexTransform {
   const auto* v=in.vertex.data();
   const auto* m=in.matrix.data();
   if(!cars_affine_group(c,v,m))return false;
-  for(unsigned i=0;i<4;++i){
-   cars_x87_store(c,output.data(),4*i,4);
-   cars_x87_pop(c);
-  }
+  // Only the final store's C1 survives. Earlier conversions still
+  // round individually and accumulate masked exceptions in one scope.
+  auto store_prefix=[&](unsigned offset,unsigned count){
+   for(unsigned i=0;i<count;++i){
+    const auto bits=extF80_to_f32(cars_x87_get(c,0)).v;
+    std::memcpy(output.data()+offset+4*i,&bits,4);
+    cars_x87_pop(c);
+   }
+  };
   // Only the final store determines C1. Accumulate sticky exception
   // flags once for all nine products, preserving each guest rounding.
   std::uint32_t normal[3],matrix[16];
@@ -38,23 +43,25 @@ struct VertexTransform {
   }
   {
    CarsX87Host scope(c);
+   store_prefix(0,4);
+   CarsX87Value axis[3];
+   for(unsigned i=0;i<3;++i)axis[i]=f32_to_extF80(float32_t{normal[i]});
    for(unsigned j=0;j<3;++j){
     auto product=[&](unsigned row){
-     return extF80_mul(f32_to_extF80(float32_t{normal[row]}),
+     return extF80_mul(axis[row],
                        f32_to_extF80(float32_t{matrix[row*4+j]}));
     };
     auto a=product(0),b=product(1),last=product(2);
     c.x87[(c.x87_top+2+j)&7]=last;
     c.x87[(c.x87_top+5+j)&7]=extF80_add(extF80_add(a,b),last);
    }
+   c.x87_top=(c.x87_top+5)&7;
+   for(unsigned j=0;j<3;++j)c.x87_used|=1u<<((c.x87_top+j)&7);
+   store_prefix(16,2);
    cars_x87_raise(c,scope.exceptions());
   }
-  c.x87_top=(c.x87_top+5)&7;
-  for(unsigned j=0;j<3;++j)c.x87_used|=1u<<((c.x87_top+j)&7);
-  for(unsigned j=0;j<3;++j){
-   cars_x87_store(c,output.data(),16+j*4,4);
-   cars_x87_pop(c);
-  }
+  cars_x87_store(c,output.data(),24,4);
+  cars_x87_pop(c);
   stack=c.x87;status=c.x87_status;return true;
  }
  static void execute(void* data,unsigned low,unsigned high) noexcept {
