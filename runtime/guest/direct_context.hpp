@@ -47,21 +47,22 @@ class DirectContext {
   bool visited;
  };
  // Session-local L1. The backing vectors have stable storage after prepare().
- // A tag alone is insufficient: a four-way slot can be reassigned.
+ // A tag alone is insufficient: a backing slot can be reassigned.
  enum class Fast : std::uint8_t { Generic, Copy, Constant, Load, Store, Address,
-     Push, Pop, Add, Sub, Compare, Test, Xor, And, Or, Branch, Call, Jump, Return, PushImm, Inc, Dec, ScalarLoad, ScalarStore, ScalarCopy, ScalarMath, Shift };
+     Push, Pop, Add, Sub, Compare, Test, Xor, And, Or, Branch, Call, Jump, Return, PushImm, Inc, Dec, ScalarLoad, ScalarStore, ScalarCopy, ScalarMath, StoreImm, CompareImm, Shift };
  struct Recent {
   u32 ip=0;
   Fast op=Fast::Generic;
   std::uint8_t dst=0,src=0,length=0;
   Slot* entry=nullptr;
-  u32 immediate=0;
+  u32 immediate=0,offset=0;
   ZydisMnemonic branch=ZYDIS_MNEMONIC_INVALID;
   bool literal=false,memory_source=false;
  };
  std::uint64_t compact_hits=0;
  std::uint64_t recent_hits=0;
- std::vector<Recent> recent=std::vector<Recent>(65536);
+ static constexpr unsigned recent_index(u32 ip){return (ip^(ip>>17))&131071u;}
+ std::vector<Recent> recent=std::vector<Recent>(131072);
  static bool permanent(const X86Context& c,u32 a,unsigned n){
 #if defined(__ANDROID__) && defined(CARS_AOT_ONLY)
   if(c.dispatch){
@@ -92,12 +93,12 @@ class DirectContext {
  }
  // Four choices per set keep unrelated hot paths from repeatedly
  // evicting one another. Keep tags together and validate bytes on every hit.
- static constexpr unsigned sets=16384, ways=4;
+ static constexpr unsigned sets=16384, ways=8;
  struct Tags {std::array<u32,ways> ip{};unsigned used=0,next=0;};
  std::vector<Tags> tags=std::vector<Tags>(sets);
  // Allocate slabs only as the working set grows. All L1 pointers stay stable.
  std::vector<std::unique_ptr<Slot[]>> cache=std::vector<std::unique_ptr<Slot[]>>(sets*ways/32);
- static_assert(sizeof(Slot)*sets*ways<=96*1024*1024);
+ static_assert(sizeof(Slot)*sets*ways<=192*1024*1024);
  Slot& cached_slot(unsigned index){
   auto& slab=cache[index/32];
   if(!slab)slab=std::make_unique<Slot[]>(32);
@@ -120,14 +121,14 @@ class DirectContext {
   const auto set=(ip*2654435761u)>>18;
   auto& t=tags[set];
   for(unsigned i=0;i<t.used;++i)
-   if(t.ip[i]==ip)return cached_slot(set*ways+i);
+   if(t.ip[i]==ip)return cached_slot(i*sets+set);
   const auto i=t.used<ways?t.used++:t.next++%ways;
   t.ip[i]=ip;
-  return cached_slot(set*ways+i);
+  return cached_slot(i*sets+set);
  }
  bool decode(Slot& slot,u32 ip,const std::uint8_t* bytes,std::size_t size){
    if(slot.valid){
-    auto& old=recent[(slot.ip^(slot.ip>>16))&65535u];
+    auto& old=recent[recent_index(slot.ip)];
     if(old.entry==&slot)old={};
    }
    return decode_one(decoder,slot,ip,bytes,size);
@@ -378,6 +379,13 @@ class DirectContext {
           o.mem.base>=ZYDIS_REGISTER_EAX&&o.mem.base<=ZYDIS_REGISTER_EDI&&
           o.mem.index==ZYDIS_REGISTER_NONE;
   };
+  if(simple(a)&&b.type==ZYDIS_OPERAND_TYPE_IMMEDIATE&&i.operand_count_visible==2&&
+     (i.mnemonic==ZYDIS_MNEMONIC_MOV||i.mnemonic==ZYDIS_MNEMONIC_CMP)){
+   line.dst=a.mem.base-ZYDIS_REGISTER_EAX;
+   line.offset=u32(a.mem.disp.value);line.immediate=u32(b.imm.value.u);
+   line.op=i.mnemonic==ZYDIS_MNEMONIC_MOV?Fast::StoreImm:Fast::CompareImm;
+   return;
+  }
   if(i.mnemonic==ZYDIS_MNEMONIC_MOV&&simple(a)&&gpr(b)){
    line.dst=a.mem.base-ZYDIS_REGISTER_EAX;line.src=b.reg.value-ZYDIS_REGISTER_EAX;
    line.immediate=u32(a.mem.disp.value);line.op=Fast::Store;return;
@@ -396,7 +404,10 @@ class DirectContext {
    line.src=b.mem.base-ZYDIS_REGISTER_EAX;line.immediate=u32(b.mem.disp.value);
    line.op=i.mnemonic==ZYDIS_MNEMONIC_LEA?Fast::Address:Fast::Load;return;
   }
-  if(gpr(b))line.src=b.reg.value-ZYDIS_REGISTER_EAX;
+  if(simple(b)){
+   line.memory_source=true;line.src=b.mem.base-ZYDIS_REGISTER_EAX;
+   line.offset=u32(b.mem.disp.value);
+  }else if(gpr(b))line.src=b.reg.value-ZYDIS_REGISTER_EAX;
   else if(b.type==ZYDIS_OPERAND_TYPE_IMMEDIATE){
    line.immediate=u32(b.imm.value.u);line.literal=true;
   }else return;
@@ -419,7 +430,8 @@ class DirectContext {
   static constexpr u32 X86Context::*regs[]={&X86Context::eax,&X86Context::ecx,&X86Context::edx,&X86Context::ebx,
       &X86Context::esp,&X86Context::ebp,&X86Context::esi,&X86Context::edi};
   auto& dst=c.*regs[line.dst];
-  const u32 src=line.literal?line.immediate:c.*regs[line.src];
+  u32 src=line.literal?line.immediate:c.*regs[line.src];
+  if(line.memory_source&&line.op!=Fast::ScalarMath)src=read_word(c,src+line.offset,4);
   u32 next=line.ip+line.length;
   switch(line.op){
    case Fast::Inc:case Fast::Dec:{
@@ -448,6 +460,8 @@ class DirectContext {
    case Fast::Copy:dst=src;break;
    case Fast::Constant:dst=line.immediate;break;
    case Fast::Load:dst=read_word(c,src+line.immediate,4);break;
+   case Fast::StoreImm:write_word(c,dst+line.offset,line.immediate,4);break;
+   case Fast::CompareImm:cars_arit_n(c,read_word(c,dst+line.offset,4),line.immediate,32,true);break;
    case Fast::Store:write_word(c,dst+line.immediate,src,4);break;
    case Fast::Address:dst=src+line.immediate;break;
    case Fast::Push:push(c,dst);break;
@@ -623,8 +637,8 @@ public:
   if(!self||b!=self->rt.base)x86_trap(c,c.eip_atual,"direct context unavailable");
   self->step(c,c.indirect_target);
  }
- // Keep straight-line fallback work local. Always return to the scheduler
- // for backward edges, callbacks, compiled handlers and at the batch limit.
+ // Batch local branches as well as straight-line code. Preserve the
+ // scheduler checkpoint on each back edge and stop at installed handlers.
  static void dispatch_batch(X86Context& c,std::uint8_t* b){
   auto* self=current.load();
   if(!self||b!=self->rt.base)x86_trap(c,c.eip_atual,"direct context unavailable");
@@ -632,7 +646,12 @@ public:
   for(unsigned count=1;;++count){
    self->step(c,ip);
    const auto next=c.eip_atual;
-   if(count==64||next<=ip||next==c.block_end||cars_lookup(c,next))return;
+   if(count==64||next==c.block_end||cars_lookup(c,next))return;
+   if(next<=ip){
+    if(!c.checkpoint||c.observe_icall||c.observe_edge||self->rt.missing_collector)return;
+    c.checkpoint(c);
+    if(c.eip_atual!=next||cars_lookup(c,next))return;
+   }
    c.indirect_target=ip=next;
   }
  }
@@ -913,7 +932,7 @@ private:
     auto* ready=ahead->cell(ip).load(std::memory_order_acquire);
     if(ready&&ready->ip==ip&&ready->decoded.ins.length<=size&&same_bytes(*ready,bytes)){
      if(slot.valid){
-      auto& old=recent[(slot.ip^(slot.ip>>16))&65535u];
+      auto& old=recent[recent_index(slot.ip)];
       if(old.entry==&slot)old={};
      }
      slot=*ready;++ahead->hits;supplied=true;
@@ -995,6 +1014,24 @@ private:
  // Private groups are restricted to unchanged read-only spans by
  // matches_group(). Never cross an installed handler or a backward edge.
  std::uint64_t fused_steps=0,fused_calls=0;
+#if __has_include("cars_vertex.inc")
+ struct WorkSample {
+  std::uint64_t ops=0,misses=0,fast=0,groups=0,vertices=0,hits=0;
+  u32 frame=0;
+ } sample;
+ void report_work(){
+  if(rt.presents==sample.frame)return;
+  const auto elapsed=rt.presents-sample.frame;
+  const auto delta=instructions-sample.ops;
+  if(delta>=1000000&&elapsed<=4){
+   std::fprintf(stderr,"[FRAME-WORK] end=%u frames=%u ops=%llu decodes=%llu compact=%llu grouped=%llu vertices=%llu reused=%llu\n",
+     rt.presents,elapsed,(unsigned long long)delta,(unsigned long long)(decode_misses-sample.misses),
+     (unsigned long long)(compact_hits-sample.fast),(unsigned long long)(fused_steps-sample.groups),
+     (unsigned long long)(applied-sample.vertices),(unsigned long long)(vertex_stream.reused_vertices-sample.hits));
+  }
+  sample={instructions,decode_misses,compact_hits,fused_steps,applied,vertex_stream.reused_vertices,rt.presents};
+ }
+#endif
 #include "cars_fused.inc"
 #endif
 #if __has_include("cars_vertex.inc")
@@ -1010,14 +1047,17 @@ public:
   if(instructions>=next_progress && rt.window){
    next_progress=instructions+1048576;
    rt.window->load_progress(instructions,decode_hits);
+#if defined(__ANDROID__) && defined(CARS_SOFTFLOAT) && __has_include("cars_groups.inc") && __has_include("cars_fused.inc") && __has_include("cars_vertex.inc")
+   report_work();
+#endif
 #ifdef __ANDROID__
    if(instructions>=next_report){
     next_report=instructions+8388608;
 #if defined(CARS_SOFTFLOAT) && __has_include("cars_groups.inc") && __has_include("cars_vertex.inc")
     report_vertices();
 #if __has_include("cars_fused.inc")
-    std::fprintf(stderr,"[FUSION] frame=%u blocks=%llu operations=%llu\n",
-      rt.presents,(unsigned long long)fused_calls,(unsigned long long)fused_steps);
+    std::fprintf(stderr,"[FUSION] frame=%u blocks=%llu operations=%llu reused_vertices=%llu\n",
+      rt.presents,(unsigned long long)fused_calls,(unsigned long long)fused_steps,(unsigned long long)vertex_stream.reused_vertices);
 #endif
 #endif
     std::fprintf(stderr,"[CPU] interpreted=%llu l1_hits=%llu decode_hits=%llu compact=%llu\n",
@@ -1039,12 +1079,13 @@ public:
    ++declined;
   }
 #endif
+  // Consume bulk prefixes before dispatching the scalar tail.
+  if(!aot_gap&&grouped(c,ip))return;
 #if __has_include("cars_fused.inc")
   if(!aot_gap&&fusion_candidate(ip)&&!rt.trace&&!rt.verify&&!rt.missing_collector&&!log&&run_fused(c,ip))return;
 #endif
-  if(!aot_gap&&grouped(c,ip))return;
 #endif
-  auto& line=recent[(ip^(ip>>16))&65535u];
+  auto& line=recent[recent_index(ip)];
   Slot* cached=line.entry;
   // Only a successful slow admission of permanent bytes populates L1.
   // Writable code is compared against live memory on every execution too.
