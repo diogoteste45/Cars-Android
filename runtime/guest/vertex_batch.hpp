@@ -1,5 +1,6 @@
 #pragma once
 #include "parallel_ranges.hpp"
+#include <vector>
 #include "transform_group.hpp"
 #if defined(CARS_SOFTFLOAT)
 namespace cars::hle {
@@ -75,7 +76,27 @@ struct VertexTransform {
 // The owner must revalidate each snapshot before committing any result.
 struct VertexStream {
  static constexpr unsigned capacity=256;
- std::array<VertexTransform,capacity*2> items{};
+ // Rotate buffers on misses. A hash selects a candidate only. Compare
+ // every input byte, x87 mode and secondary mask before reusing output.
+ using Buffer=std::vector<VertexTransform>;
+ struct Batch {
+  Buffer data;
+  std::array<bool,capacity> secondary{};
+  unsigned count=0;
+ };
+ std::array<Batch,64> history;
+ Buffer items=Buffer(capacity*2);
+ VertexTransform* active=nullptr;
+ std::uint64_t reused_vertices=0;
+ bool cache_disabled=false;
+ bool matches(const Batch& batch,unsigned n) const {
+  if(batch.count!=n||secondary!=batch.secondary)return false;
+  for(unsigned i=0;i<n;++i){
+   for(unsigned j=2*i;j<=2*i+unsigned(secondary[i]);++j)
+    if(!batch.data[j].valid||!(items[j].in==batch.data[j].in))return false;
+  }
+  return true;
+ }
  std::array<bool,capacity> secondary{};
  ParallelRanges ranges;
  unsigned ready=0,count=0;
@@ -84,17 +105,38 @@ struct VertexStream {
  static void execute(void* data,unsigned low,unsigned high) noexcept {
   auto& s=*static_cast<VertexStream*>(data);
   for(unsigned i=low;i<high;++i)
-   VertexTransform::execute(s.items.data(),2*i,2*i+1+unsigned(s.secondary[i]));
+   VertexTransform::execute(s.active,2*i,2*i+1+unsigned(s.secondary[i]));
  }
  void submit(unsigned n,unsigned budget){
   if(n>capacity)throw std::out_of_range("vertex batch");
-  count=n;ready=ranges.start(this,execute,n,budget);
+  ranges.join();
+  count=n;
+  active=items.data();
+  if(n>=24&&!cache_disabled){
+   std::uint32_t x,y;
+   std::memcpy(&x,items[0].in.vertex.data(),4);
+   std::memcpy(&y,items[2*n-2].in.vertex.data()+4,4);
+   auto& batch=history[((x^std::rotl(y,11)^n)*2654435761u)>>26];
+   if(matches(batch,n)){
+    active=batch.data.data();ready=n;reused_vertices+=n;return;
+   }
+   if(batch.data.empty()){
+    try{batch.data.resize(capacity*2);}
+    catch(const std::bad_alloc&){cache_disabled=true;}
+   }
+   if(!cache_disabled){
+    batch.data.swap(items);
+    batch.secondary=secondary;batch.count=n;
+    active=batch.data.data();
+   }
+  }
+  ready=ranges.start(this,execute,n,budget);
  }
  const VertexTransform* get(unsigned index,bool second){
   if(index>=count||(second&&!secondary[index]))return nullptr;
   if(index>=ready){ranges.join();ready=count;}
   else if(ready<count)++early;
-  return &items[2*index+unsigned(second)];
+  return &active[2*index+unsigned(second)];
  }
 };
 }

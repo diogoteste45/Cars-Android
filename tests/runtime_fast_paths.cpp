@@ -4,6 +4,7 @@
 #include "group_math.hpp"
 #include "query_pacing.hpp"
 #include "transform_group.hpp"
+#include "vertex_batch.hpp"
 #include <iostream>
 #include <random>
 using namespace cars::hle;
@@ -57,6 +58,34 @@ int main(){
            !compare_scalar<CarsSse::mulss>(a,b,control))return 12;
     }
 #if defined(CARS_SOFTFLOAT)
+    VertexStream stream;
+    auto draw=[&](unsigned change){
+        stream.reset();
+        for(unsigned i=0;i<64;++i){
+            auto& input=stream.items[2*i].in;
+            input={};input.control=0x37f;
+            if(i==21){
+                if(change==1)input.matrix[3]=0x40;
+                if(change==2)input.top=3;
+                if(change==3)input.control=0x77f;
+                if(change==4){
+                    stream.secondary[i]=true;
+                    stream.items[2*i+1].in=input;
+                }
+                if(change==5)input.vertex[3]=0x40;
+            }
+        }
+        stream.submit(64,2);
+        for(unsigned i=0;i<64;++i){
+            auto* v=stream.get(i,false);
+            if(!v||!v->valid)return false;
+        }
+        return bool(stream.get(21,true))==(change==4);
+    };
+    for(unsigned i=0;i<=5;++i){
+        if(!draw(i)||stream.reused_vertices!=64*i)return 14;
+        if(!draw(i)||stream.reused_vertices!=64*(i+1))return 15;
+    }
     // Compare the exact product and status for every precision/rounding
     // combination. The transform rejects nonfinite and subnormal inputs.
     auto finite=[&]()->std::uint32_t{
