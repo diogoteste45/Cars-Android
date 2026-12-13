@@ -44,12 +44,9 @@ struct VertexTransform {
   {
    CarsX87Host scope(c);
    store_prefix(0,4);
-   CarsX87Value axis[3];
-   for(unsigned i=0;i<3;++i)axis[i]=f32_to_extF80(float32_t{normal[i]});
    for(unsigned j=0;j<3;++j){
     auto product=[&](unsigned row){
-     return extF80_mul(axis[row],
-                       f32_to_extF80(float32_t{matrix[row*4+j]}));
+     return cars_affine_product(normal[row],matrix[row*4+j],c.x87_control);
     };
     auto a=product(0),b=product(1),last=product(2);
     c.x87[(c.x87_top+2+j)&7]=last;

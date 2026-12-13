@@ -3,6 +3,7 @@
 #include "byte_loops.hpp"
 #include "group_math.hpp"
 #include "query_pacing.hpp"
+#include "transform_group.hpp"
 #include <iostream>
 #include <random>
 using namespace cars::hle;
@@ -55,5 +56,24 @@ int main(){
            !compare_scalar<CarsSse::subss>(a,b,control)||
            !compare_scalar<CarsSse::mulss>(a,b,control))return 12;
     }
+#if defined(CARS_SOFTFLOAT)
+    // Compare the exact product and status for every precision/rounding
+    // combination. The transform rejects nonfinite and subnormal inputs.
+    auto finite=[&]()->std::uint32_t{
+        const std::uint32_t bits=gen(),exponent=bits&0x7f800000u;
+        return (!exponent||exponent==0x7f800000u)?bits&0x80000000u:bits;
+    };
+    for(unsigned i=0;i<65536;++i){
+        const std::uint32_t a=finite(),b=finite();
+        c.x87_control=0x7f|((i%16)<<8);
+        CarsX87Host scope(c);
+        const auto ref=extF80_mul(f32_to_extF80(float32_t{a}),f32_to_extF80(float32_t{b}));
+        const auto flags=softfloat_exceptionFlags;
+        softfloat_exceptionFlags=0;
+        const auto result=cars_affine_product(a,b,c.x87_control);
+        if(result.signif!=ref.signif||result.signExp!=ref.signExp||
+           softfloat_exceptionFlags!=flags)return 13;
+    }
+#endif
     std::cout<<"Query pacing, ADPCM, ASCII folding and 150000 scalar comparisons passed\n";
 }
