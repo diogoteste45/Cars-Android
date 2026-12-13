@@ -16,7 +16,7 @@ final class DiagnosticZip {
             r.readLine();
             for(String line;(line=r.readLine())!=null;){
                 String[] v=line.split("\t");
-                if(v.length!=14)continue;
+                if(v.length!=15)continue;
                 try{
                     int p=Integer.parseInt(v[1]);
                     if(p<0||p>=4)continue;
@@ -28,7 +28,7 @@ final class DiagnosticZip {
                 }catch(NumberFormatException ignored){}
             }
         }
-        StringBuilder out=new StringBuilder("# Desempenho por fase\nCPU da thread principal em ms/quadro. Gerado inclui tempo residual. GPU sem timestamps. FPS mínimo instantâneo.\n");
+        StringBuilder out=new StringBuilder("# Desempenho por fase\nTempo decorrido em ms/quadro, incluindo esperas. Só quadros consecutivos. CPU total na última coluna do TSV. Gerado inclui tempo residual. GPU sem timestamps. FPS mínimo instantâneo.\n");
         for(int p=0;p<4;p++){
             java.util.List<Double> a=times.get(p);
             java.util.Collections.sort(a);
@@ -37,7 +37,7 @@ final class DiagnosticZip {
             if(n==0){out.append("Sem amostras.\n");continue;}
             double[] t=totals[p];
             out.append(String.format(java.util.Locale.US,"%d quadros, %.2f s, FPS médio %.2f, mínimo %.2f, p95 %.2f ms\n",n,t[2]/1000,1000*n/t[2],1000/a.get(n-1),a.get((int)Math.ceil(n*.95)-1)));
-            String[] keys={"gerado","interpretador","HLE","locks/cópias","vértices","envio","Present CPU","áudio","vídeo","Present parede"};
+            String[] keys={"gerado","interpretador","HLE","locks/cópias","vértices","envio","Present exclusivo","áudio","vídeo","Present parede"};
             for(int i=0;i<keys.length;i++)out.append(String.format(java.util.Locale.US,"%s %.3f  ",keys[i],t[i+3]/n));
             out.append("\n");
         }

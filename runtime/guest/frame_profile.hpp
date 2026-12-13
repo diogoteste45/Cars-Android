@@ -17,6 +17,7 @@ struct Profile {
  std::string path;
  FILE* out=nullptr;
  Tick start=0,prev=0,last=0,total[Count]{},present=0;
+ unsigned previousId=0;
  Kind active=Guest;
  std::map<unsigned,unsigned> samples[4];
  ~Profile(){if(out)std::fclose(out);}
@@ -24,11 +25,11 @@ struct Profile {
   path=dir;
   out=std::fopen((dir+"/perfil-quadro.tsv").c_str(),"w");
   if(!out)return;
-  std::fprintf(out,"quadro\tfase\tquadro_ms\tgerado_residual_cpu\tinterpretador_cpu\thle_cpu\tlock_copia_cpu\tvertices_cpu\tenvio_cpu\tpresent_cpu\taudio_cpu\tvideo_cpu\tpresent_parede_ms\tgpu_ms\n");
-  start=wall();prev=last=cpu();phase=0;
+  std::fprintf(out,"quadro\tfase\tquadro_ms\tgerado_residual_ms\tinterpretador_ms\thle_ms\tlock_copia_ms\tvertices_ms\tenvio_ms\tpresent_ms\taudio_ms\tvideo_ms\tpresent_parede_ms\tgpu_ms\tthread_cpu_ms\n");
+  start=wall();prev=cpu();last=start;previousId=0;phase=0;
  }
  void change(Kind next){
-  auto now=cpu();total[active]+=now-last;last=now;active=next;
+  auto now=wall();total[active]+=now-last;last=now;active=next;
  }
  void sample(unsigned ip){
   if(!out)return;
@@ -45,9 +46,18 @@ struct Profile {
   if(!out)return;
   change(Guest);
   auto now=wall();const unsigned p=total[Video]>0?3:phase.load()%4;
+  // Other presenting threads may skip this thread-local profiler.
+  // Never charge a whole gap to a single frame.
+  const bool consecutive=id==previousId+1;
+  previousId=id;
+  const auto cpuEnd=cpu();
+  if(!consecutive){
+   for(auto& v:total)v=0;
+   start=last=now;prev=cpuEnd;present=0;return;
+  }
   std::fprintf(out,"%u\t%u\t%.3f",id,p,(now-start)/1e6);
   for(auto& v:total){std::fprintf(out,"\t%.3f",v/1e6);v=0;}
-  std::fprintf(out,"\t%.3f\tNA\n",present/1e6);
+  std::fprintf(out,"\t%.3f\tNA\t%.3f\n",present/1e6,(cpuEnd-prev)/1e6);
   if(id%30==0||now-start>100000000)std::fflush(out);
   if(id%120==0||now-start>500000000){
    auto tmp=path+"/perfil-funcoes.tmp";
@@ -62,7 +72,7 @@ struct Profile {
     std::fclose(f);std::rename(tmp.c_str(),(path+"/perfil-funcoes.tsv").c_str());
    }
   }
-  start=now;present=0;last=cpu();
+  start=now;present=0;last=now;prev=cpuEnd;
  }
 };
 inline thread_local Profile profile;
