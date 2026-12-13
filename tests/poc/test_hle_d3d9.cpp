@@ -3,6 +3,7 @@
 #include "hle.hpp"
 #include <d3d9.h>
 #include <cstdio>
+#include <thread>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -62,7 +63,10 @@ struct MockDevice : IDirect3DDevice9 {
     }
     HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE type, int base, UINT min, UINT num,
                                  UINT first, UINT count) override {
-        CHECK(type == D3DPT_TRIANGLELIST && base == 4 && min == 0 && num == 4 && first == 10 && count == 2);
+        CHECK(base == 4 && min == 0 && num == 4 && count == 2);
+        if (type == D3DPT_TRIANGLELIST) CHECK(first == 10);
+        else if (type == D3DPT_LINESTRIP) CHECK(first == 61);
+        else CHECK(first == 60 && (type == D3DPT_TRIANGLESTRIP || type == D3DPT_TRIANGLEFAN || type == D3DPT_LINELIST));
         CHECK(index && index->bytes[20] == 1);
         ++indexed_draws;
         return D3D_OK;
@@ -98,7 +102,17 @@ struct MockDevice : IDirect3DDevice9 {
     S(84) S(85) S(86) S(87) S(88)
     HRESULT DrawPrimitiveUP(unsigned, UINT, const void*, UINT) override { return -1; }
     HRESULT SetFVF(DWORD) override { return -1; }
-    HRESULT Present(const RECT*, const RECT*, HWND w, const void*) override { ++presents; present_wnd = w; return 0; }
+    bool slow = false;
+    std::atomic<bool> audio_ran{false};
+    HRESULT Present(const RECT*, const RECT*, HWND w, const void*) override {
+        ++presents; present_wnd = w;
+        if (slow) {
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);
+            while(!audio_ran && std::chrono::steady_clock::now()<deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return 0;
+    }
     HRESULT GetDeviceCaps(D3DCAPS9* out) override { if(!out)return D3DERR_INVALIDCALL;*out={};out->DeviceType=D3DDEVTYPE_HAL;out->MaxStreams=4;return S_OK; }
     HRESULT GetBackBuffer(UINT, UINT, D3DBACKBUFFER_TYPE, IDirect3DSurface9** o) override { auto* s = new MockSurface; s->px.assign(64, back); *o = s; return 0; }
     HRESULT GetRenderTargetData(IDirect3DSurface9* a, IDirect3DSurface9* b) override { static_cast<MockSurface*>(b)->px = static_cast<MockSurface*>(a)->px; return 0; }
@@ -215,8 +229,8 @@ int main() {
     CHECK(cars_load32(b,outp)==0);
     CHECK(query(16,{d3d,0,1,hwnd,0x20,pp,0})==static_cast<u32>(D3DERR_INVALIDCALL));
     const u32 f[14] = {640, 480, 22, 1, 0, 0, 1, hwnd, 1, 0, 0, 0, 0, 0}; for (int i = 0; i < 14; ++i) cars_store32(b, pp + 4 * i, f[i]);
-    CHECK(call_stdcall(c, b, cars_load32(b, vt + 0x40), {d3d, 0, 1, hwnd, 0x20, pp, outp}, RET) == 0);   // CreateDevice
-    CHECK(mock->adapter == 0 && mock->type == D3DDEVTYPE_HAL && mock->flags == 0x20 && mock->focus == &win.dummy);
+    CHECK(call_stdcall(c, b, cars_load32(b, vt + 0x40), {d3d, 0, 1, hwnd, 0x24, pp, outp}, RET) == 0);   // CreateDevice
+    CHECK(mock->adapter == 0 && mock->type == D3DDEVTYPE_HAL && mock->flags == 0x24 && mock->focus == &win.dummy);
     CHECK(mock->pp.BackBufferWidth == 640 && mock->pp.BackBufferHeight == 480 && mock->pp.BackBufferFormat == D3DFMT_X8R8G8B8);
     CHECK(mock->pp.BackBufferCount == 1 && mock->pp.SwapEffect == D3DSWAPEFFECT_DISCARD && mock->pp.Windowed == 1 && mock->pp.hDeviceWindow == &win.dummy);
     CHECK(sizeof(D3DPRESENT_PARAMETERS) == 64 && sizeof(u32) * 14 == 56);                              // host x64 != guest x86: por isso a conversão é campo a campo
@@ -232,9 +246,76 @@ int main() {
         CHECK(call_stdcall(c, b, cars_load32(b, dvt + 0x44), {dev, 0, 0, 0, 0}, RET) == 0);
     }
     CHECK(mock->dev->clears == 120 && mock->dev->presents == 120 && rt.presents == 120 && rt.verified == 120 && win.pumped == 120);
+    // A slow multithreaded Present must let the cooperative audio guest run.
+    rt.verify=false;
+    rt.aot_cooperative=true;
+    mock->dev->slow=true;
+    rt.sleep_thread=[&](X86Context&,u32 ms){
+        CHECK(ms==1);
+        mock->dev->audio_ran=true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    CHECK(call_stdcall(c,b,cars_load32(b,dvt+0x44),{dev,0,0,0,0},RET)==0);
+    CHECK(mock->dev->audio_ran && rt.presents==121 && mock->dev->presents==121);
+    // Simulate shutdown while the driver owns a call. No native work may
+    // outlive the device and a cancelled Present must not increment frames.
+    mock->dev->audio_ran=false;
+    rt.sleep_thread=[&](X86Context&,u32){
+        mock->dev->audio_ran=true;
+        throw GuestExit{7};
+    };
+    const auto saved=c;
+    bool cancelled=false;
+    try { call_stdcall(c,b,cars_load32(b,dvt+0x44),{dev,0,0,0,0},RET); }
+    catch(const GuestExit& e){cancelled=e.code==7;}
+    CHECK(cancelled && !rt.presenting && rt.presents==121 && mock->dev->presents==122);
+    c=saved;
+    rt.sleep_thread={};
+    rt.aot_cooperative=false;
+    rt.verify=true;
+    mock->dev->slow=false;
     auto invoke = [&](u32 self, unsigned slot, std::initializer_list<u32> args) {
         return call_stdcall(c, b, cars_load32(b, cars_load32(b, self) + 4 * slot), args, RET);
     };
+    CHECK(invoke(dev, 18, {dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, outp}) == D3D_OK);
+    const u32 surface = cars_load32(b, outp);
+    const u32 locked_rect = mode;
+    CHECK(invoke(surface, 13, {surface, locked_rect, 0, D3DLOCK_DISCARD}) == D3D_OK);
+    CHECK(cars_load32(b, locked_rect) == 32);
+    const u32 pixels = cars_load32(b, locked_rect + 4);
+    CHECK(cars_load32(b, pixels) == 0);
+    cars_store32(b, pixels, 0x12345678);
+
+    // A rejected nested lock must clear the output without losing the first lock.
+    CHECK(invoke(surface, 13, {surface, locked_rect, 0, 0}) ==
+          static_cast<u32>(D3DERR_INVALIDCALL));
+    CHECK(cars_load32(b, locked_rect) == 0 && cars_load32(b, locked_rect + 4) == 0);
+    CHECK(invoke(surface, 14, {surface}) == D3D_OK);
+    CHECK(invoke(surface, 13, {surface, locked_rect, 0, D3DLOCK_READONLY}) == D3D_OK);
+    CHECK(cars_load32(b, cars_load32(b, locked_rect + 4)) == 0x12345678);
+    cars_store32(b, cars_load32(b, locked_rect + 4), 0);
+    CHECK(invoke(surface, 14, {surface}) == D3D_OK);
+    CHECK(invoke(surface, 13, {surface, locked_rect, 0, D3DLOCK_READONLY}) == D3D_OK);
+    CHECK(cars_load32(b, cars_load32(b, locked_rect + 4)) == 0x12345678);
+    CHECK(invoke(surface, 14, {surface}) == D3D_OK);
+    // Another surface must be able to lock after the previous UnlockRect,
+    // even when only the COM handle fits at the end of the arena.
+    const u32 arena_end = rt.heap_end;
+    rt.heap_end = rt.heap + 8;
+    CHECK(invoke(dev, 18, {dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, outp}) == D3D_OK);
+    const u32 second_surface = cars_load32(b, outp);
+    CHECK(invoke(second_surface, 13, {second_surface, locked_rect, 0, D3DLOCK_DISCARD}) == D3D_OK);
+    const u32 reused = cars_load32(b, locked_rect + 4);
+    CHECK(reused == pixels && cars_load32(b, reused) == 0);
+    CHECK(invoke(surface, 13, {surface, locked_rect, 0, 0}) == static_cast<u32>(E_OUTOFMEMORY));
+    CHECK(cars_load32(b, locked_rect + 4) == 0);
+    CHECK(invoke(second_surface, 2, {second_surface}) == 0);
+    CHECK(invoke(surface, 13, {surface, locked_rect, 0, D3DLOCK_READONLY}) == D3D_OK);
+    CHECK(cars_load32(b, cars_load32(b, locked_rect + 4)) == 0x12345678);
+    CHECK(invoke(surface, 14, {surface}) == D3D_OK);
+    rt.heap_end = arena_end;
+    CHECK(invoke(surface, 2, {surface}) == 0);
+
     CHECK(invoke(dev, 26, {dev, 128, D3DUSAGE_DYNAMIC, 0x44, D3DPOOL_DEFAULT, outp, 0}) == D3D_OK);
     const u32 vb = cars_load32(b, outp);
     const u32 rejected = static_cast<u32>(D3DERR_INVALIDCALL);
@@ -261,11 +342,20 @@ int main() {
     CHECK(invoke(dev, 100, {dev, 0, vb, 4, 20}) == D3D_OK);
     CHECK(invoke(dev, 57, {dev, 7, 0}) == D3D_OK);
     CHECK(invoke(dev, 81, {dev, D3DPT_TRIANGLELIST, 2, 2}) == D3D_OK && mock->dev->buffered_draws == 1);
-    CHECK(invoke(vb, 2, {vb}) == 0 && cars_load32(b, vb) == 0);
+    // Both buffers remain live, but their nonoverlapping locks can share storage.
+    // Only one more COM header fits.
+    rt.heap_end = rt.heap + 8;
     CHECK(invoke(dev, 27, {dev, 128, 0, D3DFMT_INDEX16, D3DPOOL_DEFAULT, outp, 0}) == D3D_OK);
     const u32 ib = cars_load32(b, outp);
     CHECK(invoke(ib, 11, {ib, 20, 12, outp, 0}) == D3D_OK);
     const u32 index_shadow = cars_load32(b, outp);
+    CHECK(index_shadow - 20 == shadow - 4);
+    CHECK(invoke(vb, 11, {vb, 4, 4, outp, 0}) != D3D_OK);
+    CHECK(cars_load32(b, outp) == 0);
+    rt.heap_end = arena_end;
+    CHECK(invoke(vb, 11, {vb, 4, 4, outp, 0}) == D3D_OK);
+    CHECK(cars_load32(b, outp) != shadow);
+    CHECK(invoke(vb, 2, {vb}) == 0 && cars_load32(b, vb) == 0);
     CHECK(index_shadow >= 0x10000000 && index_shadow < rt.heap_end && cars_load32(b, index_shadow)==0xcdcdcdcdu);
     cars_store32(b, index_shadow, 1);
     CHECK(invoke(ib, 12, {ib}) == D3D_OK);
@@ -274,6 +364,15 @@ int main() {
     CHECK(invoke(dev, 82, {dev, D3DPT_TRIANGLELIST, 4, 0, 4, 10, 0xFFFFFFFFu}) == rejected);
     CHECK(invoke(dev, 82, {dev, D3DPT_TRIANGLELIST, 4, 0, 4, 10, 2}) == D3D_OK);
     CHECK(mock->dev->indexed_draws == 1);
+    // The 128-byte buffer has exactly four UINT16 indices left at offset 60.
+    for (auto type : {D3DPT_TRIANGLESTRIP, D3DPT_TRIANGLEFAN, D3DPT_LINELIST, D3DPT_LINESTRIP}) {
+        const u32 first = type == D3DPT_LINESTRIP ? 61 : 60;
+        CHECK(invoke(dev, 82, {dev, type, 4, 0, 4, first, 2}) == D3D_OK);
+        CHECK(invoke(dev, 82, {dev, type, 4, 0, 4, first+1, 2}) == rejected);
+        CHECK(invoke(dev, 82, {dev, type, 4, 0, 4, 0, 0xffffffffu}) == rejected);
+    }
+    CHECK(invoke(dev, 82, {dev, 1, 4, 0, 4, 0, 2}) == rejected);
+    CHECK(mock->dev->indexed_draws == 5);
     CHECK(invoke(dev, 104, {dev, 0}) == D3D_OK);
     CHECK(invoke(ib, 2, {ib}) == 0);
     // slot sem implementação -> trap explícito

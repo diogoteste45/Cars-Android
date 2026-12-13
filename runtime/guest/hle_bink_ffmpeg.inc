@@ -17,10 +17,109 @@ struct NativeBink {
     std::vector<float> pending;
     std::size_t consumed=0;
 #endif
+    // One frame of lookahead. Only the worker accesses video, demux and
+    // conversion state until join_frame. Guest memory and audio stay on
+    // the calling thread. The shared condition variable guards ownership.
+    std::thread worker;
+    std::mutex gate;
+    std::condition_variable changed;
+    bool submitted=false,busy=false,closing=false,converted=false,disable_worker=false;
+    std::exception_ptr failure;
+    std::vector<uint8_t> pixels;
+    struct DropPacket {void operator()(AVPacket* p)const{av_packet_free(&p);}};
+    std::vector<std::unique_ptr<AVPacket,DropPacket>> queued_audio;
+    u32 scheduled=0,ready_on_time=0;
+    ParallelRanges stripes;
+    std::array<SwsContext*,16> contexts{};
+    unsigned budget=1;
+    std::atomic<bool> conversion_error{false};
+    // Only split unscaled planar 4:2:0. Each task owns complete chroma
+    // rows and a separate conversion context. No worker sees guest memory.
+    static void band(void* ptr,unsigned first,unsigned end) noexcept {
+        auto& m=*static_cast<NativeBink*>(ptr);
+        const auto rows=2*(end-first),stride=(m.width*4+63u)&~63u;
+        auto& ctx=m.contexts[first*16/(m.height/2)];
+        ctx=sws_getCachedContext(ctx,m.width,rows,AV_PIX_FMT_YUV420P,
+            m.width,rows,AV_PIX_FMT_BGRA,SWS_FAST_BILINEAR,nullptr,nullptr,nullptr);
+        auto* f=m.frame;
+        const uint8_t* src[]={f->data[0]+2*first*f->linesize[0],
+            f->data[1]+first*f->linesize[1],f->data[2]+first*f->linesize[2],nullptr};
+        uint8_t* dst[]={m.pixels.data()+std::size_t(2*first)*stride,nullptr,nullptr,nullptr};
+        int lines[]={int(stride),0,0,0};
+        if(!ctx||sws_scale(ctx,src,f->linesize,0,rows,dst,lines)!=int(rows))
+            m.conversion_error.store(true);
+    }
+    void convert(){
+        if(converted)return;
+        if(budget>1&&height>=384&&!(height%2)&&!(width%16)&&
+           frame->format==AV_PIX_FMT_YUV420P&&frame->width==int(width)&&frame->height==int(height)&&
+           frame->linesize[0]>0&&frame->linesize[1]>0&&frame->linesize[2]>0){
+            pixels.resize(std::size_t(width*4)*height+64);
+            conversion_error=false;
+            stripes.run(this,band,height/2,budget);
+            if(!conversion_error){converted=true;return;}
+        }
+        scaler=sws_getCachedContext(scaler,frame->width,frame->height,
+            static_cast<AVPixelFormat>(frame->format),width,height,AV_PIX_FMT_BGRA,
+            SWS_FAST_BILINEAR,nullptr,nullptr,nullptr);
+        if(!scaler)throw std::runtime_error("Bink color conversion initialization failed");
+        const auto stride=(width*4+63u)&~63u;
+        pixels.resize(std::size_t(stride)*height+64);
+        uint8_t* out[]={pixels.data(),nullptr,nullptr,nullptr};
+        int lines[]={int(stride),0,0,0};
+        if(sws_scale(scaler,frame->data,frame->linesize,0,frame->height,out,lines)!=int(height))
+            throw std::runtime_error("Bink color conversion failed");
+        converted=true;
+    }
+    void loop(){
+        std::unique_lock lock(gate);
+        for(;;){
+            changed.wait(lock,[this]{return closing||busy;});
+            if(closing)return;
+            lock.unlock();
+            std::exception_ptr err;
+            try{
+                if(!decode(true,true))throw std::runtime_error("Bink lookahead decode failed");
+                convert();
+            }catch(...){err=std::current_exception();}
+            lock.lock();
+            failure=err;busy=false;changed.notify_all();
+        }
+    }
+    void queue_frame(){
+        if(disable_worker)return;
+        if(!worker.joinable()){
+            try{worker=std::thread([this]{loop();});}
+            catch(const std::system_error&){disable_worker=true;return;}
+        }
+        std::lock_guard lock(gate);
+        budget=rt().window?rt().window->vertex_budget():1u;
+        ++scheduled;submitted=true;busy=true;changed.notify_one();
+    }
+    void join_frame(bool discard=false){
+        std::unique_lock lock(gate);
+        if(submitted&&!busy&&!discard)++ready_on_time;
+        submitted=false;
+        changed.wait(lock,[this]{return !busy;});
+        if(discard){queued_audio.clear();failure=nullptr;return;}
+        if(failure)std::rethrow_exception(failure);
+        lock.unlock();
+        for(auto& pkt:queued_audio)audio_packet(pkt.get());
+        queued_audio.clear();
+    }
     ~NativeBink(){
+        if(worker.joinable()){
+            {std::lock_guard lock(gate);closing=true;}
+            changed.notify_one();worker.join();
+        }
+        std::fprintf(stderr,"[BINK] queued=%u frame_ready_at_join=%u rate=%u/%u\n",
+            scheduled,ready_on_time,rate,div);
 #if defined(__ANDROID__) && defined(CARS_ANDROID_AUDIO)
         if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);}
 #endif
+        for(auto* ctx:contexts)sws_freeContext(ctx);
+        std::fprintf(stderr,"[VIDEO-CPU] lanes=%u cpu_mask=%x parallel_pairs=%llu\n",
+            stripes.max_lanes,stripes.cores.load(),(unsigned long long)stripes.parallel_items);
         swr_free(&resampler);sws_freeContext(scaler);av_packet_free(&packet);
         av_frame_free(&frame);av_frame_free(&audio_frame);
         avcodec_free_context(&video);avcodec_free_context(&audio);avformat_close_input(&format);
@@ -113,9 +212,8 @@ struct NativeBink {
     void pump_audio(){}
     void output_audio(){throw std::runtime_error("Bink audio output unsupported on host");}
 #endif
-    void audio_packet(bool play){
-        if(!audio||!play)return;
-        if(avcodec_send_packet(audio,packet)<0)throw std::runtime_error("Bink audio packet rejected");
+    void audio_packet(AVPacket* input){
+        if(avcodec_send_packet(audio,input)<0)throw std::runtime_error("Bink audio packet rejected");
         for(;;){
             const int n=avcodec_receive_frame(audio,audio_frame);
             if(n==AVERROR(EAGAIN)||n==AVERROR_EOF)break;
@@ -123,7 +221,7 @@ struct NativeBink {
             output_audio();av_frame_unref(audio_frame);
         }
     }
-    bool decode(bool play=true){
+    bool decode(bool play=true,bool defer_audio=false){
         if(decoded)return true;
         for(;;){
             int rc=avcodec_receive_frame(video,frame);
@@ -133,12 +231,19 @@ struct NativeBink {
             rc=av_read_frame(format,packet);
             if(rc<0){drained=true;if(avcodec_send_packet(video,nullptr)<0)return false;continue;}
             if(packet->stream_index==vi)rc=avcodec_send_packet(video,packet);
-            else if(packet->stream_index==ai)audio_packet(play);
+            else if(packet->stream_index==ai&&audio&&play){
+                if(defer_audio){
+                    if(queued_audio.size()>=64)throw std::runtime_error("Bink audio packet limit");
+                    std::unique_ptr<AVPacket,DropPacket> pkt(av_packet_clone(packet));
+                    if(!pkt)throw std::bad_alloc();
+                    queued_audio.push_back(std::move(pkt));
+                }else audio_packet(packet);
+            }
             av_packet_unref(packet);
             if(rc<0)return false;
         }
     }
-    void advance(){last=number;decoded=false;av_frame_unref(frame);if(number<frames)++number;}
+    void advance(){last=number;decoded=converted=false;av_frame_unref(frame);if(number<frames)++number;}
     bool seek(u32 target){
         if(!target||target>frames)return false;
         if(av_seek_frame(format,vi,0,AVSEEK_FLAG_BACKWARD)<0)return false;
@@ -149,7 +254,7 @@ struct NativeBink {
         if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);stream=nullptr;}
         pending.clear();consumed=0;
 #endif
-        number=1;last=0;decoded=false;drained=false;
+        number=1;last=0;decoded=converted=false;drained=false;
         while(number<target){if(!decode(false))return false;advance();}
         epoch=std::chrono::steady_clock::now()-std::chrono::duration_cast<std::chrono::steady_clock::duration>(
             std::chrono::duration<double>(double(target-1)*div/rate));
@@ -165,7 +270,7 @@ void bink_metadata(std::uint8_t* b,u32 handle,const NativeBink& m){
     const u32 fields[]={m.width,m.height,m.frames,m.number,m.last,m.rate,m.div};
     for(unsigned i=0;i<7;++i)cars_store32(b,handle+i*4,fields[i]);
 }
-void BinkSetSoundSystemNative(X86Context& c,std::uint8_t* b){
+void BinkSetSoundSystemNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     // Cars selects the DirectSound callback. The native bridge owns audio,
     // never forwards a guest pointer to host FFmpeg or AAudio.
 #if defined(__ANDROID__) && defined(CARS_ANDROID_AUDIO)
@@ -175,11 +280,11 @@ void BinkSetSoundSystemNative(X86Context& c,std::uint8_t* b){
 #endif
     ret(c,b,rt().bink_sound_enabled?1:0,2);
 }
-void BinkOpenDirectSoundNative(X86Context& c,std::uint8_t* b){
+void BinkOpenDirectSoundNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     // Only the SetSoundSystem adapter is implemented; direct invocation is unsupported.
     throw std::runtime_error("BinkOpenDirectSound: direct callback invocation unsupported");
 }
-void BinkOpenNative(X86Context& c,std::uint8_t* b){
+void BinkOpenNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     const auto address=arg(c,b,0),flags=arg(c,b,1);
     std::string name;
     if(flags||!address||!registry_string(b,address,name)||name.empty())return file_fail(c,b,87,2);
@@ -198,7 +303,7 @@ void BinkOpenNative(X86Context& c,std::uint8_t* b){
     std::cerr<<"[BINK] Native decoder opened "<<movie->width<<"x"<<movie->height<<" frames="<<movie->frames<<"\n";
     ret(c,b,p,2);
 }
-void BinkCloseNative(X86Context& c,std::uint8_t* b){
+void BinkCloseNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     const auto p=arg(c,b,0);
     if(p){
         if(!rt().bink_movies.erase(p))throw std::runtime_error("BinkClose invalid handle");
@@ -207,52 +312,56 @@ void BinkCloseNative(X86Context& c,std::uint8_t* b){
     }
     ret(c,b,0,1);
 }
-void BinkDoFrameNative(X86Context& c,std::uint8_t* b){
+void BinkDoFrameNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     const auto p=arg(c,b,0);auto& m=bink_movie(p);
+    m.join_frame();
     if(!m.decode())throw std::runtime_error("Bink video decode failed");
     m.pump_audio();bink_metadata(b,p,m);ret(c,b,0,1);
 }
-void BinkNextFrameNative(X86Context& c,std::uint8_t* b){
+void BinkNextFrameNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     const auto p=arg(c,b,0);auto& m=bink_movie(p);
+    m.join_frame();
     if(!m.decoded)throw std::runtime_error("BinkNextFrame before BinkDoFrame");
     if(m.number==m.frames){if(!m.seek(1))throw std::runtime_error("Bink rewind failed");}
     else m.advance();
-    bink_metadata(b,p,m);ret(c,b,0,1);
+    bink_metadata(b,p,m);m.queue_frame();ret(c,b,0,1);
 }
-void BinkWaitNative(X86Context& c,std::uint8_t* b){
+void BinkWaitNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     auto& m=bink_movie(arg(c,b,0));m.pump_audio();
     const auto elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-m.epoch).count();
-    ret(c,b,elapsed<double(m.number-1)*m.div/m.rate?1:0,1);
+    const double remaining=double(m.number-1)*m.div/m.rate-elapsed;
+    ret(c,b,remaining>0?1:0,1);
+    // Preserve the Bink polling contract but yield whole milliseconds.
+    if(remaining>=0.002&&rt().sleep_thread)
+        rt().sleep_thread(c,static_cast<u32>(std::min(4.0,remaining*1000-1.0)));
 }
-void BinkGotoNative(X86Context& c,std::uint8_t* b){
+void BinkGotoNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     const auto p=arg(c,b,0),target=arg(c,b,1);auto& m=bink_movie(p);
+    m.join_frame(true);
     if(!m.seek(target))throw std::runtime_error("Bink seek failed");
     bink_metadata(b,p,m);ret(c,b,0,3);
 }
-void BinkSetVolumeNative(X86Context& c,std::uint8_t* b){
+void BinkSetVolumeNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     auto& m=bink_movie(arg(c,b,0));
     if(arg(c,b,1)!=0)throw std::runtime_error("Bink only supports first audio track");
     m.volume=float(std::clamp(static_cast<std::int32_t>(arg(c,b,2)),0,32768))/32768.0f;
     ret(c,b,0,3);
 }
-void BinkCopyToBufferNative(X86Context& c,std::uint8_t* b){
+void BinkCopyToBufferNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     auto& m=bink_movie(arg(c,b,0));const auto dest=arg(c,b,1),pitch=arg(c,b,2),height=arg(c,b,3),
         x=arg(c,b,4),y=arg(c,b,5),flags=arg(c,b,6);
+    m.join_frame();
     // Cars requests BINKSURFACE32 (3), a little-endian BGRA pixel buffer.
     if(flags!=3||!m.decoded||pitch>0x7fffffffu||std::uint64_t(x)*4+std::uint64_t(m.width)*4>pitch||
         std::uint64_t(y)+m.height>height)throw std::runtime_error("Bink unsupported surface or geometry");
     const auto first=std::uint64_t(dest)+std::uint64_t(y)*pitch+std::uint64_t(x)*4;
     const auto span=std::uint64_t(m.height-1)*pitch+std::uint64_t(m.width)*4;
     if(first+span>0x100000000ull||!valid_buffer(static_cast<u32>(first),span))throw std::runtime_error("Bink guest destination out of bounds");
-    m.scaler=sws_getCachedContext(m.scaler,m.frame->width,m.frame->height,
-        static_cast<AVPixelFormat>(m.frame->format),m.width,m.height,AV_PIX_FMT_BGRA,SWS_FAST_BILINEAR,nullptr,nullptr,nullptr);
-    if(!m.scaler)throw std::runtime_error("Bink color conversion initialization failed");
-    // Convert to host-owned padded storage before copying exact rows into guest memory.
+    m.convert();
     const auto stride=(m.width*4+63u)&~63u;
-    std::vector<uint8_t> pixels(std::size_t(stride)*m.height+64);
-    uint8_t* out[]={pixels.data(),nullptr,nullptr,nullptr};int lines[]={int(stride),0,0,0};
-    if(sws_scale(m.scaler,m.frame->data,m.frame->linesize,0,m.frame->height,out,lines)!=int(m.height))
-        throw std::runtime_error("Bink color conversion failed");
-    for(u32 row=0;row<m.height;++row)std::memcpy(b+first+std::uint64_t(row)*pitch,pixels.data()+std::size_t(row)*stride,m.width*4);
+    if(pitch==stride&&pitch==m.width*4)
+        std::memcpy(b+first,m.pixels.data(),std::size_t(pitch)*m.height);
+    else for(u32 row=0;row<m.height;++row)
+        std::memcpy(b+first+std::uint64_t(row)*pitch,m.pixels.data()+std::size_t(row)*stride,m.width*4);
     ret(c,b,0,7);
 }

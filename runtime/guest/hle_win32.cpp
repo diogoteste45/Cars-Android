@@ -1,3 +1,4 @@
+#include "frame_profile.hpp"
 #include "hle.hpp"
 #include "seh.hpp"
 #include <optional>
@@ -29,7 +30,11 @@
 #endif
 
 #if defined(CARS_BINK_FFMPEG)
+#include "parallel_ranges.hpp"
 #include <fstream>
+#include <condition_variable>
+#include <exception>
+#include <mutex>
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
@@ -99,9 +104,9 @@ void create_window_ex(X86Context& c,std::uint8_t* b,bool wide){
     if(rt().trace)std::cerr<<"[WINDOW] created "<<key<<" "<<w<<"x"<<h<<" hwnd="<<g<<"\n";
     ret(c,b,g,12);
 }
-void CreateWindowExA(X86Context& c,std::uint8_t* b){create_window_ex(c,b,false);}
-void CreateWindowExW(X86Context& c,std::uint8_t* b){create_window_ex(c,b,true);}
-void Sleep(X86Context& c, std::uint8_t* b) {
+void CreateWindowExA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);create_window_ex(c,b,false);}
+void CreateWindowExW(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);create_window_ex(c,b,true);}
+void Sleep(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto ms=arg(c,b,0);
     if(rt().sleep_thread){ret(c,b,0,1);rt().sleep_thread(c,ms);return;}
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
@@ -109,7 +114,7 @@ void Sleep(X86Context& c, std::uint8_t* b) {
     ret(c, b, 0, 1);
 }
 // Perfil de compatibilidade Win32 para jogos da época do Windows XP.
-void GetVersionExA(X86Context& c, std::uint8_t* b) {
+void GetVersionExA(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const u32 buffer = arg(c, b, 0);
     const u32 size = buffer ? cars_load32(b, buffer) : 0;
     if (size != 148 && size != 156) {
@@ -132,13 +137,13 @@ void GetVersionExA(X86Context& c, std::uint8_t* b) {
     if (rt().trace) std::cerr << "[CARS] GetVersionExA: Windows XP SP3, estrutura=" << size << '\n';
     ret(c, b, 1, 1);
 }
-void SetUnhandledExceptionFilter(X86Context& c, std::uint8_t* b) {
+void SetUnhandledExceptionFilter(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     // Register the process-wide guest callback and return its previous address.
     // Actual SEH delivery is a separate milestone; do not claim host exceptions are handled.
     const auto previous = rt().unhandled_exception_filter.exchange(arg(c, b, 0), std::memory_order_acq_rel);
     ret(c, b, previous, 1);
 }
-void RaiseException(X86Context& c,std::uint8_t* b){
+void RaiseException(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     CarsGuestFault fault(c.eip_atual,arg(c,b,0));
     fault.flags=arg(c,b,1)&1u;
     fault.parameter_count=std::min(arg(c,b,2),15u);
@@ -151,7 +156,7 @@ void RaiseException(X86Context& c,std::uint8_t* b){
     // Typed guest exception; first/second pass SEH dispatch and unwind are still pending.
     throw fault;
 }
-void UnhandledExceptionFilter(X86Context& c,std::uint8_t* b){
+void UnhandledExceptionFilter(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto ptr=arg(c,b,0);
     const auto filter=rt().unhandled_exception_filter.load(std::memory_order_acquire);
     if(filter){
@@ -166,10 +171,10 @@ void UnhandledExceptionFilter(X86Context& c,std::uint8_t* b){
     }
     ret(c,b,1,1); // no debugger/WER in the host: EXCEPTION_EXECUTE_HANDLER
 }
-void GetLastError(X86Context& c, std::uint8_t* b) {
+void GetLastError(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     ret(c, b, cars_load32(b, cars_fs_base(c) + 0x34), 0);
 }
-void SetLastError(X86Context& c, std::uint8_t* b) {
+void SetLastError(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     cars_store32(b, cars_fs_base(c) + 0x34, arg(c, b, 0));
     ret(c, b, 0, 1);
 }
@@ -188,14 +193,14 @@ u32 find_module(const std::string& name) {
         if (module.name == name) return handle;
     return 0;
 }
-void GetModuleHandleA(X86Context& c, std::uint8_t* b) {
+void GetModuleHandleA(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto address = arg(c, b, 0);
     const auto handle = address ? find_module(basename(cstr(b, address))) : rt().image_base;
     if (!handle) return fail(c, b, 126, 1);
     if (rt().trace) std::cerr << "[CARS] GetModuleHandleA: 0x" << std::hex << handle << std::dec << '\n';
     ret(c, b, handle, 1);
 }
-void LoadLibraryA(X86Context& c, std::uint8_t* b) {
+void LoadLibraryA(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto address = arg(c, b, 0);
     if (!address) return fail(c, b, 87, 1);
     auto name = basename(cstr(b, address));
@@ -215,14 +220,14 @@ void LoadLibraryA(X86Context& c, std::uint8_t* b) {
     ++rt().modules.at(handle).references;
     ret(c, b, handle, 1);
 }
-void FreeLibrary(X86Context& c, std::uint8_t* b) {
+void FreeLibrary(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto handle = arg(c, b, 0);
     auto module = rt().modules.find(handle);
     if (module == rt().modules.end()) return fail(c, b, 6, 1);
     if (--module->second.references == 0) rt().modules.erase(module);
     ret(c, b, 1, 1);
 }
-void GetProcAddress(X86Context& c, std::uint8_t* b) {
+void GetProcAddress(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto module = rt().modules.find(arg(c, b, 0));
     if (module == rt().modules.end()) return fail(c, b, 127, 2);
     const auto address = arg(c, b, 1);
@@ -245,7 +250,7 @@ void GetProcAddress(X86Context& c, std::uint8_t* b) {
     if (rt().trace) rt().api_labels.try_emplace(thunk->second, exact);
     ret(c, b, thunk->second, 2);
 }
-void GetModuleFileNameA(X86Context& c, std::uint8_t* b) {
+void GetModuleFileNameA(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto handle = arg(c, b, 0);
     const auto output = arg(c, b, 1);
     const auto capacity = arg(c, b, 2);
@@ -264,18 +269,18 @@ void GetModuleFileNameA(X86Context& c, std::uint8_t* b) {
     std::memcpy(b + output, path.c_str(), path.size() + 1);
     ret(c, b, static_cast<u32>(path.size()), 3);
 }
-void GetCurrentProcess(X86Context& c, std::uint8_t* b) { ret(c, b, 0xffffffffu, 0); }
-void GetCurrentThread(X86Context& c, std::uint8_t* b) { ret(c, b, 0xfffffffeu, 0); }
-void GetCurrentProcessId(X86Context& c, std::uint8_t* b) {
+void GetCurrentProcess(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); ret(c, b, 0xffffffffu, 0); }
+void GetCurrentThread(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); ret(c, b, 0xfffffffeu, 0); }
+void GetCurrentProcessId(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     ret(c, b, cars_load32(b, cars_fs_base(c) + 0x20), 0);
 }
-void GetCurrentThreadId(X86Context& c, std::uint8_t* b) {
+void GetCurrentThreadId(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     ret(c, b, cars_load32(b, cars_fs_base(c) + 0x24), 0);
 }
-void GetCommandLineA(X86Context& c, std::uint8_t* b) {
+void GetCommandLineA(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     ret(c, b, rt().command_line, 0);
 }
-void GetStartupInfoA(X86Context& c, std::uint8_t* b) {
+void GetStartupInfoA(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto address = arg(c, b, 0);
     if (!address) throw std::runtime_error("GetStartupInfoA: ponteiro nulo");
     constexpr u32 size = 68;
@@ -372,8 +377,8 @@ void heap_erase_block(std::map<u32,Runtime::HeapBlock>::iterator it) {
     rt().heap_used.at(block.owner)-=block.capacity;
     heap_return_range(addr,block.capacity);
 }
-void GetProcessHeap(X86Context& c, std::uint8_t* b) { ret(c, b, Runtime::process_heap, 0); }
-void HeapCreate(X86Context& c, std::uint8_t* b) {
+void GetProcessHeap(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); ret(c, b, Runtime::process_heap, 0); }
+void HeapCreate(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     check_heap_flags(arg(c, b, 0), 1, "HeapCreate");
     const auto initial = arg(c, b, 1), maximum = arg(c, b, 2);
     if (maximum && initial > maximum) return fail(c, b, 87, 3);
@@ -382,7 +387,7 @@ void HeapCreate(X86Context& c, std::uint8_t* b) {
     rt().heap_limits.emplace(handle, maximum);
     ret(c, b, handle, 3);
 }
-void HeapDestroy(X86Context& c, std::uint8_t* b) {
+void HeapDestroy(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto owner = arg(c, b, 0);
     if (owner == Runtime::process_heap || !rt().heap_limits.erase(owner)) return fail(c, b, 6, 1);
     heap_init_index();
@@ -392,7 +397,7 @@ void HeapDestroy(X86Context& c, std::uint8_t* b) {
     rt().heap_used.erase(owner);
     ret(c, b, 1, 1);
 }
-void HeapAlloc(X86Context& c, std::uint8_t* b) {
+void HeapAlloc(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto owner = arg(c, b, 0), flags = arg(c, b, 1), size = arg(c, b, 2);
     check_heap_flags(flags, 1 | heap_zero_memory, "HeapAlloc");
     const auto capacity = heap_capacity(size);
@@ -404,7 +409,7 @@ void HeapAlloc(X86Context& c, std::uint8_t* b) {
     if(!address&&rt().trace)std::cerr<<"[HEAP] allocation failed owner="<<owner<<" bytes="<<size<<" active="<<rt().heap_blocks.size()<<"\n";
     ret(c, b, address, 3);
 }
-void HeapFree(X86Context& c, std::uint8_t* b) {
+void HeapFree(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto owner = arg(c, b, 0), flags = arg(c, b, 1), address = arg(c, b, 2);
     check_heap_flags(flags, 1, "HeapFree");
     const auto block = rt().heap_blocks.find(address);
@@ -412,7 +417,7 @@ void HeapFree(X86Context& c, std::uint8_t* b) {
     heap_erase_block(block);
     ret(c, b, 1, 3);
 }
-void HeapSize(X86Context& c, std::uint8_t* b) {
+void HeapSize(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto owner = arg(c, b, 0), flags = arg(c, b, 1), address = arg(c, b, 2);
     check_heap_flags(flags, 1, "HeapSize");
     const auto block = rt().heap_blocks.find(address);
@@ -422,7 +427,7 @@ void HeapSize(X86Context& c, std::uint8_t* b) {
     }
     ret(c, b, block->second.size, 3);
 }
-void HeapReAlloc(X86Context& c, std::uint8_t* b) {
+void HeapReAlloc(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto owner = arg(c, b, 0), flags = arg(c, b, 1);
     const auto address = arg(c, b, 2), size = arg(c, b, 3);
     check_heap_flags(flags, 1 | heap_zero_memory | heap_in_place, "HeapReAlloc");
@@ -469,15 +474,15 @@ void initialize_critical(std::uint8_t* b, u32 address, u32 spin_count) {
     cars_store32(b, address + 4, 0xffffffffu);
     cars_store32(b, address + 20, spin_count);
 }
-void InitializeCriticalSection(X86Context& c, std::uint8_t* b) {
+void InitializeCriticalSection(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     initialize_critical(b, arg(c, b, 0), 0);
     ret(c, b, 0, 1);
 }
-void InitializeCriticalSectionAndSpinCount(X86Context& c, std::uint8_t* b) {
+void InitializeCriticalSectionAndSpinCount(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     initialize_critical(b, arg(c, b, 0), arg(c, b, 1));
     ret(c, b, 1, 2);
 }
-void EnterCriticalSection(X86Context& c, std::uint8_t* b) {
+void EnterCriticalSection(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto address = arg(c, b, 0);
     const auto owner = cars_load32(b, cars_fs_base(c) + 0x24);
     auto section = critical_at(address);
@@ -499,7 +504,7 @@ void EnterCriticalSection(X86Context& c, std::uint8_t* b) {
     cars_store32(b, address + 12, owner);
     ret(c, b, 0, 1);
 }
-void LeaveCriticalSection(X86Context& c, std::uint8_t* b) {
+void LeaveCriticalSection(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto address = arg(c, b, 0);
     auto section = critical_at(address);
     if(rt().aot_cooperative){
@@ -519,7 +524,7 @@ void LeaveCriticalSection(X86Context& c, std::uint8_t* b) {
     section->mutex.unlock(); // solta uma aquisição de Enter; o guard solta o try_lock
     ret(c, b, 0, 1);
 }
-void DeleteCriticalSection(X86Context& c, std::uint8_t* b) {
+void DeleteCriticalSection(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto address = arg(c, b, 0);
     auto section = critical_at(address);
     std::unique_lock guard(section->mutex, std::try_to_lock);
@@ -561,8 +566,8 @@ void environment_strings(X86Context& c, std::uint8_t* b, bool wide) {
     }
     ret(c, b, address, 0);
 }
-void GetEnvironmentStrings(X86Context& c, std::uint8_t* b) { environment_strings(c, b, false); }
-void GetEnvironmentStringsW(X86Context& c, std::uint8_t* b) { environment_strings(c, b, true); }
+void GetEnvironmentStrings(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); environment_strings(c, b, false); }
+void GetEnvironmentStringsW(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); environment_strings(c, b, true); }
 void free_environment_strings(X86Context& c, std::uint8_t* b, bool wide) {
     const auto address = arg(c, b, 0);
     const auto block = rt().environment_blocks.find(address);
@@ -571,9 +576,9 @@ void free_environment_strings(X86Context& c, std::uint8_t* b, bool wide) {
     if(auto h=rt().heap_blocks.find(address);h!=rt().heap_blocks.end())heap_erase_block(h);
     ret(c, b, 1, 1);
 }
-void FreeEnvironmentStringsA(X86Context& c, std::uint8_t* b) { free_environment_strings(c, b, false); }
-void FreeEnvironmentStringsW(X86Context& c, std::uint8_t* b) { free_environment_strings(c, b, true); }
-void SetEnvironmentVariableA(X86Context& c, std::uint8_t* b) {
+void FreeEnvironmentStringsA(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); free_environment_strings(c, b, false); }
+void FreeEnvironmentStringsW(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); free_environment_strings(c, b, true); }
+void SetEnvironmentVariableA(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto name_address = arg(c, b, 0);
     const auto value = arg(c, b, 1);
     if (!name_address) return fail(c, b, 87, 2);
@@ -585,7 +590,7 @@ void SetEnvironmentVariableA(X86Context& c, std::uint8_t* b) {
     ret(c, b, 1, 2);
 }
 constexpr u32 teb_tls_slots = 0xe10;
-void TlsAlloc(X86Context& c, std::uint8_t* b) {
+void TlsAlloc(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     std::lock_guard guard(rt().tls_mutex);
     rt().tls_tebs.insert(cars_fs_base(c));
     for (u32 i = 0; i < rt().tls_slots.size(); ++i) {
@@ -597,7 +602,7 @@ void TlsAlloc(X86Context& c, std::uint8_t* b) {
     cars_store32(b, cars_fs_base(c) + 0x34, 8);
     ret(c, b, 0xffffffffu, 0);
 }
-void TlsFree(X86Context& c, std::uint8_t* b) {
+void TlsFree(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     std::lock_guard guard(rt().tls_mutex);
     const auto index = arg(c, b, 0);
     if (index >= rt().tls_slots.size() || !rt().tls_slots.test(index)) return fail(c, b, 87, 1);
@@ -605,16 +610,20 @@ void TlsFree(X86Context& c, std::uint8_t* b) {
     for (const auto teb : rt().tls_tebs) cars_store32(b, teb + teb_tls_slots + index * 4, 0);
     ret(c, b, 1, 1);
 }
-void TlsGetValue(X86Context& c, std::uint8_t* b) {
-    std::lock_guard guard(rt().tls_mutex);
+void TlsGetValue(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
+    // Cooperative guests already own the scheduler baton. The scheduler
+    // registers the main TEB and CreateThread registers each child.
+    auto& runtime=rt();
+    std::unique_lock guard(runtime.tls_mutex,std::defer_lock);
+    if (!runtime.aot_cooperative) guard.lock();
     const auto index = arg(c, b, 0);
     if (index >= rt().tls_slots.size() || !rt().tls_slots.test(index)) return fail(c, b, 87, 1);
     const auto teb = cars_fs_base(c);
-    rt().tls_tebs.insert(teb);
+    if (!runtime.aot_cooperative) runtime.tls_tebs.insert(teb);
     cars_store32(b, teb + 0x34, 0);
     ret(c, b, cars_load32(b, teb + teb_tls_slots + index * 4), 1);
 }
-void TlsSetValue(X86Context& c, std::uint8_t* b) {
+void TlsSetValue(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     std::lock_guard guard(rt().tls_mutex);
     const auto index = arg(c, b, 0);
     if (index >= rt().tls_slots.size() || !rt().tls_slots.test(index)) return fail(c, b, 87, 2);
@@ -623,7 +632,7 @@ void TlsSetValue(X86Context& c, std::uint8_t* b) {
     cars_store32(b, teb + teb_tls_slots + index * 4, arg(c, b, 1));
     ret(c, b, 1, 2);
 }
-void GetStdHandle(X86Context& c, std::uint8_t* b) {
+void GetStdHandle(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto index = 0xfffffff6u - arg(c, b, 0);
     if (index >= rt().std_handles.size()) {
         cars_store32(b, cars_fs_base(c) + 0x34, 87);
@@ -631,14 +640,14 @@ void GetStdHandle(X86Context& c, std::uint8_t* b) {
     }
     ret(c, b, rt().std_handles[index], 1);
 }
-void SetStdHandle(X86Context& c, std::uint8_t* b) {
+void SetStdHandle(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto index = 0xfffffff6u - arg(c, b, 0);
     if (index >= rt().std_handles.size()) return fail(c, b, 87, 2);
     rt().std_handles[index] = arg(c, b, 1);
     ret(c, b, 1, 2);
 }
 int guest_fd(u32 handle);
-void GetFileType(X86Context& c, std::uint8_t* b) {
+void GetFileType(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto fd = guest_fd(arg(c,b,0));
     if(fd<0)return fail(c,b,6,1);
     struct stat info {};
@@ -650,31 +659,48 @@ void GetFileType(X86Context& c, std::uint8_t* b) {
     ret(c, b, type, 1);
 }
 // A contagem fixa de handles só existia no DOS; no Win32 o valor solicitado é retornado.
-void SetHandleCount(X86Context& c, std::uint8_t* b) { ret(c, b, arg(c, b, 0), 1); }
+void SetHandleCount(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); ret(c, b, arg(c, b, 0), 1); }
 void store_u64(std::uint8_t* b, u32 address, std::uint64_t value) {
     cars_store32(b, address, static_cast<u32>(value));
     cars_store32(b, address + 4, static_cast<u32>(value >> 32));
 }
 using ticks_100ns = std::chrono::duration<std::int64_t, std::ratio<1, 10000000>>;
-void QueryPerformanceCounter(X86Context& c, std::uint8_t* b) {
+void QueryPerformanceCounter(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto output = arg(c, b, 0);
     if (!output) return fail(c, b, 87, 1);
+#if defined(__ANDROID__)
+    // Only back off in a dense polling burst from one return site.
+    // Always sample the real counter after sleeping.
+    if(rt().aot_cooperative&&!rt().verify&&!rt().trace&&!rt().missing_collector){
+        using Clock=std::chrono::steady_clock;
+        static thread_local u32 site=0,burst=0;
+        static thread_local Clock::time_point start{};
+        const auto caller=cars_load32(b,c.esp);
+        const auto now=Clock::now();
+        if(!burst||site!=caller||now-start>std::chrono::microseconds(500)){
+            site=caller;start=now;burst=1;
+        }else if(++burst==64){
+            burst=0;
+            std::this_thread::sleep_for(std::chrono::microseconds(50));
+        }
+    }
+#endif
     const auto elapsed = std::chrono::steady_clock::now() - rt().boot_time;
     store_u64(b, output, std::chrono::duration_cast<ticks_100ns>(elapsed).count());
     ret(c, b, 1, 1);
 }
-void QueryPerformanceFrequency(X86Context& c, std::uint8_t* b) {
+void QueryPerformanceFrequency(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto output = arg(c, b, 0);
     if (!output) return fail(c, b, 87, 1);
     store_u64(b, output, 10000000);
     ret(c, b, 1, 1);
 }
-void GetTickCount(X86Context& c, std::uint8_t* b) {
+void GetTickCount(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto elapsed = std::chrono::steady_clock::now() - rt().boot_time;
     ret(c, b, static_cast<u32>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()), 0);
 }
-void timeGetTime(X86Context& c, std::uint8_t* b) { GetTickCount(c, b); }
-void GetSystemTimeAsFileTime(X86Context& c, std::uint8_t* b) {
+void timeGetTime(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); GetTickCount(c, b); }
+void GetSystemTimeAsFileTime(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto output = arg(c, b, 0);
     if (!output) throw std::runtime_error("GetSystemTimeAsFileTime: ponteiro nulo");
     const auto unix_time = std::chrono::system_clock::now().time_since_epoch();
@@ -700,8 +726,8 @@ void system_time(X86Context& c, std::uint8_t* b, bool local) {
     for (u32 i = 0; i < 8; ++i) cars_store_n(b, output + i * 2, fields[i], 2);
     ret(c, b, 0, 1);
 }
-void GetSystemTime(X86Context& c, std::uint8_t* b) { system_time(c, b, false); }
-void GetLocalTime(X86Context& c, std::uint8_t* b) { system_time(c, b, true); }
+void GetSystemTime(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); system_time(c, b, false); }
+void GetLocalTime(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); system_time(c, b, true); }
 u32 code_page(u32 value) {
     return value == 0 || value == 3 ? 1252 : value == 1 ? 437 : value;
 }
@@ -723,12 +749,12 @@ u32 decode_byte(u32 page, std::uint8_t byte) {
     if (page == 1252) return ansi_to_utf16(byte);
     return byte < 128 ? byte : oem[byte - 128];
 }
-void GetACP(X86Context& c, std::uint8_t* b) { ret(c, b, 1252, 0); }
-void GetOEMCP(X86Context& c, std::uint8_t* b) { ret(c, b, 437, 0); }
-void IsValidCodePage(X86Context& c, std::uint8_t* b) {
+void GetACP(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); ret(c, b, 1252, 0); }
+void GetOEMCP(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); ret(c, b, 437, 0); }
+void IsValidCodePage(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     ret(c, b, supported_code_page(arg(c, b, 0)), 1);
 }
-void GetCPInfo(X86Context& c, std::uint8_t* b) {
+void GetCPInfo(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto output = arg(c, b, 1);
     if (!supported_code_page(code_page(arg(c, b, 0))) || !output) return fail(c, b, 87, 2);
     std::memset(b + output, 0, 20);
@@ -742,7 +768,7 @@ u32 conversion_length(std::uint8_t* b, u32 input, std::int32_t limit, u32 unit) 
         if (!cars_load_n(b, input + unit * i, unit)) return i + 1;
     throw std::runtime_error("String para conversão sem terminador");
 }
-void MultiByteToWideChar(X86Context& c, std::uint8_t* b) {
+void MultiByteToWideChar(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto page = code_page(arg(c, b, 0));
     const auto flags = arg(c, b, 1), input = arg(c, b, 2), output = arg(c, b, 4);
     const auto count = static_cast<std::int32_t>(arg(c, b, 3));
@@ -759,7 +785,7 @@ void MultiByteToWideChar(X86Context& c, std::uint8_t* b) {
         cars_store_n(b, output + i * 2, decode_byte(page, b[input + i]), 2);
     ret(c, b, length, 6);
 }
-void WideCharToMultiByte(X86Context& c, std::uint8_t* b) {
+void WideCharToMultiByte(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto page = code_page(arg(c, b, 0));
     const auto flags = arg(c, b, 1), input = arg(c, b, 2), output = arg(c, b, 4);
     const auto count = static_cast<std::int32_t>(arg(c, b, 3));
@@ -833,8 +859,8 @@ void get_string_type(X86Context& c, std::uint8_t* b, bool wide) {
     }
     ret(c, b, 1, nargs);
 }
-void GetStringTypeA(X86Context& c, std::uint8_t* b) { get_string_type(c, b, false); }
-void GetStringTypeW(X86Context& c, std::uint8_t* b) { get_string_type(c, b, true); }
+void GetStringTypeA(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); get_string_type(c, b, false); }
+void GetStringTypeW(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); get_string_type(c, b, true); }
 void map_string(X86Context& c, std::uint8_t* b, bool wide) {
     if (!supported_locale(arg(c, b, 0))) return fail(c, b, 87, 6);
     const auto flags = arg(c, b, 1) & ~0x40000000u; // LOCALE_USE_CP_ACP
@@ -864,11 +890,11 @@ void map_string(X86Context& c, std::uint8_t* b, bool wide) {
     }
     ret(c, b, length, 6);
 }
-void LCMapStringA(X86Context& c, std::uint8_t* b) { map_string(c, b, false); }
-void LCMapStringW(X86Context& c, std::uint8_t* b) { map_string(c, b, true); }
+void LCMapStringA(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); map_string(c, b, false); }
+void LCMapStringW(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); map_string(c, b, true); }
 constexpr u32 guest_min_address = 0x10000;
 constexpr u32 guest_max_address = 0x7ffeffff;
-void GetSystemInfo(X86Context& c, std::uint8_t* b) {
+void GetSystemInfo(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto output = arg(c, b, 0);
     if (!output) throw std::runtime_error("GetSystemInfo: ponteiro nulo");
     constexpr u32 fields[] = {0, 4096, guest_min_address, guest_max_address,
@@ -876,7 +902,7 @@ void GetSystemInfo(X86Context& c, std::uint8_t* b) {
     for (u32 i = 0; i < 9; ++i) cars_store32(b, output + i * 4, fields[i]);
     ret(c, b, 0, 1);
 }
-void GlobalMemoryStatus(X86Context& c, std::uint8_t* b) {
+void GlobalMemoryStatus(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto output = arg(c, b, 0);
     if (!output) throw std::runtime_error("GlobalMemoryStatus: ponteiro nulo");
     struct sysinfo info {};
@@ -938,7 +964,7 @@ std::filesystem::path resolve_guest_path(std::string path, bool final_missing = 
     }
     return resolved;
 }
-void GetCurrentDirectoryA(X86Context& c, std::uint8_t* b) {
+void GetCurrentDirectoryA(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto capacity = arg(c, b, 0), output = arg(c, b, 1);
     auto path = rt().game_cwd.generic_string();
     std::replace(path.begin(), path.end(), '/', '\\');
@@ -948,7 +974,7 @@ void GetCurrentDirectoryA(X86Context& c, std::uint8_t* b) {
     std::memcpy(b + output, path.c_str(), path.size() + 1);
     ret(c, b, static_cast<u32>(path.size()), 2);
 }
-void SetCurrentDirectoryA(X86Context& c, std::uint8_t* b) {
+void SetCurrentDirectoryA(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto address = arg(c, b, 0);
     if (!address) return fail(c, b, 87, 1);
     const auto path = resolve_guest_path(cstr(b, address, 32767));
@@ -957,7 +983,7 @@ void SetCurrentDirectoryA(X86Context& c, std::uint8_t* b) {
     rt().game_cwd = path == rt().game_root ? std::filesystem::path{} : path.lexically_relative(rt().game_root);
     ret(c, b, 1, 1);
 }
-void GetFileAttributesA(X86Context& c, std::uint8_t* b) {
+void GetFileAttributesA(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto address = arg(c, b, 0);
     const auto input = address ? cstr(b, address, 32767) : "";
     const auto path = input.empty() ? std::filesystem::path{} : resolve_guest_path(input);
@@ -992,7 +1018,7 @@ std::string file_name(std::uint8_t* b,u32 a,bool wide){
     }throw std::runtime_error("nome de arquivo sem terminador");
 }
 // Lexical guest path only: does not require the target to exist or expose host paths.
-void GetFullPathNameA(X86Context& c,std::uint8_t* b){
+void GetFullPathNameA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto input=arg(c,b,0),capacity=arg(c,b,1),output=arg(c,b,2),part=arg(c,b,3);
     if(!valid_buffer(input,1)||(part&&!valid_buffer(part,4)))return file_fail(c,b,87,4);
     std::string name;
@@ -1040,7 +1066,7 @@ bool decode_filetime(std::uint8_t* b,u32 address,std::uint64_t& ticks,std::time_
     if(unix_sec<std::numeric_limits<std::time_t>::min()||unix_sec>std::numeric_limits<std::time_t>::max())return false;
     seconds=static_cast<std::time_t>(unix_sec);return true;
 }
-void FileTimeToLocalFileTime(X86Context& c,std::uint8_t* b){
+void FileTimeToLocalFileTime(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto in=arg(c,b,0),out=arg(c,b,1);
     std::uint64_t ticks;std::time_t seconds;
     if(!valid_buffer(out,8)||!decode_filetime(b,in,ticks,seconds))return file_fail(c,b,87,2);
@@ -1052,7 +1078,7 @@ void FileTimeToLocalFileTime(X86Context& c,std::uint8_t* b){
     if(converted>=0x8000000000000000ull)return file_fail(c,b,87,2);
     store_u64(b,out,converted);ret(c,b,1,2);
 }
-void FileTimeToSystemTime(X86Context& c,std::uint8_t* b){
+void FileTimeToSystemTime(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto in=arg(c,b,0),out=arg(c,b,1);
     std::uint64_t ticks;std::time_t seconds;std::tm utc{};
     if(!valid_buffer(out,16)||!decode_filetime(b,in,ticks,seconds)||!gmtime_r(&seconds,&utc))return file_fail(c,b,87,2);
@@ -1065,7 +1091,7 @@ void FileTimeToSystemTime(X86Context& c,std::uint8_t* b){
 
 // TIME_ZONE_INFORMATION: fixed 172-byte Win32 structure. Derive recurring
 // transition rules from the host timezone in the current year when available.
-void GetTimeZoneInformation(X86Context& c,std::uint8_t* b){
+void GetTimeZoneInformation(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const u32 out=arg(c,b,0);
     if(!valid_buffer(out,172))return file_fail(c,b,87,1,0xffffffffu);
     const std::time_t now=std::time(nullptr);
@@ -1132,7 +1158,7 @@ bool find_data(std::uint8_t* b,u32 out,const std::filesystem::path& path){
     cars_store32(b,out+28,u32(size>>32));cars_store32(b,out+32,u32(size));
     std::memcpy(b+out+44,name.c_str(),name.size()+1);return true;
 }
-void FindFirstFileA(X86Context& c,std::uint8_t* b){
+void FindFirstFileA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto a=arg(c,b,0),out=arg(c,b,1);
     if(!valid_buffer(a,1)||!valid_buffer(out,320))return file_fail(c,b,87,2,0xffffffffu);
     auto pattern=file_name(b,a,false);if(rt().trace)std::cerr<<"[FILE] FindFirstFile "<<pattern<<"\n";std::replace(pattern.begin(),pattern.end(),'\\','/');
@@ -1153,14 +1179,14 @@ void FindFirstFileA(X86Context& c,std::uint8_t* b){
         }
     }if(rt().trace)std::cerr<<"[FILE] FindFirstFile no match: "<<pattern<<" (error 2)\n";return file_fail(c,b,2,2,0xffffffffu);
 }
-void FindNextFileA(X86Context& c,std::uint8_t* b){
+void FindNextFileA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto it=rt().find_handles.find(arg(c,b,0));const auto out=arg(c,b,1);
     if(it==rt().find_handles.end())return file_fail(c,b,6,2);
     if(!valid_buffer(out,320))return file_fail(c,b,87,2);
     auto& f=it->second;while(f.next<f.paths.size())if(find_data(b,out,f.paths[f.next++]))return ret(c,b,1,2);
     return file_fail(c,b,18,2);
 }
-void FindClose(X86Context& c,std::uint8_t* b){if(!rt().find_handles.erase(arg(c,b,0)))return file_fail(c,b,6,1);ret(c,b,1,1);}
+void FindClose(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);if(!rt().find_handles.erase(arg(c,b,0)))return file_fail(c,b,6,1);ret(c,b,1,1);}
 int guest_fd(u32 handle){
     if(handle>=Runtime::std_handle_base&&handle<Runtime::std_handle_base+3)return int(handle-Runtime::std_handle_base);
     auto it=rt().file_handles.find(handle);return it==rt().file_handles.end()?-1:*it->second;
@@ -1172,6 +1198,23 @@ void create_file(X86Context& c,std::uint8_t* b,bool wide){
     const bool write=access&0x40000000u,read=access&0x80000000u;
     if((creation==2||creation==5)&&!write)return file_fail(c,b,5,7,0xffffffffu);
     const auto requested=file_name(b,a,wide);
+    const bool archive=read&&!write&&creation==3&&!(attrs&0x40000000u)&&
+        requested.size()>=4&&lower(requested.substr(requested.size()-4))==".pak";
+    const auto key=std::make_pair(rt().game_cwd,requested);
+    if(archive){
+        if(auto found=rt().archives.find(key);found!=rt().archives.end()){
+            const auto handle=rt().next_file_handle++;
+            rt().file_handles.emplace(handle,found->second);
+            rt().archive_positions.emplace(handle,std::make_shared<std::int64_t>(0));
+            if(rt().window)rt().window->archive_opened(true);
+            return ret(c,b,handle,7);
+        }
+    }else if(write||creation!=3){
+        rt().archives.clear();
+#ifdef __ANDROID__
+        rt().archive_streams.clear();
+#endif
+    }
     // Resolve the parent for OPEN_EXISTING too, so a missing leaf yields ERROR_FILE_NOT_FOUND.
     const auto path=resolve_guest_path(requested,true);
     if(rt().trace)std::cerr<<"[FILE] CreateFile "<<requested<<" access=0x"<<std::hex<<access<<std::dec<<" creation="<<creation<<"\n";
@@ -1186,15 +1229,27 @@ void create_file(X86Context& c,std::uint8_t* b,bool wide){
     struct stat after{};if(fstat(fd,&after)!=0||!S_ISREG(after.st_mode)){close(fd);return file_fail(c,b,5,7,0xffffffffu);}
     const auto handle=rt().next_file_handle++;
     rt().file_handles.emplace(handle,std::shared_ptr<int>(new int(fd),[](int* f){close(*f);delete f;}));
+    if(archive && rt().archives.size()<16){
+        rt().archives.emplace(key,rt().file_handles.at(handle));
+#ifdef __ANDROID__
+        rt().archive_streams.emplace(fd,Runtime::ArchiveStream{after.st_size});
+        // A small prefix for the first directory reads. The kernel owns and
+        // invalidates cached data. No guest-visible file position changes.
+        if(after.st_size>0)
+            (void)posix_fadvise(fd,0,std::min<off_t>(65536,after.st_size),POSIX_FADV_WILLNEED);
+#endif
+        rt().archive_positions.emplace(handle,std::make_shared<std::int64_t>(0));
+        if(rt().window)rt().window->archive_opened(false);
+    }
     if(attrs&0x40000000u)rt().overlapped_handles.insert(handle);
     if(creation==2||creation==4)cars_store32(b,cars_fs_base(c)+0x34,existed?183:0);
     ret(c,b,handle,7);
 }
-void CreateFileA(X86Context& c,std::uint8_t* b){create_file(c,b,false);}
-void CreateFileW(X86Context& c,std::uint8_t* b){create_file(c,b,true);}
-void CloseHandle(X86Context& c,std::uint8_t* b){
+void CreateFileA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);create_file(c,b,false);}
+void CreateFileW(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);create_file(c,b,true);}
+void CloseHandle(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto h=arg(c,b,0);
-    if(rt().file_handles.erase(h)){rt().overlapped_handles.erase(h);return ret(c,b,1,1);}
+    if(rt().file_handles.erase(h)){rt().archive_positions.erase(h);rt().overlapped_handles.erase(h);return ret(c,b,1,1);}
     if(rt().mapping_handles.erase(h))return ret(c,b,1,1);
     std::lock_guard lock(rt().sync_mutex);
     if(rt().sync_handles.erase(h))return ret(c,b,1,1);
@@ -1206,13 +1261,43 @@ void file_io(X86Context& c,std::uint8_t* b,bool writing){
     cars_store32(b,done,0);
     if(fd<0)return file_fail(c,b,6,5);
     if(overlap||rt().overlapped_handles.contains(arg(c,b,0))||!valid_buffer(data,n)||n>0x7fffffffu)return file_fail(c,b,87,5);
-    ssize_t count;do{count=writing?write(fd,b+data,n):read(fd,b+data,n);}while(count<0&&errno==EINTR);
+    ssize_t count;
+    const auto cursor=rt().archive_positions.find(arg(c,b,0));
+    if(cursor!=rt().archive_positions.end()){
+        if(writing)return file_fail(c,b,5,5);
+        auto& pos=*cursor->second;
+        if(pos>std::numeric_limits<std::int64_t>::max()-n)return file_fail(c,b,87,5);
+        do{count=pread(fd,b+data,n,pos);}while(count<0&&errno==EINTR);
+        if(count>0){
+#ifdef __ANDROID__
+            // Only prefetch after consecutive reads on the same archive.
+            // Random seeks still use pread directly, even on shared descriptors.
+            auto& streams=rt().archive_streams;
+            if(auto it=streams.find(fd);it!=streams.end()&&it->second.enabled){
+                auto& stream=it->second;
+                const auto next=pos+count;
+                if(pos==stream.next&&next<stream.size&&
+                   (next<stream.start||next>=stream.end)){
+                    stream.start=next;
+                    const auto length=std::min<std::int64_t>(262144,stream.size-next);
+                    stream.end=next+length;
+                    stream.enabled=posix_fadvise(fd,next,length,POSIX_FADV_WILLNEED)==0;
+                }
+                stream.next=next;
+            }
+#endif
+            pos+=count;
+        }
+    }else{
+        do{count=writing?write(fd,b+data,n):read(fd,b+data,n);}while(count<0&&errno==EINTR);
+    }
     if(count<0)return file_fail(c,b,file_error(errno),5);
+    if(!writing&&count>0&&rt().window)rt().window->file_read(u32(count));
     cars_store32(b,done,u32(count));ret(c,b,1,5);
 }
-void ReadFile(X86Context& c,std::uint8_t* b){file_io(c,b,false);}
-void WriteFile(X86Context& c,std::uint8_t* b){file_io(c,b,true);}
-void GetFileSize(X86Context& c,std::uint8_t* b){
+void ReadFile(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);file_io(c,b,false);}
+void WriteFile(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);file_io(c,b,true);}
+void GetFileSize(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto fd=guest_fd(arg(c,b,0));const auto hi=arg(c,b,1);struct stat st{};
     if(hi&&!valid_buffer(hi,4))return file_fail(c,b,87,2,0xffffffffu);
     if(fd<0||fstat(fd,&st)!=0)return file_fail(c,b,6,2,0xffffffffu);
@@ -1220,20 +1305,32 @@ void GetFileSize(X86Context& c,std::uint8_t* b){
     else if(n>0xffffffffu)return file_fail(c,b,87,2,0xffffffffu);
     cars_store32(b,cars_fs_base(c)+0x34,0);ret(c,b,u32(n),2);
 }
-void SetFilePointer(X86Context& c,std::uint8_t* b){
+void SetFilePointer(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const int fd=guest_fd(arg(c,b,0));const auto lo=arg(c,b,1),hi=arg(c,b,2),mode=arg(c,b,3);
     if(fd<0)return file_fail(c,b,6,4,0xffffffffu);
     if(mode>2||(hi&&!valid_buffer(hi,4)))return file_fail(c,b,87,4,0xffffffffu);
     const auto offset=hi?std::bit_cast<std::int64_t>((std::uint64_t(cars_load32(b,hi))<<32)|lo):std::int64_t(std::bit_cast<std::int32_t>(lo));
-    const auto result=lseek(fd,offset,mode==0?SEEK_SET:mode==1?SEEK_CUR:SEEK_END);
+    std::int64_t result;
+    if(auto cursor=rt().archive_positions.find(arg(c,b,0));cursor!=rt().archive_positions.end()){
+        std::int64_t base=mode==1?*cursor->second:0;
+        if(mode==2){
+            struct stat st{};
+            if(fstat(fd,&st))return file_fail(c,b,file_error(errno),4,0xffffffffu);
+            base=st.st_size;
+        }
+        if(offset < -base)return file_fail(c,b,131,4,0xffffffffu);
+        if(offset > std::numeric_limits<std::int64_t>::max()-base)return file_fail(c,b,87,4,0xffffffffu);
+        result=base+offset;
+        *cursor->second=result;
+    }else result=lseek(fd,offset,mode==0?SEEK_SET:mode==1?SEEK_CUR:SEEK_END);
     if(result<0)return file_fail(c,b,errno==EINVAL?131:file_error(errno),4,0xffffffffu);
     if(hi)cars_store32(b,hi,u32(std::uint64_t(result)>>32));
     cars_store32(b,cars_fs_base(c)+0x34,0);ret(c,b,u32(result),4);
 }
-void FlushFileBuffers(X86Context& c,std::uint8_t* b){
+void FlushFileBuffers(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     int fd=guest_fd(arg(c,b,0));if(fd<0)return file_fail(c,b,6,1);if(fsync(fd))return file_fail(c,b,file_error(errno),1);ret(c,b,1,1);
 }
-void SetEndOfFile(X86Context& c,std::uint8_t* b){
+void SetEndOfFile(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     int fd=guest_fd(arg(c,b,0));if(fd<0)return file_fail(c,b,6,1);auto pos=lseek(fd,0,SEEK_CUR);
     if(pos<0||ftruncate(fd,pos))return file_fail(c,b,file_error(errno),1);
     ret(c,b,1,1);
@@ -1276,10 +1373,10 @@ void registry_open(X86Context& c,std::uint8_t* b,unsigned argc,bool create){
     rt().registry_handles.emplace(handle,Runtime::RegistryHandle{*path,access});
     cars_store32(b,out,handle);ret(c,b,0,argc);
 }
-void RegOpenKeyA(X86Context& c,std::uint8_t* b){registry_open(c,b,3,false);}
-void RegOpenKeyExA(X86Context& c,std::uint8_t* b){registry_open(c,b,5,false);}
-void RegCreateKeyA(X86Context& c,std::uint8_t* b){registry_open(c,b,3,true);}
-void RegCloseKey(X86Context& c,std::uint8_t* b){
+void RegOpenKeyA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);registry_open(c,b,3,false);}
+void RegOpenKeyExA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);registry_open(c,b,5,false);}
+void RegCreateKeyA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);registry_open(c,b,3,true);}
+void RegCloseKey(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto key=arg(c,b,0);
     if(!registry_path(key))return ret(c,b,6,1);
     rt().registry_handles.erase(key);ret(c,b,0,1);
@@ -1288,7 +1385,7 @@ bool registry_access(u32 key,u32 required){
     const auto it=rt().registry_handles.find(key);
     return it==rt().registry_handles.end()||(it->second.access&required)==required;
 }
-void RegSetValueExA(X86Context& c,std::uint8_t* b){
+void RegSetValueExA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto key=arg(c,b,0),type=arg(c,b,3),data=arg(c,b,4),size=arg(c,b,5);
     const auto path=registry_path(key);std::string name;
     if(!path)return ret(c,b,6,6);
@@ -1300,7 +1397,7 @@ void RegSetValueExA(X86Context& c,std::uint8_t* b){
     if(rt().trace)std::cerr<<"[REG] set "<<*path<<" / "<<name<<" ("<<size<<" bytes)\n";
     ret(c,b,0,6);
 }
-void RegQueryValueExA(X86Context& c,std::uint8_t* b){
+void RegQueryValueExA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto key=arg(c,b,0),type=arg(c,b,3),data=arg(c,b,4),size=arg(c,b,5);
     const auto path=registry_path(key);std::string name;
     if(!path)return ret(c,b,6,6);
@@ -1349,9 +1446,9 @@ void sync_create(X86Context& c,std::uint8_t* b,bool event){
     cars_store32(b,cars_fs_base(c)+0x34,existed?183:0);
     ret(c,b,handle,argc);
 }
-void CreateMutexA(X86Context& c,std::uint8_t* b){sync_create(c,b,false);}
-void CreateEventA(X86Context& c,std::uint8_t* b){sync_create(c,b,true);}
-void ReleaseMutex(X86Context& c,std::uint8_t* b){
+void CreateMutexA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);sync_create(c,b,false);}
+void CreateEventA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);sync_create(c,b,true);}
+void ReleaseMutex(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     std::lock_guard lock(rt().sync_mutex);
     const auto it=rt().sync_handles.find(arg(c,b,0));
     if(it==rt().sync_handles.end()||it->second->event)return file_fail(c,b,6,1);
@@ -1364,10 +1461,11 @@ void event_state(X86Context& c,std::uint8_t* b,bool signaled){
     std::lock_guard lock(rt().sync_mutex);
     const auto it=rt().sync_handles.find(arg(c,b,0));
     if(it==rt().sync_handles.end()||!it->second->event||it->second->thread)return file_fail(c,b,6,1);
+    if(!signaled)it->second->audio_edge_us.store(0);
     it->second->signaled=signaled;if(signaled)rt().sync_cv.notify_all();ret(c,b,1,1);
 }
-void SetEvent(X86Context& c,std::uint8_t* b){event_state(c,b,true);}
-void ResetEvent(X86Context& c,std::uint8_t* b){event_state(c,b,false);}
+void SetEvent(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);event_state(c,b,true);}
+void ResetEvent(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);event_state(c,b,false);}
 void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
     // Even a permanently signaled manual-reset event must not monopolize the baton.
     if(rt().checkpoint_thread)rt().checkpoint_thread(c);
@@ -1389,9 +1487,10 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
         if(all&&std::find(objects.begin(),objects.end(),it->second)!=objects.end())return file_fail(c,b,87,argc,0xffffffffu);
         objects.push_back(it->second);handles.push_back(h);
     }
-    auto ready=[&](const auto& o){return o->event?o->signaled:!o->depth||o->owner==tid;};
+    auto ready=[&](const auto& o){return o->event?o->signaled.load():!o->depth||o->owner==tid;};
     auto available=[&]{return all?std::all_of(objects.begin(),objects.end(),ready):std::any_of(objects.begin(),objects.end(),ready);};
     const bool initially_ready=available();
+    std::int64_t audio_delay_us=-1;
     auto finish=[&](u32 result){
         if(rt().trace){
             const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-began).count();
@@ -1404,6 +1503,7 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
                     std::cerr<<"0x"<<std::hex<<handles[i]<<std::dec<<':'<<(o.thread?"thread":o.event?(o.manual?"manual-event":"auto-event"):"mutex")
                              <<":signaled="<<o.signaled<<":owner="<<o.owner<<":depth="<<o.depth;
                 }
+                if(audio_delay_us>=0)std::cerr<<" audio_ready_ms="<<audio_delay_us/1000.0;
                 std::cerr<<" result="<<result<<" blocked_ms="<<elapsed/1000.0<<" seq="<<seq<<"\n";
             }
         }
@@ -1429,14 +1529,22 @@ void wait_objects(X86Context& c,std::uint8_t* b,bool multiple){
             if(!rt().sync_cv.wait_for(lock,std::chrono::milliseconds(timeout),available))return finish(258);
         }
     }
-    auto acquire=[&](auto& o){if(o->event){if(!o->manual)o->signaled=false;}else{o->owner=tid;++o->depth;}};
+    auto acquire=[&](auto& o){
+        if(!o->event){o->owner=tid;++o->depth;return;}
+        const auto edge=o->manual?o->audio_edge_us.load():o->audio_edge_us.exchange(0);
+        if(!o->manual)o->signaled=false;
+        if(rt().trace&&edge){
+            const auto now=std::chrono::steady_clock::now().time_since_epoch();
+            const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(now).count()-edge;
+            if(elapsed>audio_delay_us)audio_delay_us=elapsed;
+        }
+    };
     if(all){for(auto& o:objects)acquire(o);return finish(0);}
     for(u32 i=0;i<count;++i)if(ready(objects[i])){acquire(objects[i]);return finish(i);}
     return file_fail(c,b,6,argc,0xffffffffu);
 }
-// All x86 threads share one guest address space; the Unicorn executor
-// time-slices separate register files, stacks, TEBs, and TLS.
-void CreateThread(X86Context& c,std::uint8_t* b){
+// Guest threads share memory and each receives a stack, TEB and TLS.
+void CreateThread(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto entry=arg(c,b,2),param=arg(c,b,3),flags=arg(c,b,4),out=arg(c,b,5);
     if(!rt().spawn_thread)return file_fail(c,b,120,6);
     if((out&&!valid_buffer(out,4))||(flags&~0x10004u))return file_fail(c,b,87,6);
@@ -1458,14 +1566,25 @@ void CreateThread(X86Context& c,std::uint8_t* b){
     cars_store32(b,teb+0x18,teb);cars_store32(b,teb+0x20,cars_load32(b,cars_fs_base(c)+0x20));
     cars_store32(b,teb+0x24,obj->tid);cars_store32(b,teb+0x30,cars_load32(b,cars_fs_base(c)+0x30));
     rt().tls_tebs.insert(teb);
+    if(!rt().release_thread_stack){
+        rt().release_thread_stack=[](u32 address){
+            const auto it=rt().heap_blocks.find(address);
+            if(it!=rt().heap_blocks.end())heap_erase_block(it);
+        };
+    }
     try{rt().spawn_thread(c,entry,param,teb,top,block,obj);}
+    catch(const std::system_error& error){
+        rt().tls_tebs.erase(teb);heap_erase_block(rt().heap_blocks.find(block));
+        if(error.code()==std::errc::resource_unavailable_try_again)return file_fail(c,b,8,6);
+        throw;
+    }
     catch(...){rt().tls_tebs.erase(teb);heap_erase_block(rt().heap_blocks.find(block));throw;}
     const auto handle=rt().next_sync_handle++;rt().sync_handles.emplace(handle,obj);
     if(out)cars_store32(b,out,obj->tid);
     std::cerr<<"[THREAD] created tid="<<obj->tid<<" entry=0x"<<std::hex<<entry<<" param=0x"<<param<<" teb=0x"<<teb<<std::dec<<" suspended="<<obj->suspend<<"\n";
     ret(c,b,handle,6);
 }
-void ExitThread(X86Context& c,std::uint8_t* b){
+void ExitThread(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     if(!rt().spawn_thread)throw std::runtime_error("ExitThread: no guest scheduler");
     throw GuestThreadExit{arg(c,b,0)};
 }
@@ -1473,42 +1592,42 @@ std::shared_ptr<Runtime::SyncObject> thread_handle(u32 handle){
     auto i=rt().sync_handles.find(handle);
     return i!=rt().sync_handles.end()&&i->second->thread?i->second:nullptr;
 }
-void GetExitCodeThread(X86Context& c,std::uint8_t* b){
+void GetExitCodeThread(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto out=arg(c,b,1),h=arg(c,b,0);
     if(!valid_buffer(out,4))return file_fail(c,b,87,2);
     auto obj=thread_handle(h);
     if(!obj&&h!=0xfffffffeu)return file_fail(c,b,6,2);
     cars_store32(b,out,obj?obj->exit_code:259);ret(c,b,1,2);
 }
-void ResumeThread(X86Context& c,std::uint8_t* b){
+void ResumeThread(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto obj=thread_handle(arg(c,b,0));
     if(!obj||obj->signaled)return file_fail(c,b,6,1,0xffffffffu);
     auto old=obj->suspend;if(old)--obj->suspend;
     std::cerr<<"[THREAD] resume tid="<<obj->tid<<" previous="<<old<<"\n";ret(c,b,old,1);
 }
-void SuspendThread(X86Context& c,std::uint8_t* b){
+void SuspendThread(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto obj=thread_handle(arg(c,b,0));
     if(!obj||obj->signaled)return file_fail(c,b,6,1,0xffffffffu);
     if(obj->suspend>=127)return file_fail(c,b,87,1,0xffffffffu);
     ret(c,b,obj->suspend++,1);
 }
-void SetThreadPriority(X86Context& c,std::uint8_t* b){
+void SetThreadPriority(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto h=arg(c,b,0);int p=static_cast<int>(arg(c,b,1));
     if(p!=-15&&p!=-2&&p!=-1&&p!=0&&p!=1&&p!=2&&p!=15)return file_fail(c,b,87,2);
     auto obj=thread_handle(h);
     if(!obj||obj->signaled)return file_fail(c,b,6,2);
     obj->priority=p;ret(c,b,1,2);
 }
-void WaitForSingleObject(X86Context& c,std::uint8_t* b){wait_objects(c,b,false);}
-void WaitForMultipleObjects(X86Context& c,std::uint8_t* b){wait_objects(c,b,true);}
+void WaitForSingleObject(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);wait_objects(c,b,false);}
+void WaitForMultipleObjects(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);wait_objects(c,b,true);}
 
 // Only C: is actually mounted in the virtual filesystem. Do not invent
 // optical drives, volume identities, or media contents.
-void GetLogicalDrives(X86Context& c,std::uint8_t* b){
+void GetLogicalDrives(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     if(rt().trace)std::cerr<<"[DRIVE] mounted C: (game directory)\n";
     ret(c,b,1u<<2,0);
 }
-void GetDriveTypeA(X86Context& c,std::uint8_t* b){
+void GetDriveTypeA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     std::string path;
     if(!registry_string(b,arg(c,b,0),path))return ret(c,b,0,1);
     std::replace(path.begin(),path.end(),'/', '\\');
@@ -1516,7 +1635,7 @@ void GetDriveTypeA(X86Context& c,std::uint8_t* b){
     if(rt().trace)std::cerr<<"[DRIVE] type "<<path<<" = "<<(mounted?3:1)<<"\n";
     ret(c,b,mounted?3u:1u,1);
 }
-void GetDiskFreeSpaceExA(X86Context& c,std::uint8_t* b){
+void GetDiskFreeSpaceExA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto input=arg(c,b,0),avail=arg(c,b,1),total=arg(c,b,2),free=arg(c,b,3);
     if((avail&&!valid_buffer(avail,8))||(total&&!valid_buffer(total,8))||(free&&!valid_buffer(free,8)))return file_fail(c,b,87,4);
     std::string path;
@@ -1532,7 +1651,7 @@ void GetDiskFreeSpaceExA(X86Context& c,std::uint8_t* b){
     if(free)store_u64(b,free,unit*info.f_bfree);
     ret(c,b,1,4);
 }
-void CreateDirectoryA(X86Context& c,std::uint8_t* b){
+void CreateDirectoryA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto p=arg(c,b,0);std::string name;
     if(!p||!registry_string(b,p,name)||name.empty())return file_fail(c,b,87,2);
     const auto dir=resolve_guest_path(file_name(b,p,false),true);
@@ -1540,7 +1659,7 @@ void CreateDirectoryA(X86Context& c,std::uint8_t* b){
     if(mkdir(dir.c_str(),0700)!=0)return file_fail(c,b,errno==EEXIST?183:file_error(errno),2);
     ret(c,b,1,2);
 }
-void RemoveDirectoryA(X86Context& c,std::uint8_t* b){
+void RemoveDirectoryA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto p=arg(c,b,0);std::string name;
     if(!p||!registry_string(b,p,name)||name.empty())return file_fail(c,b,87,1);
     const auto dir=resolve_guest_path(file_name(b,p,false));
@@ -1551,7 +1670,7 @@ void RemoveDirectoryA(X86Context& c,std::uint8_t* b){
 }
 
 // Read RT_STRING from the original mapped PE32 image, with bounded RVA checks.
-void LoadStringA(X86Context& c,std::uint8_t* b){
+void LoadStringA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto mod=arg(c,b,0),id=arg(c,b,1)&0xffffu,out=arg(c,b,2);
     const auto cap=static_cast<std::int32_t>(arg(c,b,3));
     if(cap<=0||!valid_buffer(out,1))return file_fail(c,b,87,4);
@@ -1622,7 +1741,7 @@ void LoadStringA(X86Context& c,std::uint8_t* b){
 }
 // Diagnostic-only: expose the actual dialog and stop rather than automatically
 // accept it, skip an error, or pretend a graphical dialog was shown.
-void MessageBoxA(X86Context& c,std::uint8_t* b){
+void MessageBoxA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     std::string message,title;
     if(!registry_string(b,arg(c,b,1),message)||!registry_string(b,arg(c,b,2),title))
         return file_fail(c,b,87,4);
@@ -1632,7 +1751,7 @@ void MessageBoxA(X86Context& c,std::uint8_t* b){
 
 // Enumerate only windows belonging to the runtime's isolated virtual desktop.
 // There are no Windows desktop objects before the first successful CreateWindow.
-void EnumWindows(X86Context& c,std::uint8_t* b){
+void EnumWindows(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto callback=arg(c,b,0);
     if(!valid_buffer(callback,1))return file_fail(c,b,87,2);
     if(rt().trace)std::cerr<<"[WINDOW] EnumWindows count="<<rt().hwnds.size()<<"\n";
@@ -1649,7 +1768,7 @@ void EnumWindows(X86Context& c,std::uint8_t* b){
     }
     ret(c,b,1,2);
 }
-void GetWindowTextA(X86Context& c,std::uint8_t* b){
+void GetWindowTextA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto hwnd=arg(c,b,0),out=arg(c,b,1);
     const auto cap=static_cast<std::int32_t>(arg(c,b,2));
     if(cap<=0||!valid_buffer(out,1))return file_fail(c,b,87,3);
@@ -1659,7 +1778,7 @@ void GetWindowTextA(X86Context& c,std::uint8_t* b){
     if(!valid_buffer(out,n+1))return file_fail(c,b,87,3);
     std::memcpy(b+out,it->second.data(),n);b[out+n]=0;ret(c,b,static_cast<u32>(n),3);
 }
-void DestroyWindow(X86Context& c,std::uint8_t* b){
+void DestroyWindow(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto hwnd=arg(c,b,0);
     const auto it=rt().hwnds.find(hwnd);
     if(it==rt().hwnds.end()||!rt().window)return file_fail(c,b,1400,1);
@@ -1668,7 +1787,7 @@ void DestroyWindow(X86Context& c,std::uint8_t* b){
 }
 
 // Guest Windows namespace only: no Android system files exposed.
-void GetSystemDirectoryA(X86Context& c,std::uint8_t* b){
+void GetSystemDirectoryA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     constexpr char path[]="C:\\Windows\\System32";
     const auto out=arg(c,b,0),cap=arg(c,b,1);
     if(cap<sizeof(path))return ret(c,b,sizeof(path),2);
@@ -1677,16 +1796,16 @@ void GetSystemDirectoryA(X86Context& c,std::uint8_t* b){
     if(rt().trace)std::cerr<<"[SYSTEM] virtual system directory "<<path<<" (HLE modules only)\n";
     ret(c,b,sizeof(path)-1,2);
 }
-void GetUserDefaultLCID(X86Context& c,std::uint8_t* b){
+void GetUserDefaultLCID(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     // Consistent with the existing en-US / CP1252 compatibility profile.
     ret(c,b,0x409,0);
 }
-void IsValidLocale(X86Context& c,std::uint8_t* b){
+void IsValidLocale(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto id=arg(c,b,0),flags=arg(c,b,1);
     if(!flags||(flags&~3u))return file_fail(c,b,87,2);
     ret(c,b,id!=0&&supported_locale(id),2);
 }
-void OutputDebugStringA(X86Context& c,std::uint8_t* b){
+void OutputDebugStringA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     std::string msg;
     if(!arg(c,b,0)||!registry_string(b,arg(c,b,0),msg))return file_fail(c,b,87,1);
     if(rt().trace)std::cerr<<"[DEBUG] "<<msg<<"\n";
@@ -1694,15 +1813,15 @@ void OutputDebugStringA(X86Context& c,std::uint8_t* b){
 }
 // Current GuestSpace maps every valid region read/write. Revisit when page
 // protections are implemented; this checks mappings, not host pointers.
-void IsBadReadPtr(X86Context& c,std::uint8_t* b){
+void IsBadReadPtr(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     ret(c,b,!valid_buffer(arg(c,b,0),arg(c,b,1)),2);
 }
-void IsBadWritePtr(X86Context& c,std::uint8_t* b){
+void IsBadWritePtr(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     ret(c,b,!valid_buffer(arg(c,b,0),arg(c,b,1)),2);
 }
 
 // Same-process handles only. Preserve underlying object and shared file offset.
-void DuplicateHandle(X86Context& c,std::uint8_t* b){
+void DuplicateHandle(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto source=arg(c,b,1),out=arg(c,b,3),flags=arg(c,b,6);
     if(arg(c,b,0)!=0xffffffffu||arg(c,b,2)!=0xffffffffu)return file_fail(c,b,6,7);
     if(!valid_buffer(out,4)||arg(c,b,5)||!(flags&2u)||(flags&~3u))return file_fail(c,b,87,7);
@@ -1710,7 +1829,9 @@ void DuplicateHandle(X86Context& c,std::uint8_t* b){
     if(auto f=rt().file_handles.find(source);f!=rt().file_handles.end()){
         result=rt().next_file_handle++;rt().file_handles.emplace(result,f->second);
         if(rt().overlapped_handles.contains(source))rt().overlapped_handles.insert(result);
-        if(flags&1){rt().overlapped_handles.erase(source);rt().file_handles.erase(f);}
+        if(auto pos=rt().archive_positions.find(source);pos!=rt().archive_positions.end())
+            rt().archive_positions.emplace(result,pos->second);
+        if(flags&1){rt().archive_positions.erase(source);rt().overlapped_handles.erase(source);rt().file_handles.erase(f);}
     }else{
         std::lock_guard lock(rt().sync_mutex);
         auto it=rt().sync_handles.find(source);
@@ -1725,17 +1846,17 @@ void DuplicateHandle(X86Context& c,std::uint8_t* b){
     }
     cars_store32(b,out,result);ret(c,b,1,7);
 }
-void CancelIo(X86Context& c,std::uint8_t* b){
+void CancelIo(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     if(guest_fd(arg(c,b,0))<0)return file_fail(c,b,6,1);
     // All supported file requests are synchronous; no outstanding request exists.
     ret(c,b,1,1);
 }
-void IsBadCodePtr(X86Context& c,std::uint8_t* b){
+void IsBadCodePtr(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto p=arg(c,b,0);
     const bool code=std::any_of(rt().code_regions.begin(),rt().code_regions.end(),[&](const auto& region){return p>=region.first&&p<region.end;});
     ret(c,b,!(code||rt().api_labels.contains(p)),1);
 }
-void TerminateProcess(X86Context& c,std::uint8_t* b){
+void TerminateProcess(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     if(arg(c,b,0)!=0xffffffffu)return file_fail(c,b,6,2);
     throw GuestExit{static_cast<int>(arg(c,b,1))};
 }
@@ -1786,8 +1907,8 @@ void locale_info(X86Context& c,std::uint8_t* b,bool wide){
     for(u32 i=0;i<need;++i)cars_store_n(b,out+i*stride,static_cast<unsigned char>(value[i]),stride);
     ret(c,b,need,4);
 }
-void GetLocaleInfoA(X86Context& c,std::uint8_t* b){locale_info(c,b,false);}
-void GetLocaleInfoW(X86Context& c,std::uint8_t* b){locale_info(c,b,true);}
+void GetLocaleInfoA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);locale_info(c,b,false);}
+void GetLocaleInfoW(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);locale_info(c,b,true);}
 // Limited collation: ASCII alphanumeric strings, optionally ignoring case.
 // Reject unsupported collation rather than claim full Windows NLS equivalence.
 void compare_string(X86Context& c,std::uint8_t* b,bool wide){
@@ -1809,10 +1930,10 @@ void compare_string(X86Context& c,std::uint8_t* b,bool wide){
     if(!read(arg(c,b,2),static_cast<std::int32_t>(arg(c,b,3)),a)||!read(arg(c,b,4),static_cast<std::int32_t>(arg(c,b,5)),d))return file_fail(c,b,87,6);
     ret(c,b,a<d?1:a==d?2:3,6);
 }
-void CompareStringA(X86Context& c,std::uint8_t* b){compare_string(c,b,false);}
-void CompareStringW(X86Context& c,std::uint8_t* b){compare_string(c,b,true);}
+void CompareStringA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);compare_string(c,b,false);}
+void CompareStringW(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);compare_string(c,b,true);}
 // SystemParametersInfoA: maintain virtual desktop state per guest process.
-void LoadIconA(X86Context& c,std::uint8_t* b){
+void LoadIconA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto mod=arg(c,b,0),id=arg(c,b,1);
     // The diagnostic desktop stores a shared icon resource handle, not a decoded bitmap.
     if(!id||id>0xffff)return file_fail(c,b,1814,2);
@@ -1880,9 +2001,9 @@ void register_class_ex(X86Context& c,std::uint8_t* b,bool wide){
     if(rt().trace)std::cerr<<"[WINDOW] registered "<<key<<" proc=0x"<<std::hex<<proc<<std::dec<<"\n";
     ret(c,b,atom,1);
 }
-void RegisterClassExA(X86Context& c,std::uint8_t* b){register_class_ex(c,b,false);}
-void RegisterClassExW(X86Context& c,std::uint8_t* b){register_class_ex(c,b,true);}
-void DefWindowProcA(X86Context& c,std::uint8_t* b){
+void RegisterClassExA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);register_class_ex(c,b,false);}
+void RegisterClassExW(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);register_class_ex(c,b,true);}
+void DefWindowProcA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto hwnd=arg(c,b,0),msg=arg(c,b,1);
     if(!rt().hwnds.contains(hwnd))return file_fail(c,b,1400,4);
     // Default semantics for the window lifecycle subset; other messages remain diagnostic.
@@ -1894,7 +2015,7 @@ void DefWindowProcA(X86Context& c,std::uint8_t* b){
         default:throw std::runtime_error("DefWindowProcA: unsupported message "+std::to_string(msg));
     }
 }
-void ShowWindow(X86Context& c,std::uint8_t* b){
+void ShowWindow(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto hwnd=arg(c,b,0),cmd=arg(c,b,1);
     auto it=rt().window_visible.find(hwnd);
     if(it==rt().window_visible.end()||cmd>11)return ret(c,b,0,2);
@@ -1905,30 +2026,30 @@ void ShowWindow(X86Context& c,std::uint8_t* b){
     ret(c,b,old,2);
 }
 // Cursor/input state is local to the virtual desktop, never the Android system.
-void ShowCursor(X86Context& c,std::uint8_t* b){
+void ShowCursor(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto& count=rt().cursor_display_count;
     if(arg(c,b,0)){if(count<std::numeric_limits<std::int32_t>::max())++count;}
     else if(count>std::numeric_limits<std::int32_t>::min())--count;
     if(rt().trace)std::cerr<<"[WINDOW] ShowCursor count="<<count<<"\n";
     ret(c,b,static_cast<u32>(count),1);
 }
-void SetCursorPos(X86Context& c,std::uint8_t* b){
+void SetCursorPos(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto& d=rt().desktop;
     rt().cursor_pos={static_cast<u32>(std::clamp(static_cast<std::int32_t>(arg(c,b,0)),0,static_cast<int>(d.width)-1)),
                      static_cast<u32>(std::clamp(static_cast<std::int32_t>(arg(c,b,1)),0,static_cast<int>(d.height)-1))};
     ret(c,b,1,2);
 }
-void GetKeyboardState(X86Context& c,std::uint8_t* b){
+void GetKeyboardState(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto out=arg(c,b,0);
     if(!valid_buffer(out,256))return file_fail(c,b,87,1);
     if(rt().window)rt().window->read_keyboard(rt().directinput_keys,rt().keyboard_state);
     std::memcpy(b+out,rt().keyboard_state.data(),256);ret(c,b,1,1);
 }
-void IsIconic(X86Context& c,std::uint8_t* b){
+void IsIconic(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto it=rt().window_minimized.find(arg(c,b,0));
     ret(c,b,it!=rt().window_minimized.end()&&it->second,1);
 }
-void SetWindowPos(X86Context& c,std::uint8_t* b){
+void SetWindowPos(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto hwnd=arg(c,b,0),flags=arg(c,b,6);
     auto it=rt().window_rects.find(hwnd);
     if(!rt().hwnds.contains(hwnd)||it==rt().window_rects.end())return file_fail(c,b,1400,7);
@@ -1943,7 +2064,7 @@ void SetWindowPos(X86Context& c,std::uint8_t* b){
     if(rt().trace)std::cerr<<"[WINDOW] SetWindowPos virtual "<<rect[2]<<"x"<<rect[3]<<" flags="<<flags<<"\n";
     ret(c,b,1,7);
 }
-void UpdateWindow(X86Context& c,std::uint8_t* b){
+void UpdateWindow(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto hwnd=arg(c,b,0);
     if(!rt().hwnds.contains(hwnd))return file_fail(c,b,1400,1);
     const auto proc=rt().window_procs[hwnd];
@@ -1953,7 +2074,7 @@ void UpdateWindow(X86Context& c,std::uint8_t* b){
     }
     rt().window_dirty.erase(hwnd);ret(c,b,1,1);
 }
-void DispatchMessageA(X86Context& c,std::uint8_t* b){
+void DispatchMessageA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto p=arg(c,b,0);
     if(!valid_buffer(p,28))return file_fail(c,b,87,1);
     const auto hwnd=cars_load32(b,p),msg=cars_load32(b,p+4);
@@ -1966,7 +2087,7 @@ void DispatchMessageA(X86Context& c,std::uint8_t* b){
     const auto result=rt().guest_callback(c,proc,args);
     ret(c,b,result,1);
 }
-void TranslateMessage(X86Context& c,std::uint8_t* b){
+void TranslateMessage(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto p=arg(c,b,0);
     if(!valid_buffer(p,28))return file_fail(c,b,87,1);
     const auto msg=cars_load32(b,p+4);
@@ -1974,7 +2095,7 @@ void TranslateMessage(X86Context& c,std::uint8_t* b){
         throw std::runtime_error("TranslateMessage: keyboard character queue not implemented");
     ret(c,b,0,1);
 }
-void UnregisterClassA(X86Context& c,std::uint8_t* b){
+void UnregisterClassA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto cls=arg(c,b,0),instance=arg(c,b,1);
     std::string key;
     if(cls&&cls<=0xffff){for(const auto& [n,v]:rt().window_classes)if(v.atom==cls){key=n;break;}}
@@ -2009,20 +2130,20 @@ u32 di_make(unsigned kind);
 template<unsigned slot> void di_missing(X86Context&,std::uint8_t*) {
     throw std::runtime_error("DirectInput unimplemented COM slot "+std::to_string(slot));
 }
-void di_query(X86Context& c,std::uint8_t* b){
+void di_query(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto& o=di_obj(c,b);const auto id=arg(c,b,1),out=arg(c,b,2);
     if(!valid_buffer(out,4))return ret(c,b,di_invalid,3);
     cars_store32(b,out,0);
     if(!di_guid(b,id,di_iunknown)&&!di_guid(b,id,o.kind?di_device_guid:di_factory_guid))return ret(c,b,di_nointerface,3);
     ++o.refs;cars_store32(b,out,arg(c,b,0));ret(c,b,0,3);
 }
-void di_addref(X86Context& c,std::uint8_t* b){ret(c,b,++di_obj(c,b).refs,1);}
-void di_release(X86Context& c,std::uint8_t* b){
+void di_addref(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);ret(c,b,++di_obj(c,b).refs,1);}
+void di_release(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto g=arg(c,b,0),n=--di_obj(c,b).refs;
     if(!n){cars_store32(b,g,0);rt().input_objects.erase(g);}
     ret(c,b,n,1);
 }
-void di_create_device(X86Context& c,std::uint8_t* b){
+void di_create_device(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto& o=di_obj(c,b);const auto id=arg(c,b,1),out=arg(c,b,2);
     if(o.kind||!valid_buffer(out,4))return ret(c,b,di_invalid,4);
     cars_store32(b,out,0);
@@ -2043,7 +2164,7 @@ void di_write_info(std::uint8_t* b,u32 p,u32 size,unsigned kind){
     const char* name=kind==1?"Virtual keyboard":"Virtual mouse";
     std::memcpy(b+p+40,name,std::strlen(name)+1);std::memcpy(b+p+300,name,std::strlen(name)+1);
 }
-void di_enum_devices(X86Context& c,std::uint8_t* b){
+void di_enum_devices(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto& o=di_obj(c,b);const auto type=arg(c,b,1),cb=arg(c,b,2);
     if(o.kind||!valid_buffer(cb,1))return ret(c,b,di_invalid,5);
     // DI8DEVCLASS_GAMECTRL has no devices until a gamepad backend is wired.
@@ -2060,11 +2181,11 @@ void di_enum_devices(X86Context& c,std::uint8_t* b){
     }
     ret(c,b,0,5);
 }
-void di_status(X86Context& c,std::uint8_t* b){
+void di_status(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     di_obj(c,b);const auto p=arg(c,b,1);
     ret(c,b,di_guid(b,p,di_keyboard_guid)||di_guid(b,p,di_mouse_guid)?0:di_notregistered,2);
 }
-void di_caps(X86Context& c,std::uint8_t* b){
+void di_caps(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto& o=di_obj(c,b);const auto p=arg(c,b,1);
     if(!o.kind||!valid_buffer(p,4))return ret(c,b,di_invalid,2);
     const auto size=cars_load32(b,p);
@@ -2073,7 +2194,7 @@ void di_caps(X86Context& c,std::uint8_t* b){
     cars_store32(b,p+8,o.kind==1?0x113:0x112);cars_store32(b,p+12,o.kind==1?0:3);
     cars_store32(b,p+16,o.kind==1?256:3);ret(c,b,0,2);
 }
-void di_format(X86Context& c,std::uint8_t* b){
+void di_format(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto& o=di_obj(c,b);const auto p=arg(c,b,1);
     if(o.acquired)return ret(c,b,di_acquired,2);
     if(!o.kind||!valid_buffer(p,24)||cars_load32(b,p)!=24||cars_load32(b,p+4)!=16)return ret(c,b,di_invalid,2);
@@ -2084,18 +2205,18 @@ void di_format(X86Context& c,std::uint8_t* b){
     for(u32 i=0;i<count;++i)if(cars_load32(b,entries+16*i+4)>=size)return ret(c,b,di_invalid,2);
     o.format_size=size;ret(c,b,0,2);
 }
-void di_cooperative(X86Context& c,std::uint8_t* b){
+void di_cooperative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto& o=di_obj(c,b);const auto hwnd=arg(c,b,1),flags=arg(c,b,2);
     if(!o.kind||!rt().hwnds.contains(hwnd)||((flags&3)!=1&&(flags&3)!=2)||((flags&12)!=4&&(flags&12)!=8))return ret(c,b,di_invalid,3);
     if(o.acquired)return ret(c,b,di_acquired,3);
     o.hwnd=hwnd;o.cooperative=flags;ret(c,b,0,3);
 }
-void di_acquire(X86Context& c,std::uint8_t* b){
+void di_acquire(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto& o=di_obj(c,b);if(!o.kind||!o.format_size||!o.cooperative)return ret(c,b,di_notinitialized,1);
     const auto old=o.acquired;o.acquired=true;ret(c,b,old?1:0,1);
 }
-void di_unacquire(X86Context& c,std::uint8_t* b){auto& o=di_obj(c,b);const auto old=o.acquired;o.acquired=false;ret(c,b,old?0:1,1);}
-void di_state(X86Context& c,std::uint8_t* b){
+void di_unacquire(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);auto& o=di_obj(c,b);const auto old=o.acquired;o.acquired=false;ret(c,b,old?0:1,1);}
+void di_state(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto& o=di_obj(c,b);const auto size=arg(c,b,1),p=arg(c,b,2);
     if(!o.acquired)return ret(c,b,di_unacquired,3);
     if(size!=o.format_size||!valid_buffer(p,size))return ret(c,b,di_invalid,3);
@@ -2111,24 +2232,24 @@ void di_property(X86Context& c,std::uint8_t* b,bool set){
     else cars_store32(b,p+16,o.buffer_size);
     ret(c,b,0,3);
 }
-void di_getprop(X86Context& c,std::uint8_t* b){di_property(c,b,false);}
-void di_setprop(X86Context& c,std::uint8_t* b){di_property(c,b,true);}
-void di_data(X86Context& c,std::uint8_t* b){
+void di_getprop(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);di_property(c,b,false);}
+void di_setprop(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);di_property(c,b,true);}
+void di_data(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto& o=di_obj(c,b);const auto stride=arg(c,b,1),count=arg(c,b,3);
     if(!o.acquired)return ret(c,b,di_unacquired,5);
     if(!valid_buffer(count,4)||(stride!=16&&stride!=20))return ret(c,b,di_invalid,5);
     if(!o.buffer_size)return ret(c,b,0x80040216u,5);
     cars_store32(b,count,0);ret(c,b,0,5); // no pending virtual events
 }
-void di_info(X86Context& c,std::uint8_t* b){
+void di_info(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto& o=di_obj(c,b);const auto p=arg(c,b,1);
     if(!o.kind||!valid_buffer(p,4))return ret(c,b,di_invalid,2);
     const auto size=cars_load32(b,p);
     if((size!=560&&size!=580)||!valid_buffer(p,size))return ret(c,b,di_invalid,2);
     di_write_info(b,p,size,o.kind);ret(c,b,0,2);
 }
-void di_poll(X86Context& c,std::uint8_t* b){ret(c,b,di_obj(c,b).acquired?0:di_unacquired,1);}
-void di_event(X86Context& c,std::uint8_t* b){di_obj(c,b);ret(c,b,arg(c,b,1)?di_unsupported:0,2);}
+void di_poll(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);ret(c,b,di_obj(c,b).acquired?0:di_unacquired,1);}
+void di_event(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);di_obj(c,b);ret(c,b,arg(c,b,1)?di_unsupported:0,2);}
 template<std::size_t... I> auto di_default(std::index_sequence<I...>){return std::array<X86Handler,sizeof...(I)>{&di_missing<I>...};}
 u32 di_make(unsigned kind){
     auto& vt=kind?rt().input_device_vtbl:rt().input_factory_vtbl;
@@ -2150,7 +2271,7 @@ u32 di_make(unsigned kind){
 #else
 // DirectSound is optional until an Android audio backend is installed.
 // Return the documented failure, not S_OK with a fabricated COM pointer.
-void DirectSoundCreate8(X86Context& c,std::uint8_t* b){
+void DirectSoundCreate8(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const u32 guid=arg(c,b,0),out=arg(c,b,1),outer=arg(c,b,2);
     if(!valid_buffer(out,4))return ret(c,b,0x80070057u,3);
     cars_store32(b,out,0);
@@ -2160,7 +2281,7 @@ void DirectSoundCreate8(X86Context& c,std::uint8_t* b){
     ret(c,b,0x88780078u,3);
 }
 #endif
-void DirectInput8Create(X86Context& c,std::uint8_t* b){
+void DirectInput8Create(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto out=arg(c,b,3);
     if(!valid_buffer(out,4))return ret(c,b,di_invalid,5);
     cars_store32(b,out,0);
@@ -2199,7 +2320,7 @@ constexpr KeyMapping keymap[]={
  {0xe04f,0x23,0},{0xe050,0x28,0},{0xe051,0x22,0},{0xe052,0x2d,0},{0xe053,0x2e,0},
  {0xe05b,0x5b,0},{0xe05c,0x5c,0},{0xe05d,0x5d,0},{0xe11d,0x13,0}
 };
-void MapVirtualKeyA(X86Context& c,std::uint8_t* b){
+void MapVirtualKeyA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     auto code=arg(c,b,0);const auto type=arg(c,b,1);
     u32 result=0;
     if(type==0||type==4||type==2){
@@ -2217,7 +2338,7 @@ void MapVirtualKeyA(X86Context& c,std::uint8_t* b){
     }
     ret(c,b,result,2);
 }
-void SystemParametersInfoA(X86Context& c,std::uint8_t* b){
+void SystemParametersInfoA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto action=arg(c,b,0),value=arg(c,b,1),out=arg(c,b,2),flags=arg(c,b,3);
     auto& d=rt().desktop;
     if(rt().trace)std::cerr<<"[SPI] action="<<action<<" uiParam="<<value<<" pvParam=0x"<<std::hex<<out<<std::dec<<" flags="<<flags<<"\n";
@@ -2271,7 +2392,7 @@ void SystemParametersInfoA(X86Context& c,std::uint8_t* b){
     }
 }
 // Metrics of the same isolated logical display used by the diagnostic backend.
-void GetSystemMetrics(X86Context& c,std::uint8_t* b){
+void GetSystemMetrics(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto index=arg(c,b,0);const auto& d=rt().desktop;
     u32 result=0;
     switch(index){
@@ -2283,14 +2404,14 @@ void GetSystemMetrics(X86Context& c,std::uint8_t* b){
     }
     ret(c,b,result,1);
 }
-void GetClientRect(X86Context& c,std::uint8_t* b){
+void GetClientRect(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto it=rt().window_rects.find(arg(c,b,0));const auto out=arg(c,b,1);
     if(it==rt().window_rects.end())return file_fail(c,b,1400,2);
     if(!valid_buffer(out,16))return file_fail(c,b,87,2);
     cars_store32(b,out,0);cars_store32(b,out+4,0);
     cars_store32(b,out+8,it->second[2]);cars_store32(b,out+12,it->second[3]);ret(c,b,1,2);
 }
-void ClientToScreen(X86Context& c,std::uint8_t* b){
+void ClientToScreen(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto it=rt().window_rects.find(arg(c,b,0));const auto out=arg(c,b,1);
     if(it==rt().window_rects.end())return file_fail(c,b,1400,2);
     if(!valid_buffer(out,8))return file_fail(c,b,87,2);
@@ -2298,10 +2419,10 @@ void ClientToScreen(X86Context& c,std::uint8_t* b){
 }
 // Only explicit guest quit messages are queued here; native input and
 // WndProc dispatch require a real window/event backend.
-void PostQuitMessage(X86Context& c,std::uint8_t* b){
+void PostQuitMessage(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     rt().quit_message=arg(c,b,0);rt().quit_pending=true;ret(c,b,0,1);
 }
-void PeekMessageA(X86Context& c,std::uint8_t* b){
+void PeekMessageA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto out=arg(c,b,0),hwnd=arg(c,b,1),flags=arg(c,b,4);
     if(!valid_buffer(out,28))return file_fail(c,b,87,5);
     if(hwnd&&hwnd!=0xffffffffu&&!rt().hwnds.contains(hwnd))return file_fail(c,b,1400,5);
@@ -2315,15 +2436,15 @@ void PeekMessageA(X86Context& c,std::uint8_t* b){
     ret(c,b,1,5);
 }
 
-void InterlockedIncrement(X86Context& c, std::uint8_t* b) {
+void InterlockedIncrement(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto old = cars_atomic_update(c, b, arg(c, b, 0), 4, [](u32 value) { return value + 1; });
     ret(c, b, old + 1, 1);
 }
-void InterlockedDecrement(X86Context& c, std::uint8_t* b) {
+void InterlockedDecrement(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto old = cars_atomic_update(c, b, arg(c, b, 0), 4, [](u32 value) { return value - 1; });
     ret(c, b, old - 1, 1);
 }
-void InterlockedExchange(X86Context& c, std::uint8_t* b) {
+void InterlockedExchange(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle);
     const auto value = arg(c, b, 1);
     const auto old = cars_atomic_update(c, b, arg(c, b, 0), 4, [value](u32) { return value; });
     ret(c, b, old, 2);
@@ -2335,18 +2456,18 @@ void InterlockedExchange(X86Context& c, std::uint8_t* b) {
 // contract for opening movies/audio; do not fabricate a BINK structure or
 // claim a decoder exists. Frame operations on nonexistent handles remain traps.
 // The original game must handle BinkOpen returning nullptr for this to work.
-void BinkSetSoundSystemUnavailable(X86Context& c,std::uint8_t* b){
+void BinkSetSoundSystemUnavailable(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     std::cerr<<"[BINK] Cinematic audio backend unavailable; BinkSetSoundSystem returns failure\n";
     ret(c,b,0,2);
 }
-void BinkOpenDirectSoundUnavailable(X86Context& c,std::uint8_t* b){
+void BinkOpenDirectSoundUnavailable(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     ret(c,b,0,1);
 }
-void BinkOpenUnavailable(X86Context& c,std::uint8_t* b){
+void BinkOpenUnavailable(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     std::cerr<<"[BINK] Video decoder unavailable; BinkOpen returns NULL flags=0x"<<std::hex<<arg(c,b,1)<<std::dec<<"\n";
     ret(c,b,0,2);
 }
-void BinkCloseUnavailable(X86Context& c,std::uint8_t* b){
+void BinkCloseUnavailable(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     if(arg(c,b,0))throw std::runtime_error("BinkClose: no valid Bink handle exists");
     ret(c,b,0,1);
 }
@@ -2360,7 +2481,7 @@ auto vm_find(u32 start,u32 size){
     --it;
     return std::uint64_t(start)+size<=std::uint64_t(it->first)+it->second.size?it:rt().vm_allocations.end();
 }
-void VirtualAlloc(X86Context& c,std::uint8_t* b){
+void VirtualAlloc(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const u32 requested=arg(c,b,0),bytes=arg(c,b,1),type=arg(c,b,2),protect=arg(c,b,3),page=rt().vm_page_size;
     if(!bytes||!vm_protection(protect)||!rt().vm_apply||(type!=0x1000&&type!=0x2000&&type!=0x3000))
         return file_fail(c,b,87,4);
@@ -2392,15 +2513,16 @@ void VirtualAlloc(X86Context& c,std::uint8_t* b){
         for(u32 p=start;p<start+size;p+=page){
             if(it->second.pages.contains(p))continue;
             if(!rt().vm_apply(p,page,protect)){
-                if(reserve){rt().vm_apply(start,size,0);map.erase(it);}
+                if(reserve){rt().vm_mark(start,size,false);rt().vm_apply(start,size,0);map.erase(it);}
                 return file_fail(c,b,8,4);
             }
             it->second.pages.emplace(p,protect);
+            rt().vm_mark(p,page,protect!=1);
         }
     }
     ret(c,b,start,4);
 }
-void VirtualFree(X86Context& c,std::uint8_t* b){
+void VirtualFree(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const u32 address=arg(c,b,0),bytes=arg(c,b,1),type=arg(c,b,2),page=rt().vm_page_size;
     auto& map=rt().vm_allocations;
     if(!rt().vm_apply||!address)return file_fail(c,b,87,3);
@@ -2408,6 +2530,7 @@ void VirtualFree(X86Context& c,std::uint8_t* b){
         auto it=map.find(address);
         if(bytes||it==map.end()||rt().file_views.contains(address))return file_fail(c,b,487,3);
         if(!rt().vm_apply(address,it->second.size,0))return file_fail(c,b,8,3);
+        rt().vm_mark(address,it->second.size,false);
         map.erase(it);return ret(c,b,1,3);
     }
     if(type!=0x4000)return file_fail(c,b,87,3);
@@ -2419,10 +2542,11 @@ void VirtualFree(X86Context& c,std::uint8_t* b){
     if(length>0xffffffffu||vm_find(start,static_cast<u32>(length))!=it)return file_fail(c,b,487,3);
     const auto size=static_cast<u32>(length);
     if(!rt().vm_apply(start,size,0))return file_fail(c,b,8,3);
+    rt().vm_mark(start,size,false);
     for(u32 p=start;p<start+size;p+=page)it->second.pages.erase(p);
     ret(c,b,1,3);
 }
-void VirtualProtect(X86Context& c,std::uint8_t* b){
+void VirtualProtect(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const u32 address=arg(c,b,0),bytes=arg(c,b,1),protect=arg(c,b,2),old=arg(c,b,3),page=rt().vm_page_size;
     const auto start=address&~(page-1);
     const auto length=(std::uint64_t(bytes)+address-start+page-1)&~std::uint64_t(page-1);
@@ -2435,10 +2559,11 @@ void VirtualProtect(X86Context& c,std::uint8_t* b){
     // Write the output while the caller's buffer is still writable.
     cars_store32(b,old,previous);
     if(!rt().vm_apply(start,size,protect))return file_fail(c,b,87,4);
+    rt().vm_mark(start,size,protect!=1);
     for(u32 p=start;p<start+size;p+=page)it->second.pages.at(p)=protect;
     ret(c,b,1,4);
 }
-void VirtualQuery(X86Context& c,std::uint8_t* b){
+void VirtualQuery(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const u32 address=arg(c,b,0),out=arg(c,b,1),len=arg(c,b,2),page=rt().vm_page_size;
     if(len<28||!valid_buffer(out,28)||address>=guest_max_address)return file_fail(c,b,87,3);
     const u32 start=address&~(page-1);u32 end=0,allocation=0,initial=0,state=0x10000,protect=0,type=0;
@@ -2461,7 +2586,7 @@ void VirtualQuery(X86Context& c,std::uint8_t* b){
     for(unsigned i=0;i<7;++i)cars_store32(b,out+i*4,fields[i]);
     ret(c,b,28,3);
 }
-void DeleteFileA(X86Context& c,std::uint8_t* b){
+void DeleteFileA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto address=arg(c,b,0);std::string name;
     if(!address||!registry_string(b,address,name)||name.empty())return file_fail(c,b,87,1);
     const auto path=resolve_guest_path(file_name(b,address,false));
@@ -2472,14 +2597,14 @@ void DeleteFileA(X86Context& c,std::uint8_t* b){
     if(unlink(path.c_str())!=0)return file_fail(c,b,file_error(errno),1);
     ret(c,b,1,1);
 }
-void IsProcessorFeaturePresent(X86Context& c,std::uint8_t* b){
+void IsProcessorFeaturePresent(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     // Match the conservative guest CPUID profile (TSC, CMOV); do not advertise
     // host ARM instructions or unvalidated guest SIMD capabilities.
     const auto feature=arg(c,b,0);
     ret(c,b,(feature==3||feature==8)?1u:0u,1);
 }
 // Enumerate the actual locale profile implemented by the guest runtime.
-void EnumSystemLocalesA(X86Context& c,std::uint8_t* b){
+void EnumSystemLocalesA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto callback=arg(c,b,0),flags=arg(c,b,1);
     if(!callback||(flags!=1&&flags!=2)||!rt().guest_callback||!valid_buffer(callback,1))
         return file_fail(c,b,87,2);
@@ -2490,7 +2615,7 @@ void EnumSystemLocalesA(X86Context& c,std::uint8_t* b){
     rt().guest_callback(nested,callback,args);
     return ret(c,b,1,2);
 }
-void GetVolumeInformationA(X86Context& c,std::uint8_t* b){
+void GetVolumeInformationA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto root=arg(c,b,0),label=arg(c,b,1),labelcap=arg(c,b,2),serial=arg(c,b,3),
         maxname=arg(c,b,4),features=arg(c,b,5),fsname=arg(c,b,6),fscap=arg(c,b,7);
     std::string name;
@@ -2512,7 +2637,7 @@ void GetVolumeInformationA(X86Context& c,std::uint8_t* b){
     if(features)cars_store32(b,features,2u); // case-preserved names
     ret(c,b,1,8);
 }
-void AdjustWindowRectEx(X86Context& c,std::uint8_t* b){
+void AdjustWindowRectEx(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto rect=arg(c,b,0),style=arg(c,b,1),menu=arg(c,b,2),ex=arg(c,b,3);
     if(!valid_buffer(rect,16))return file_fail(c,b,87,4);
     // The Android surface is borderless; no host decorations or menus exist.
@@ -2520,7 +2645,7 @@ void AdjustWindowRectEx(X86Context& c,std::uint8_t* b){
     if(menu||(style&0x00c40000u)||(ex&0x00000300u))return file_fail(c,b,120,4);
     ret(c,b,1,4);
 }
-void ChangeDisplaySettingsA(X86Context& c,std::uint8_t* b){
+void ChangeDisplaySettingsA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto p=arg(c,b,0),flags=arg(c,b,1);
     if(flags&~6u)return ret(c,b,0xfffffffeu,2);
     if(!p){
@@ -2642,8 +2767,8 @@ void wsprintf_impl(X86Context& c,std::uint8_t* b,bool wide){
     cars_store_n(b,dest+result.size()*stride,0,stride);
     ret(c,b,static_cast<u32>(result.size()),0);
 }
-void wsprintfA(X86Context& c,std::uint8_t* b){wsprintf_impl(c,b,false);}
-void wsprintfW(X86Context& c,std::uint8_t* b){wsprintf_impl(c,b,true);}
+void wsprintfA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);wsprintf_impl(c,b,false);}
+void wsprintfW(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);wsprintf_impl(c,b,true);}
 // FileEx completes the bounded host I/O synchronously, but defers the
 // Win32 completion routine to an alertable wait on the initiating thread.
 // No host callback ever receives a guest function pointer.
@@ -2663,14 +2788,15 @@ void file_ex(X86Context& c,std::uint8_t* b,bool write_op){
     do{count=write_op?pwrite(fd,b+data,size,static_cast<off_t>(offset)):pread(fd,b+data,size,static_cast<off_t>(offset));}while(count<0&&errno==EINTR);
     const u32 error=count<0?file_error(errno):(!write_op&&size&&!count?38u:0u);
     const u32 bytes=count<0?0u:static_cast<u32>(count);
+    if(!write_op&&bytes&&rt().window)rt().window->file_read(bytes);
     cars_store32(b,ov,error?0xc0000001u:0u);cars_store32(b,ov+4,bytes);
     rt().io_results[ov]={handle,error,bytes};
     queue.push_back({handle,ov,cb,error,bytes});
     ret(c,b,1,5);
 }
-void ReadFileEx(X86Context& c,std::uint8_t* b){file_ex(c,b,false);}
-void WriteFileEx(X86Context& c,std::uint8_t* b){file_ex(c,b,true);}
-void GetOverlappedResult(X86Context& c,std::uint8_t* b){
+void ReadFileEx(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);file_ex(c,b,false);}
+void WriteFileEx(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);file_ex(c,b,true);}
+void GetOverlappedResult(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto handle=arg(c,b,0),ov=arg(c,b,1),done=arg(c,b,2);
     if(guest_fd(handle)<0)return file_fail(c,b,6,4);
     if(!valid_buffer(ov,20)||!valid_buffer(done,4))return file_fail(c,b,87,4);
@@ -2680,7 +2806,7 @@ void GetOverlappedResult(X86Context& c,std::uint8_t* b){
     if(it->second.error)return file_fail(c,b,it->second.error,4);
     ret(c,b,1,4);
 }
-void SleepEx(X86Context& c,std::uint8_t* b){
+void SleepEx(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto ms=arg(c,b,0);const bool alert=arg(c,b,1)!=0;
     const auto tid=sync_tid(c,b);
     auto it=rt().io_completions.find(tid);
@@ -2699,7 +2825,7 @@ void SleepEx(X86Context& c,std::uint8_t* b){
 }
 // Read-only, file-backed sections. No writable shared sections, pagefile
 // mappings, named objects, executable mappings or copy-on-write views yet.
-void CreateFileMappingA(X86Context& c,std::uint8_t* b){
+void CreateFileMappingA(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto h=arg(c,b,0),protect=arg(c,b,2);
     auto f=rt().file_handles.find(h);
     if(f==rt().file_handles.end())return file_fail(c,b,6,6);
@@ -2713,7 +2839,7 @@ void CreateFileMappingA(X86Context& c,std::uint8_t* b){
     rt().mapping_handles.emplace(id,Runtime::FileMapping{f->second,size});
     ret(c,b,id,6);
 }
-void MapViewOfFile(X86Context& c,std::uint8_t* b){
+void MapViewOfFile(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto h=arg(c,b,0),access=arg(c,b,1),requested=arg(c,b,4),page=rt().vm_page_size;
     auto it=rt().mapping_handles.find(h);
     if(it==rt().mapping_handles.end())return file_fail(c,b,6,5);
@@ -2735,19 +2861,21 @@ void MapViewOfFile(X86Context& c,std::uint8_t* b){
     if(!rt().vm_map_file(addr,rounded,*it->second.file,offset))return file_fail(c,b,5,5);
     try{rt().vm_allocations.emplace(addr,std::move(region));rt().file_views.insert(addr);}
     catch(...){rt().vm_unmap_file(addr,rounded);rt().vm_allocations.erase(addr);throw;}
+    rt().vm_mark(addr,rounded,true);
     ret(c,b,addr,5);
 }
-void UnmapViewOfFile(X86Context& c,std::uint8_t* b){
+void UnmapViewOfFile(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto addr=arg(c,b,0);
     if(!rt().file_views.contains(addr)||!rt().vm_unmap_file)return file_fail(c,b,487,1);
     auto it=rt().vm_allocations.find(addr);
     if(it==rt().vm_allocations.end()||!rt().vm_unmap_file(addr,it->second.size))return file_fail(c,b,487,1);
+    rt().vm_mark(addr,it->second.size,false);
     rt().vm_allocations.erase(it);rt().file_views.erase(addr);ret(c,b,1,1);
 }
 // x86 global unwind for the ordinary registration-chain case. The handler
 // is a guest cdecl routine, not a host function pointer. Collided/nested
 // unwind and full second-chance exception delivery remain unsupported.
-void RtlUnwind(X86Context& c,std::uint8_t* b){
+void RtlUnwind(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Hle);
     const auto target=arg(c,b,0),record=arg(c,b,2),value=arg(c,b,3);
     const auto teb=cars_fs_base(c),return_ip=cars_load32(b,c.esp);
     auto fault=[&](u32 code){throw CarsGuestFault(c.eip_atual,code);};
@@ -2784,8 +2912,41 @@ void RtlUnwind(X86Context& c,std::uint8_t* b){
     if(target==0xffffffffu)return ret(c,b,value,4);
     throw unwind;
 }
-void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
+void ExitProcess(X86Context& c, std::uint8_t* b) { cars::perf::Scope timing89(cars::perf::Hle); throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
+// Fast path for a verified CRT lookup preserving the thread's last error.
+// Resolve all three function pointers by identity on each call. Initialization,
+// substituted imports, tracing and null slots stay on the ordinary path.
+bool cached_tls_value(X86Context& c,std::uint8_t* b,u32 getter,u32 reader,
+                      u32 setter,u32 key,u32 after_restore){
+    auto& r=rt();
+    if(!r.aot_cooperative||r.trace||r.verify||r.measure_thunks||r.missing_collector||
+       c.observe_icall||c.observe_edge||c.observe_thunk||c.observe_return||
+       c.esp<16||!c.fs_base||!r.mapped||!r.mapped(c.esp-16,20)||
+       !r.mapped(c.fs_base,teb_tls_slots+r.tls_slots.size()*4))return false;
+    const auto aliases_stack=[&](u32 p,std::size_t n){
+        return p<c.esp&&std::uint64_t(p)+n>c.esp-16;
+    };
+    if(aliases_stack(c.fs_base,teb_tls_slots+r.tls_slots.size()*4)||
+       aliases_stack(getter,4)||aliases_stack(reader,4)||
+       aliases_stack(setter,4)||aliases_stack(key,4))return false;
+    if(cars_lookup(c,cars_load32(b,getter))!=GetLastError||
+       cars_lookup(c,cars_load32(b,reader))!=TlsGetValue||
+       cars_lookup(c,cars_load32(b,setter))!=SetLastError)return false;
+    const auto slot=cars_load32(b,key);
+    if(slot>=r.tls_slots.size()||!r.tls_slots.test(slot))return false;
+    const auto result=cars_load32(b,c.fs_base+teb_tls_slots+4*slot);
+    if(!result)return false;
+    const auto error=cars_load32(b,c.fs_base+0x34);
+    // Preserve the scratch words visible below ESP after the stdcall returns.
+    cars_store32(b,c.esp-4,c.ebx);
+    cars_store32(b,c.esp-8,c.esi);
+    cars_store32(b,c.esp-12,error);
+    cars_store32(b,c.esp-16,after_restore);
+    c.eax=result;
+    cars_logic(c,result);
+    return true;
+}
 void init_win32(ImportTable& t) {
 #define CARS_IMPORT(dll, function, argc, convention, handler) \
     t[lower(dll "!" #function)] = &handler;

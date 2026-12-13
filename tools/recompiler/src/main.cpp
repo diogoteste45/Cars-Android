@@ -1,10 +1,43 @@
 #include "cars/analysis.hpp"
+#include "cars/direct_forms.hpp"
+#include <array>
+#include <charconv>
 #include "cars/codegen.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
 #include "cars/coverage.hpp"
+namespace {
+int classify_direct_forms() {
+    ZydisDecoder decoder{};
+    if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32)))
+        return 1;
+    for (std::string hex; std::getline(std::cin, hex);) {
+        std::array<uint8_t, 15> bytes{};
+        bool valid = !hex.empty() && hex.size() <= 30 && hex.size() % 2 == 0;
+        for (std::size_t i = 0; valid && i < hex.size(); i += 2) {
+            unsigned byte{};
+            const auto end = hex.data() + i + 2;
+            auto parsed = std::from_chars(end - 2, end, byte, 16);
+            valid = parsed.ec == std::errc{} && parsed.ptr == end;
+            bytes[i / 2] = static_cast<uint8_t>(byte);
+        }
+        ZydisDecodedInstruction ins{};
+        ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT]{};
+        if (!valid || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(
+                &decoder, bytes.data(), hex.size() / 2, &ins, operands)) || ins.length != hex.size() / 2) {
+            std::cout << "decode-disagreement\n";
+        } else if (cars::direct::supported(ins, operands)) {
+            std::cout << "supported\n";
+        } else {
+            std::cout << cars::direct::form(ins, operands) << '\n';
+        }
+    }
+    return 0;
+}
+}
 int main(int argc,char** argv) {
+    if(argc==2 && std::string_view(argv[1])=="--classify-direct-forms") return classify_direct_forms();
     const bool seeded=argc>=8&&std::string_view(argv[6])=="--seeds-coverage";
     const bool verified=seeded&&argc>=9&&std::string_view(argv[8])=="--verified-only";
     const bool audited=verified&&argc>=11&&std::string_view(argv[9])=="--writes-audit";

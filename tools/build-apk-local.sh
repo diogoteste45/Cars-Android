@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 usage(){ cat <<'EOF'
-Usage: bash tools/build-apk-local.sh [--synthetic | --exe PATH --coverage TSV --config TOML] --out DIR --ndk DIR --build-tools DIR --android-jar FILE --graphics-sdk DIR [--native-toolchain FILE] [--ecj FILE] [--legacy-dxvk FILE --legacy-license FILE]
+Usage: bash tools/build-apk-local.sh [--synthetic | --exe PATH --coverage TSV --config TOML] --out DIR --ndk DIR --build-tools DIR --android-jar FILE --graphics-sdk DIR [--writes-audit TSV [--dynamic-generations TSV]] [--native-toolchain FILE] [--ecj FILE] [--legacy-dxvk FILE --legacy-license FILE]
 All game files and output must be outside the checkout.
 ARM64 hosts require a native ARM64-host NDK r28 and native Android build-tools.
 Graphics SDK is the extracted open-source graphics-sdk directory.
@@ -19,7 +19,7 @@ while (($#)); do
   (($#>=2))||{ usage;exit 2; }
   case "$1" in --exe)exe="$2";;--coverage)coverage="$2";;--config)config="$2";;--out)out="$2";;--ndk)ndk="$2";;--build-tools)bt="$2";;--android-jar)jar="$2";;--graphics-sdk)sdk="$2";;esac
   shift 2;;
- --native-toolchain|--ecj|--legacy-dxvk|--legacy-license) (($#>=2))||exit 2;extra+=("$1" "$2");shift 2;;
+ --writes-audit|--dynamic-generations|--native-toolchain|--ecj|--legacy-dxvk|--legacy-license) (($#>=2))||exit 2;extra+=("$1" "$2");shift 2;;
  *) echo "Unknown argument: $1" >&2;usage;exit 2;;
  esac
 done
