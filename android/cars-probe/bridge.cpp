@@ -1,5 +1,6 @@
 #include "hle.hpp"
 #include "pad_keyboard.hpp"
+#include "cpu_share.hpp"
 #include "vulkan_diagnostics.hpp"
 #include <android/native_window_jni.h>
 #include <jni.h>
@@ -100,8 +101,12 @@ struct Window final : cars::hle::WindowBackend {
         delay=static_cast<cars::hle::u32>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline-now).count());
     }
     bool ease_main_cpu() const override {
-        // At MODERATE and above stop_reason already throttles work.
-        return ease_cpu.load(std::memory_order_relaxed)&&thermal_status.load(std::memory_order_relaxed)<2;
+        const bool started=previous!=Clock::time_point{};
+        const auto age=started?std::chrono::duration_cast<std::chrono::microseconds>(
+            Clock::now()-previous).count():0;
+        return cars::hle::ease_for_frame(ease_cpu.load(std::memory_order_relaxed),
+            thermal_status.load(std::memory_order_relaxed),started,age,
+            frame_cap.load(std::memory_order_relaxed));
     }
     unsigned vertex_budget() const override {
         const int status=thermal_status.load(std::memory_order_relaxed);
@@ -195,7 +200,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
             // The Android scheduler owns pacing, including thermal throttling.
             if(graphics=="modern")setenv("DXVK_CONFIG","d3d9.maxFrameRate = -1",1);
             else unsetenv("DXVK_CONFIG");
-            std::cerr<<"[PACE] app_cap="<<frame_cap.load()<<" eco="<<ease_cpu.load()<<" thermal_cap=15\n";
+            std::cerr<<"[PACE] app_cap="<<frame_cap.load()<<" eco="<<ease_cpu.load()<<" adaptive=1 thermal_cap=15\n";
             setenv("DXVK_WSI_DRIVER","Android",1);setenv("DXVK_LOG_PATH",dir.c_str(),1);
             setenv("DXVK_LOG_LEVEL","info",1);setenv("CARS_DXVK_RELAX",selection=="gen8"?"1":"0",1);
             // Separate persistent shader state cache per backend/driver.

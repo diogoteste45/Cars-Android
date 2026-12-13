@@ -154,7 +154,7 @@ public class MainActivity extends Activity {
         TextView guide=new TextView(this);guide.setText("RT  Acelerar    •    LT  Frear e dar ré\nX  Turbo    •    Y  Derrapar    •    RB  Freio de mão");touch.addView(guide);
         LinearLayout diag=card(root,"04    TELEMETRIA");
         CheckBox eco=new CheckBox(this);
-        eco.setText("Aliviar CPU · pode aumentar o tempo de carga e reduzir FPS");
+        eco.setText("Aliviar CPU · adapta as pausas ao FPS e ao aquecimento");
         eco.setChecked(getPreferences(0).getBoolean("eco",true));
         diag.addView(eco);
         CheckBox meter=new CheckBox(this);meter.setText("Medidor de desempenho");meter.setChecked(getPreferences(0).getBoolean("meter",true));diag.addView(meter);
