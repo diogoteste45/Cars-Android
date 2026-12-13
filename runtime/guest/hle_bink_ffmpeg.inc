@@ -270,7 +270,7 @@ void bink_metadata(std::uint8_t* b,u32 handle,const NativeBink& m){
     const u32 fields[]={m.width,m.height,m.frames,m.number,m.last,m.rate,m.div};
     for(unsigned i=0;i<7;++i)cars_store32(b,handle+i*4,fields[i]);
 }
-void BinkSetSoundSystemNative(X86Context& c,std::uint8_t* b){
+void BinkSetSoundSystemNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     // Cars selects the DirectSound callback. The native bridge owns audio,
     // never forwards a guest pointer to host FFmpeg or AAudio.
 #if defined(__ANDROID__) && defined(CARS_ANDROID_AUDIO)
@@ -280,11 +280,11 @@ void BinkSetSoundSystemNative(X86Context& c,std::uint8_t* b){
 #endif
     ret(c,b,rt().bink_sound_enabled?1:0,2);
 }
-void BinkOpenDirectSoundNative(X86Context& c,std::uint8_t* b){
+void BinkOpenDirectSoundNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     // Only the SetSoundSystem adapter is implemented; direct invocation is unsupported.
     throw std::runtime_error("BinkOpenDirectSound: direct callback invocation unsupported");
 }
-void BinkOpenNative(X86Context& c,std::uint8_t* b){
+void BinkOpenNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     const auto address=arg(c,b,0),flags=arg(c,b,1);
     std::string name;
     if(flags||!address||!registry_string(b,address,name)||name.empty())return file_fail(c,b,87,2);
@@ -303,7 +303,7 @@ void BinkOpenNative(X86Context& c,std::uint8_t* b){
     std::cerr<<"[BINK] Native decoder opened "<<movie->width<<"x"<<movie->height<<" frames="<<movie->frames<<"\n";
     ret(c,b,p,2);
 }
-void BinkCloseNative(X86Context& c,std::uint8_t* b){
+void BinkCloseNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     const auto p=arg(c,b,0);
     if(p){
         if(!rt().bink_movies.erase(p))throw std::runtime_error("BinkClose invalid handle");
@@ -312,13 +312,13 @@ void BinkCloseNative(X86Context& c,std::uint8_t* b){
     }
     ret(c,b,0,1);
 }
-void BinkDoFrameNative(X86Context& c,std::uint8_t* b){
+void BinkDoFrameNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     const auto p=arg(c,b,0);auto& m=bink_movie(p);
     m.join_frame();
     if(!m.decode())throw std::runtime_error("Bink video decode failed");
     m.pump_audio();bink_metadata(b,p,m);ret(c,b,0,1);
 }
-void BinkNextFrameNative(X86Context& c,std::uint8_t* b){
+void BinkNextFrameNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     const auto p=arg(c,b,0);auto& m=bink_movie(p);
     m.join_frame();
     if(!m.decoded)throw std::runtime_error("BinkNextFrame before BinkDoFrame");
@@ -326,7 +326,7 @@ void BinkNextFrameNative(X86Context& c,std::uint8_t* b){
     else m.advance();
     bink_metadata(b,p,m);m.queue_frame();ret(c,b,0,1);
 }
-void BinkWaitNative(X86Context& c,std::uint8_t* b){
+void BinkWaitNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     auto& m=bink_movie(arg(c,b,0));m.pump_audio();
     const auto elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-m.epoch).count();
     const double remaining=double(m.number-1)*m.div/m.rate-elapsed;
@@ -335,19 +335,19 @@ void BinkWaitNative(X86Context& c,std::uint8_t* b){
     if(remaining>=0.002&&rt().sleep_thread)
         rt().sleep_thread(c,static_cast<u32>(std::min(4.0,remaining*1000-1.0)));
 }
-void BinkGotoNative(X86Context& c,std::uint8_t* b){
+void BinkGotoNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     const auto p=arg(c,b,0),target=arg(c,b,1);auto& m=bink_movie(p);
     m.join_frame(true);
     if(!m.seek(target))throw std::runtime_error("Bink seek failed");
     bink_metadata(b,p,m);ret(c,b,0,3);
 }
-void BinkSetVolumeNative(X86Context& c,std::uint8_t* b){
+void BinkSetVolumeNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     auto& m=bink_movie(arg(c,b,0));
     if(arg(c,b,1)!=0)throw std::runtime_error("Bink only supports first audio track");
     m.volume=float(std::clamp(static_cast<std::int32_t>(arg(c,b,2)),0,32768))/32768.0f;
     ret(c,b,0,3);
 }
-void BinkCopyToBufferNative(X86Context& c,std::uint8_t* b){
+void BinkCopyToBufferNative(X86Context& c,std::uint8_t* b){ cars::perf::Scope timing89(cars::perf::Video);
     auto& m=bink_movie(arg(c,b,0));const auto dest=arg(c,b,1),pitch=arg(c,b,2),height=arg(c,b,3),
         x=arg(c,b,4),y=arg(c,b,5),flags=arg(c,b,6);
     m.join_frame();

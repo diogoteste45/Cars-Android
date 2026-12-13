@@ -1,3 +1,4 @@
+#include "frame_profile.hpp"
 #include "hle.hpp"
 #include "pad_keyboard.hpp"
 #include "cpu_share.hpp"
@@ -179,6 +180,7 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_runProbe(JNIEnv* env,jobject
     try{
         auto path=utf(env,input),dir=utf(env,diagdir),libs=utf(env,libdir),driver=utf(env,driverdir),selection=utf(env,mode);
         Log capture(utf(env,logfile));
+        cars::perf::profile.begin(dir);
         try{
             if(const int reason=requested_stop.load()){std::cerr<<"[STOP] cancelled before start reason="<<reason<<"\n";return env->NewStringUTF("Execution cancelled before start");}
             setenv("CARS_NATIVE_CRASH",(dir+"/native-crash.txt").c_str(),1);
@@ -322,3 +324,5 @@ Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_loadStats(JNIEnv*,jobject,jb
         (unsigned long long)bytes_read.load(),(long long)elapsed,(long long)cpu);
     return static_cast<jlong>(((ops>>20)<<32)|(opens&0xffffffffu));
 }
+
+extern "C" JNIEXPORT void JNICALL Java_org_contatg_carsrecomp_carsprobe_ProbeActivity_markPhase(JNIEnv*,jobject,jint n){cars::perf::phase.store(unsigned(n)%4);}

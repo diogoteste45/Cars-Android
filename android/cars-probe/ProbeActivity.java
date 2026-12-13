@@ -70,6 +70,7 @@ public class ProbeActivity extends Activity {
         return false;
     }
     private native boolean prepareRun(int cap, boolean eco);
+    private native void markPhase(int phase);
     private native void setInput(int mask);
     private Pad pad;
     private int buttons, axes;
@@ -321,6 +322,9 @@ public class ProbeActivity extends Activity {
             int w=getResources().getDisplayMetrics().widthPixels;
             FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams((int)(w*.34f),(int)(w*.104f),Gravity.TOP|Gravity.LEFT);
             fp.setMargins((int)(w*.15f),dp(4),0,0);panel.addView(meter,fp);
+            meter.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setTitle("Marcar fase no perfil")
+                .setItems(new String[]{"Carregamento","Menu","Corrida","Vídeo"},(d,i)->markPhase(i)).show());
         }
         TextView text=new TextView(this);text.setTextColor(0xffffffff);text.setTextSize(12);text.setBackgroundColor(0x99000000);text.setPadding(dp(8),dp(4),dp(8),dp(4));text.setMaxLines(3);
         FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER);panel.addView(text,tp);
@@ -426,7 +430,7 @@ public class ProbeActivity extends Activity {
             String result;
             try {
                 File log=new File(getFilesDir(),"cars-startup.txt");
-                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.88 | "+internalWidth+"x"+height+" output="+w+"x"+h+" fsr1="+fsr+" fg="+fg+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
+                try(FileOutputStream out=new FileOutputStream(log)){out.write(("Cars Android v0.89 | "+internalWidth+"x"+height+" output="+w+"x"+h+" fsr1="+fsr+" fg="+fg+" | "+new java.util.Date()+" | "+android.os.Build.MODEL+" | Android "+android.os.Build.VERSION.RELEASE+"\n"+DiagnosticZip.exits(ProbeActivity.this)).getBytes("UTF-8"));}
                 String mode=getIntent().getStringExtra("driver");if(mode==null)mode="system";
                 File diagnostics=new File(getFilesDir(),"vulkan-run");
                 if(!diagnostics.isDirectory()&&!diagnostics.mkdirs())throw new IOException("Pasta de diagnóstico");

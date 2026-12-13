@@ -7,8 +7,44 @@ import android.provider.MediaStore;
 import android.net.Uri;
 
 final class DiagnosticZip {
+    static String summary(File f)throws IOException{
+        String[] labels={"Carregamento","Menu","Corrida","Vídeo"};
+        java.util.List<java.util.List<Double>> times=new java.util.ArrayList<>();
+        for(String label:labels)times.add(new java.util.ArrayList<>());
+        double[][] totals=new double[4][13];
+        try(BufferedReader r=new BufferedReader(new FileReader(f))){
+            r.readLine();
+            for(String line;(line=r.readLine())!=null;){
+                String[] v=line.split("\t");
+                if(v.length!=14)continue;
+                try{
+                    int p=Integer.parseInt(v[1]);
+                    if(p<0||p>=4)continue;
+                    double[] row=new double[13];
+                    for(int i=2;i<13;i++)row[i]=Double.parseDouble(v[i]);
+                    if(row[2]<=0)continue;
+                    times.get(p).add(row[2]);
+                    for(int i=2;i<13;i++)totals[p][i]+=row[i];
+                }catch(NumberFormatException ignored){}
+            }
+        }
+        StringBuilder out=new StringBuilder("# Desempenho por fase\nCPU da thread principal em ms/quadro. Gerado inclui tempo residual. GPU sem timestamps. FPS mínimo instantâneo.\n");
+        for(int p=0;p<4;p++){
+            java.util.List<Double> a=times.get(p);
+            java.util.Collections.sort(a);
+            int n=a.size();
+            out.append("\n## ").append(labels[p]).append("\n");
+            if(n==0){out.append("Sem amostras.\n");continue;}
+            double[] t=totals[p];
+            out.append(String.format(java.util.Locale.US,"%d quadros, %.2f s, FPS médio %.2f, mínimo %.2f, p95 %.2f ms\n",n,t[2]/1000,1000*n/t[2],1000/a.get(n-1),a.get((int)Math.ceil(n*.95)-1)));
+            String[] keys={"gerado","interpretador","HLE","locks/cópias","vértices","envio","Present CPU","áudio","vídeo","Present parede"};
+            for(int i=0;i<keys.length;i++)out.append(String.format(java.util.Locale.US,"%s %.3f  ",keys[i],t[i+3]/n));
+            out.append("\n");
+        }
+        return out.toString();
+    }
     private DiagnosticZip(){}
-    private static final String[] FILES=new String[]{"cars-startup.txt","vulkan-run/native-crash.txt","vulkan-run/missing-blocks.tsv","vulkan-run/missing-items.log","vulkan-run/vulkan.jsonl","vulkan-run/terminate.log","vulkan-run/cars_d3d9.log","vulkan-run/d3d9.log","vulkan-run/app_process64_d3d9.log"};
+    private static final String[] FILES=new String[]{"cars-startup.txt","vulkan-run/perfil-quadro.tsv","vulkan-run/perfil-funcoes.tsv","vulkan-run/native-crash.txt","vulkan-run/missing-blocks.tsv","vulkan-run/missing-items.log","vulkan-run/vulkan.jsonl","vulkan-run/terminate.log","vulkan-run/cars_d3d9.log","vulkan-run/d3d9.log","vulkan-run/app_process64_d3d9.log"};
     static long bytes(File root){
         long n=0;
         for(String name:FILES)n+=new File(root,name).length();
@@ -48,6 +84,13 @@ final class DiagnosticZip {
             if(snapshot!=null){
                 zip.putNextEntry(new ZipEntry("sessao.tsv"));
                 zip.write(snapshot.getBytes("UTF-8"));
+                zip.closeEntry();
+            }
+            File profile=new File(root,"vulkan-run/perfil-quadro.tsv");
+            if(profile.isFile()){
+                byte[] report=summary(profile).getBytes("UTF-8");
+                zip.putNextEntry(new ZipEntry("resumo-desempenho.md"));
+                zip.write(report,0,Math.min(3000,report.length));
                 zip.closeEntry();
             }
             for(String name:FILES){

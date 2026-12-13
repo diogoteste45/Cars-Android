@@ -1,3 +1,4 @@
+#include "frame_profile.hpp"
 #pragma once
 #include "hle.hpp"
 #include "cpu_share.hpp"
@@ -220,6 +221,7 @@ public:
    if(slice>=std::chrono::milliseconds(2)){
 #ifdef __ANDROID__
     auto& sample=samples[tid];
+    cars::perf::profile.sample(c.eip_atual);
     sample.add(tid,c.eip_atual,rt.presents,now);
     if(tid==main_tid&&rt.window&&rt.window->ease_main_cpu()){
      timespec t{};

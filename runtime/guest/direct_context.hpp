@@ -1,3 +1,4 @@
+#include "frame_profile.hpp"
 #pragma once
 // Initial direct-context integer instruction coverage. This is NOT yet a
 // universal x86 interpreter. No JIT, generated code, Unicorn or protection
@@ -640,6 +641,7 @@ public:
  // Batch local branches as well as straight-line code. Preserve the
  // scheduler checkpoint on each back edge and stop at installed handlers.
  static void dispatch_batch(X86Context& c,std::uint8_t* b){
+  cars::perf::Scope interpret89(cars::perf::Interpreter);
   auto* self=current.load();
   if(!self||b!=self->rt.base)x86_trap(c,c.eip_atual,"direct context unavailable");
   u32 ip=c.indirect_target;
@@ -1075,6 +1077,7 @@ public:
 #if defined(__ANDROID__) && defined(CARS_SOFTFLOAT) && __has_include("cars_groups.inc")
 #if __has_include("cars_vertex.inc")
   if(!aot_gap&&is_vertex_start(ip)&&!rt.trace&&!rt.verify&&!rt.missing_collector&&!log){
+   cars::perf::Scope vertex89(cars::perf::Vertex);
    if(vertex_step(c,ip))return;
    ++declined;
   }
