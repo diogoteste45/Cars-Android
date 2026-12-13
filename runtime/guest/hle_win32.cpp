@@ -2896,6 +2896,39 @@ void RtlUnwind(X86Context& c,std::uint8_t* b){
 }
 void ExitProcess(X86Context& c, std::uint8_t* b) { throw GuestExit{static_cast<int>(arg(c, b, 0))}; }
 }  // namespace
+// Fast path for a verified CRT lookup preserving the thread's last error.
+// Resolve all three function pointers by identity on each call. Initialization,
+// substituted imports, tracing and null slots stay on the ordinary path.
+bool cached_tls_value(X86Context& c,std::uint8_t* b,u32 getter,u32 reader,
+                      u32 setter,u32 key,u32 after_restore){
+    auto& r=rt();
+    if(!r.aot_cooperative||r.trace||r.verify||r.measure_thunks||r.missing_collector||
+       c.observe_icall||c.observe_edge||c.observe_thunk||c.observe_return||
+       c.esp<16||!c.fs_base||!r.mapped||!r.mapped(c.esp-16,20)||
+       !r.mapped(c.fs_base,teb_tls_slots+r.tls_slots.size()*4))return false;
+    const auto aliases_stack=[&](u32 p,std::size_t n){
+        return p<c.esp&&std::uint64_t(p)+n>c.esp-16;
+    };
+    if(aliases_stack(c.fs_base,teb_tls_slots+r.tls_slots.size()*4)||
+       aliases_stack(getter,4)||aliases_stack(reader,4)||
+       aliases_stack(setter,4)||aliases_stack(key,4))return false;
+    if(cars_lookup(c,cars_load32(b,getter))!=GetLastError||
+       cars_lookup(c,cars_load32(b,reader))!=TlsGetValue||
+       cars_lookup(c,cars_load32(b,setter))!=SetLastError)return false;
+    const auto slot=cars_load32(b,key);
+    if(slot>=r.tls_slots.size()||!r.tls_slots.test(slot))return false;
+    const auto result=cars_load32(b,c.fs_base+teb_tls_slots+4*slot);
+    if(!result)return false;
+    const auto error=cars_load32(b,c.fs_base+0x34);
+    // Preserve the scratch words visible below ESP after the stdcall returns.
+    cars_store32(b,c.esp-4,c.ebx);
+    cars_store32(b,c.esp-8,c.esi);
+    cars_store32(b,c.esp-12,error);
+    cars_store32(b,c.esp-16,after_restore);
+    c.eax=result;
+    cars_logic(c,result);
+    return true;
+}
 void init_win32(ImportTable& t) {
 #define CARS_IMPORT(dll, function, argc, convention, handler) \
     t[lower(dll "!" #function)] = &handler;

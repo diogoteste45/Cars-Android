@@ -1,4 +1,5 @@
 #include "hle.hpp"
+#include "query_pacing.hpp"
 #include "missing_collector.hpp"
 #include <d3d9.h>
 #include <array>
@@ -15,6 +16,9 @@
 #include <vector>
 
 namespace cars::hle {
+#ifdef __ANDROID__
+static thread_local QueryPacing query_pacing;
+#endif
 // One native call in flight, never a queue of frames. Only the active
 // guest touches Runtime. The worker sees copied arguments and the native
 // device, whose Release is serialized with other guest graphics calls.
@@ -524,6 +528,11 @@ void dev_present(X86Context& c, std::uint8_t* b) {
         const auto elapsed=std::chrono::duration<double,std::milli>(done-start).count();
         std::fprintf(stderr,"[PERF] frames=%lld frame_avg_ms=%.2f present_avg_ms=%.2f present_peak_ms=%.2f\n",
                      frames,elapsed/frames,total/(1000.0*frames),peak/1000.0);
+        if(query_pacing.polls){
+            std::fprintf(stderr,"[GPU-WAIT] polls=%u pending_flush=%u yields=%u\n",
+                query_pacing.polls,query_pacing.pending,query_pacing.yields);
+            query_pacing={};
+        }
         start=done;frames=total=peak=0;
     }
 #endif
@@ -983,6 +992,9 @@ void gfx_query_size(X86Context& c,std::uint8_t* b){
     enter(c,"IDirect3DQuery9::GetDataSize");GFX_RET(gfx_query(c,b)->GetDataSize(),1);
 }
 void gfx_query_issue(X86Context& c,std::uint8_t* b){
+#ifdef __ANDROID__
+    query_pacing.reset();
+#endif
     enter(c,"IDirect3DQuery9::Issue");GFX_RET(gfx_query(c,b)->Issue(GFX_A(1)),2);
 }
 void gfx_query_data(X86Context& c,std::uint8_t* b){
@@ -991,7 +1003,21 @@ void gfx_query_data(X86Context& c,std::uint8_t* b){
     if((size&&!gfx_range(out,size))||(!size&&out&&!gfx_range(out,1)))return GFX_RET(D3DERR_INVALIDCALL,4);
     // Passing null/zero is the real status-only query. S_FALSE must remain
     // distinguishable from S_OK; the original game controls polling.
-    GFX_RET(q->GetData(out?b+out:nullptr,size,flags),4);
+    const HRESULT hr=q->GetData(out?b+out:nullptr,size,flags);
+#ifdef __ANDROID__
+    auto& r=rt();
+    const bool pending=hr==S_FALSE && (flags&D3DGETDATA_FLUSH);
+    const bool pause=query_pacing.poll(GFX_A(0),pending);
+    // Preserve the driver's actual return value. No guest pointers or
+    // query references are used after the cooperative switch.
+    ret(c,b,static_cast<u32>(hr),4);
+    if(pause&&r.aot_cooperative&&r.sleep_thread&&!r.trace&&!r.verify){
+        ++query_pacing.yields;
+        r.sleep_thread(c,1);
+    }
+#else
+    GFX_RET(hr,4);
+#endif
 }
 GFX_NEW(GetDirect3D,IDirect3D9,D3D9,1,2,d->GetDirect3D(&obj))
 GFX_NEW(GetRenderTarget,IDirect3DSurface9,Surface,2,3,d->GetRenderTarget(GFX_A(1),&obj))

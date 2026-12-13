@@ -42,6 +42,26 @@ inline Word equal_prefix(const X86Context& c,const std::uint8_t* base,Word a,Wor
  while(i+1<n&&base[a+i]!=0&&base[a+i]==base[b+i])++i;
  return i;
 }
+// For verified byte comparisons with ASCII-only case folding. Keep the
+// first unequal pair, NUL or page boundary for the original code. CL holds
+// the folding mask of the last differently cased left operand.
+inline Word ascii_prefix(X86Context& c,const std::uint8_t* base,Word left,Word right){
+ if(c.observe_icall||c.observe_edge||c.observe_thunk||!c.dispatch)return 0;
+ const auto n=std::min({256u,4096u-(left&4095u),4096u-(right&4095u)});
+ auto readable=[&](Word p){
+  return fixed(c,p,n)||(c.memory_mapped&&c.memory_mapped(c.memory_user,p,n));
+ };
+ if(n<2||!readable(left)||!readable(right))return 0;
+ Word i=0;
+ for(;i+1<n;++i){
+  const Word a=base[left+i],b=base[right+i];
+  if(a==0)break;
+  if(a==b)continue;
+  if((a^b)!=32u||((a|32u)-'a')>=26u)break;
+  c.ecx=(c.ecx&~255u)|((a&32u)?0u:32u);
+ }
+ return i;
+}
 // Forward byte loop with source, destination and remaining count in
 // independent frame slots. Exclude aliases with the slots and executable
 // destinations. For short-distance matches use forward LZ-style expansion.
